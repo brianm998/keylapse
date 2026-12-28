@@ -69,9 +69,21 @@ class DeflickerRunTest {
         }
         val result = runner.run(mostlyFlat, options = DeflickerOptions(window = 5))
         assertTrue(result.passes > 0)
-        // Frame 5 lies outside the flicker's window and is not one of the three probes.
-        assertEquals(1, fake.attemptsFor(5))
+        // Every frame is probed once, so frame 5 is rendered twice and never again.
+        assertEquals(2, fake.attemptsFor(5))
         assertTrue(fake.attemptsFor(22) > 1)
+    }
+
+    @Test fun skipsFramesWhosePreviewDoesNotRespondToExposure() = runBlocking {
+        for (i in 1..3) fake.inject(i, FakeEngine.Fault.UNRESPONSIVE)
+        val result = runner.run(jobs, previous)
+        assertEquals(setOf(1, 2, 3), result.skipped.keys)
+        assertTrue(result.skipped.values.all { "does not respond" in it })
+        assertEquals(result.skipped.keys, result.analysis.skipped)
+        assertEquals(2, fake.attemptsFor(1))
+        assertEquals(0.13, result.layer.exposureOffset(2))
+        assertTrue(result.rms!! < 0.01, result.toString())
+        assertEquals(DeflickerState.CONVERGED, result.analysis.state)
     }
 
     @Test fun skipsFailuresAndKeepsTheirOldOffsets() = runBlocking {

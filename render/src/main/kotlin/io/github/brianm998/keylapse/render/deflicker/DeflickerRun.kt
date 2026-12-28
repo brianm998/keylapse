@@ -82,6 +82,18 @@ class DeflickerRun(
             val stalled = mutableSetOf<Int>()
             var gain = 1.0
             var passes = 0
+            val probed = probeResponses(active, frames, first, measure, skipped)
+            for ((index, response) in probed) {
+                if (!(response >= MIN_RESPONSE)) {
+                    skipped.putIfAbsent(index, "preview does not respond to exposure (response %.2f per EV at +/-%.1f EV)".format(response, PROBE_STEP))
+                }
+            }
+            active.removeAll(skipped.keys)
+            val accepted = probed.filterKeys { it in active }
+            if (accepted.isNotEmpty()) {
+                val values = accepted.values.toDoubleArray()
+                gain = estimateGain(DoubleArray(values.size), DoubleArray(values.size) { values[it] * PROBE_STEP }, PROBE_STEP)
+            }
             var rms: Double? = null
             while (active.isNotEmpty()) {
                 ensureActive()
@@ -93,10 +105,7 @@ class DeflickerRun(
                 rms = step.rmsError
                 if (rms < options.tolerance || passes == 5) break
                 progress(DeflickerEvent.Pass(passes + 1, rms))
-                val next = if (passes == 0) {
-                    gain = probeGain(active, frames, first, measure)
-                    deflickerStep(desired, measured, gain, layer).layer
-                } else step.layer
+                val next = if (passes == 0) deflickerStep(desired, measured, gain, layer).layer else step.layer
 
                 val candidates = mutableMapOf<Int, Double>()
                 val jobs = active.mapIndexedNotNull { i, index ->
@@ -149,25 +158,30 @@ class DeflickerRun(
     private fun withExposure(job: FrameJob, ev: Double) =
         job.copy(settings = job.settings + (exposure.key to SettingValue.Numeric(ev)))
 
-    private suspend fun probeGain(
+    /** Response per EV of each frame's preview to a [PROBE_STEP] exposure change. NaN when the probe failed. */
+    private suspend fun probeResponses(
         active: List<Int>,
         frames: Map<Int, FrameJob>,
         first: Map<Int, Double>,
         measure: PreviewMeasure,
-    ): Double {
-        val indices = listOf(active.first(), active[active.size / 2], active.last()).distinct()
-        val delta = minOf(0.1, (exposure.max - exposure.min) / 2)
-        val signs = indices.associateWith { if (exposureOf(frames.getValue(it)) + delta <= exposure.max) 1 else -1 }
-        val probes = indices.map {
+        skipped: MutableMap<Int, String>,
+    ): Map<Int, Double> {
+        val signs = active.associateWith { if (exposureOf(frames.getValue(it)) + PROBE_STEP <= exposure.max) 1 else -1 }
+        val probes = active.map {
             val job = frames.getValue(it)
-            withExposure(job, exposureOf(job) + signs.getValue(it) * delta)
+            withExposure(job, exposureOf(job) + signs.getValue(it) * PROBE_STEP)
         }
-        // A failed probe loses only that pair. The original preview is still usable.
-        val shifted = measure.read(probes, mutableMapOf())
-        val differences = DoubleArray(indices.size) { i ->
-            val index = indices[i]
-            ((shifted[index] ?: Double.NaN) - first.getValue(index)) * signs.getValue(index)
+        val shifted = measure.read(probes, skipped)
+        return active.filter { it !in skipped }.associateWith {
+            ((shifted[it] ?: Double.NaN) - first.getValue(it)) * signs.getValue(it) / PROBE_STEP
         }
-        return estimateGain(DoubleArray(indices.size), differences, delta)
+    }
+
+    private companion object {
+        /** [DESIGN] Probe step in EV; see decision 4177. */
+        const val PROBE_STEP = 0.2
+
+        /** [DESIGN] Minimum brightness change per EV for a frame to take part; see decision 4177. */
+        const val MIN_RESPONSE = 0.25
     }
 }
