@@ -21,7 +21,7 @@ class RenderCommand(
     private val printError: (String) -> Unit = { System.err.println(it) },
 ) : CliktCommand(name = "render") {
     override fun help(context: Context) =
-        "Render a folder of raw frames to a ProRes video, with keyframed exposure, temperature and tint."
+        "Render a folder of raw frames to a ProRes or HEVC video, with keyframed exposure, temperature and tint."
 
     override fun helpEpilog(context: Context) = """
         Frame numbers start at 1, in the order of capture time, then file name.
@@ -30,6 +30,8 @@ class RenderCommand(
 
     private val folder by argument(help = "Folder with the raw files. It is only read, never changed.")
     private val out by option("--out", help = "The .mov file to write. It must not exist and must be outside the source folder.").required()
+    private val format by option("--format", help = "prores-422-hq (default), prores-4444 or hevc (requires 10-bit libx265).").default("prores-422-hq")
+    private val width by option("--width", help = "Even output width, e.g. 1920 or 3840. Height follows the aspect ratio.")
     private val frames by option("--frames", help = "Frames to render, such as 1-100 or 5. Default: all.")
     private val fps by option("--fps", help = "Frame rate, such as 24, 23.976 or 30000/1001.").default("24")
     private val keyframe by option(
@@ -49,7 +51,11 @@ class RenderCommand(
 
     override fun run() {
         val request = try {
-            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine, restart, deflicker, window, area, tolerance)
+            RenderRequest.parse(
+                folder, out, frames, fps, keyframe, workDir, engine, restart,
+                deflicker = deflicker, window = window, area = area, tolerance = tolerance,
+                format = format, width = width,
+            )
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)

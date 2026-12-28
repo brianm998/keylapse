@@ -22,6 +22,7 @@ data class StreamInfo(
     val transfer: String?,
     val matrix: String?,
     val range: String?,
+    val codecTag: String? = null,
 )
 
 object ProbeParser {
@@ -47,6 +48,7 @@ object ProbeParser {
             transfer = map["color_transfer"],
             matrix = map["color_space"],
             range = map["color_range"],
+            codecTag = map["codec_tag_string"],
         )
     }
 
@@ -58,6 +60,7 @@ object ProbeParser {
         }
         check("codec", info.codecName, expected.profile.codecName)
         check("pixel format", info.pixelFormat, expected.profile.pixelFormat)
+        if (expected.profile == VideoProfile.HEVC) check("codec tag", info.codecTag, "hvc1")
         check("width", info.width, expected.width)
         check("height", info.height, expected.height)
         if (info.frameRate?.sameAs(expected.rate) != true) {

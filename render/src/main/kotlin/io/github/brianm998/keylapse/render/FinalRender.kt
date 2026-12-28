@@ -25,6 +25,7 @@ class FinalRender(
     private val lockedVersion: String? = null,
     /** 16 normally; 8 only for an engine whose output is labelled "8-bit final". */
     private val finalBits: Int = 16,
+    private val export: ExportSettings = ExportSettings(),
 ) {
     init {
         require(finalBits == 16 || finalBits == 8) { "finalBits must be 16 or 8" }
@@ -48,7 +49,8 @@ class FinalRender(
             require(!parent.startsWith(source.toRealPath())) { "Choose an output outside the source folder: $source" }
         }
         require(Files.notExists(target, NOFOLLOW_LINKS)) { "Cannot replace $target" }
-        val required = DiskSpace.requiredBytes(plan)
+        if (export.hevc) encoder.hevcUnavailableReason()?.let { error(it) }
+        val required = DiskSpace.requiredBytes(plan, export)
         val run = journalDirectory?.also { Files.createDirectories(it) }?.toRealPath()
         val free = disk.availableBytes(run ?: parent)
         require(free >= required) {
@@ -68,6 +70,8 @@ class FinalRender(
             val engine = engineFor(rawOutput)
 
             val fingerprint = if (run != null) fingerprint(engine, plan, rate, target) else null
+            val masterFile = directory.resolve("master.mov")
+            var masterHash: String? = null
             var done = emptyList<JournalChunk>()
             var reference: ImageInfo? = null
             if (run != null && fingerprint != null) {
@@ -87,11 +91,18 @@ class FinalRender(
                         if (verified.size < found.journal.chunks.size) {
                             emit(RenderEvent.Restarting("Segment ${verified.size + 1} of the earlier render is missing or changed, so it continues from there."))
                         }
+                        if (export.hevc && verified.size == plan.chunks.size) {
+                            masterHash = found.journal.masterHash?.takeIf {
+                                Files.isRegularFile(masterFile, NOFOLLOW_LINKS) && RenderJournal.sha256(masterFile) == it
+                            }
+                        }
                         done = verified
                         reference = found.journal.reference.takeIf { done.isNotEmpty() }
                     }
                 }
-                clean(run, done.mapNotNull { it.file }.toSet())
+                val keep = done.mapNotNull { it.file }.toMutableSet()
+                if (masterHash != null) keep += masterFile.fileName.toString()
+                clean(run, keep)
             }
 
             emit(RenderEvent.Started(directory, plan.jobs.size, required))
@@ -111,7 +122,7 @@ class FinalRender(
             val record = done.toMutableList()
             fun journal() {
                 if (run != null && fingerprint != null) {
-                    RenderJournal(fingerprint, plan.chunks.size, plan.chunkSize, reference, record).write(run)
+                    RenderJournal(fingerprint, plan.chunks.size, plan.chunkSize, reference, record, masterHash).write(run)
                 }
             }
             // Replaces an older journal at once, so what is on disk always matches this run's inputs.
@@ -155,7 +166,7 @@ class FinalRender(
                 }
                 val sequence = numbering.copy(count = accepted)
                 val file = directory.resolve("$name.mov")
-                val expected = checkNotNull(reference).video(rate, sequence.count)
+                val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
                 verify(encoder.encode(sequence, expected, file), file, expected)
                 currentCoroutineContext().ensureActive()
                 sequence.all.forEach(Files::delete)
@@ -173,8 +184,22 @@ class FinalRender(
                 return@flow
             }
             val movie = directory.resolve(if (missing.isEmpty()) "joined.mov" else "incomplete.mov")
-            val expected = checkNotNull(reference).video(rate, segments.sumOf { it.frames })
-            verify(encoder.join(segments, expected, movie), movie, expected)
+            val master = if (export.hevc) masterFile else movie
+            val frames = segments.sumOf { it.frames }
+            val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, frames) }
+            if (masterHash == null) {
+                verify(encoder.join(segments, expected, master), master, expected)
+                if (export.hevc && run != null) {
+                    masterHash = RenderJournal.sha256(master)
+                    journal()
+                }
+            }
+            if (export.hevc) {
+                currentCoroutineContext().ensureActive()
+                val delivery = export.output(expected.width, expected.height, rate, frames)
+                verify(encoder.transcode(master, delivery, movie), movie, delivery)
+                Files.delete(master)
+            }
             currentCoroutineContext().ensureActive()
             if (missing.isEmpty()) {
                 if (run != null) RenderJournal.moveAtomically(movie, target) else Files.move(movie, target)
@@ -211,10 +236,12 @@ class FinalRender(
             }
             sources.append('\n')
         }
-        val export = "rate=${rate.numerator}/${rate.denominator} bits=$finalBits profile=${VideoProfile.PRORES_422_HQ} " +
+        val exportText = "rate=${rate.numerator}/${rate.denominator} bits=$finalBits profile=${export.profile} " +
+            (export.width?.let { "width=$it " } ?: "") +
+            (if (export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
             "chunk=${plan.chunkSize} output=$target"
         fun h(text: CharSequence) = RenderJournal.sha256(text.toString().toByteArray(Charsets.UTF_8))
-        return RenderFingerprint(engine.id, version, h(settings), h(sources), h(export))
+        return RenderFingerprint(engine.id, version, h(settings), h(sources), h(exportText))
     }
 
     /** The journal's chunks, in order, up to the first whose segment is missing, changed or not the recorded size. */
@@ -232,7 +259,7 @@ class FinalRender(
         return good
     }
 
-    /** Removes everything in the run directory except the lock, the journal and the verified segments. */
+    /** Removes everything in the run directory except the lock, the journal and verified videos. */
     private fun clean(run: Path, keep: Set<String>) {
         Files.newDirectoryStream(run).use { entries ->
             for (entry in entries.toList()) {
@@ -263,9 +290,6 @@ class FinalRender(
                 "Frames from two versions are never mixed, so the render was stopped. Render again from the start."
         }
     }
-
-    private fun ImageInfo.video(rate: FrameRate, count: Int) =
-        ExpectedVideo(VideoProfile.PRORES_422_HQ, width, height, rate, count)
 
     private fun verify(outcome: VideoOutcome, file: Path, expected: ExpectedVideo) {
         when (outcome) {

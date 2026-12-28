@@ -105,6 +105,7 @@ class AppStateTest {
     fun `slider changes merge into one step`() = runTest {
         val r = Rig(this)
         r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(0.0)))
+        r.clock.millis += 5_000 // an add followed quickly by changes is one step; this one starts the changes apart
         for (i in 1..5) {
             r.clock.millis += 100
             r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(i.toDouble())))

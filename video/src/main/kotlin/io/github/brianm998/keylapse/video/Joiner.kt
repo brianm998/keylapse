@@ -15,6 +15,10 @@ class Joiner(
     private val profile: VideoProfile = VideoProfile.PRORES_422_HQ,
     runner: ProcessRunner = ProcessRunner(),
 ) {
+    init {
+        require(profile.codecName == "prores") { "Only ProRes can be encoded and joined in segments" }
+    }
+
     private val job = FfmpegJob(Prober(ffprobe, runner), runner)
 
     suspend fun join(

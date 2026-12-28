@@ -98,6 +98,7 @@ class RenderRunner(
         val source = checkFolder(request.folder)
         val target = checkOutput(request.out, source)
         val wiring = wiring()
+        if (request.export.hevc) wiring.encoder.hevcUnavailableReason()?.let { throw WiringException(it) }
         val work = try {
             WorkingFolder.create(request.workBase ?: wiring.defaultWorkBase, "render", source)
         } catch (e: WorkingFolderException) {
@@ -209,7 +210,10 @@ class RenderRunner(
         var runDirectory: Path? = null
         val journalDirectory = work.segments.resolve("final-$sourceId")
         var completed = false
-        val finalRender = FinalRender(selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version, finalBits = if (selected.eightBit) 8 else 16)
+        val finalRender = FinalRender(
+            selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version,
+            finalBits = if (selected.eightBit) 8 else 16, export = request.export,
+        )
         finalRender.render(chunks, request.rate, target, journalDirectory, request.restart).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
