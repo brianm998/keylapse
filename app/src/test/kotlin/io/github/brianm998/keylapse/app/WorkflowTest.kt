@@ -104,7 +104,7 @@ class WorkflowTest {
                             }
                         }
                     }
-                }, rig.wiring.verificationFolder, rig.wiring.workBase, rig.wiring.recentFile,
+                }, rig.wiring.verificationFolder, rig.wiring.workBase, rig.wiring.recentFile, rig.wiring.projectBase,
                 verifier = base.verifier, encoder = encoder,
             )
             val app = AppState(scope)

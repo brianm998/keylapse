@@ -25,24 +25,28 @@ class WorkingFolder private constructor(val root: Path) {
             require(name.isNotBlank() && !name.contains('/') && !name.contains('\\') && name != "." && name != "..") {
                 "working folder name is not a plain name: '$name'"
             }
-            val source = try {
-                sourceFolder.toRealPath()
-            } catch (e: IOException) {
-                throw WorkingFolderException("The source folder cannot be read: $sourceFolder")
-            }
             val root = baseFolder.toAbsolutePath().resolve(name)
-            val real = realPathAllowingMissing(root)
-            if (real.startsWith(source)) {
-                throw WorkingFolderException(
-                    "The working folder $root is inside the source folder $source. " +
-                        "Choose a cache folder outside your photos.",
-                )
-            }
+            requireOutside(root, sourceFolder)
             val folder = WorkingFolder(root)
             for (dir in listOf(folder.settings, folder.previews, folder.finals, folder.segments, folder.logs)) {
                 Files.createDirectories(dir)
             }
             return folder
+        }
+
+        /** Throws if [folder], after following symbolic links, is [sourceFolder] or lies inside it. Creates nothing. */
+        fun requireOutside(folder: Path, sourceFolder: Path) {
+            val source = try {
+                sourceFolder.toRealPath()
+            } catch (e: IOException) {
+                throw WorkingFolderException("The source folder cannot be read: $sourceFolder")
+            }
+            if (realPathAllowingMissing(folder.toAbsolutePath()).startsWith(source)) {
+                throw WorkingFolderException(
+                    "The working folder $folder is inside the source folder $source. " +
+                        "Choose a cache folder outside your photos.",
+                )
+            }
         }
 
         /** Real path of the longest existing prefix of [path], followed by the missing rest. */
