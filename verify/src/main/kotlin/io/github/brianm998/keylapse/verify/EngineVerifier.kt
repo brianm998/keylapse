@@ -1,0 +1,87 @@
+package io.github.brianm998.keylapse.verify
+
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.SharedControl
+import kotlinx.coroutines.flow.toList
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Runs the bit-depth check and the settings check for one engine version and keeps the result in a
+ * [VerificationStore]. Four finals of [sample] are rendered: 0 EV, +1 EV, a cool and a warm temperature.
+ */
+class EngineVerifier(private val store: VerificationStore, private val bitDepthBorder: Int = BitDepthCheck.BORDER) {
+
+    /** Whether the engine may be described as 16-bit: only a stored pass for this version on this machine counts. */
+    fun mayDescribeAs16Bit(engine: RawEngine, version: String): Boolean = store.isVerified16Bit(engine.id, version)
+
+    suspend fun verify(engine: RawEngine, version: String, sample: Path): VerificationRecord {
+        val (bitDepth, settings) = run(engine, version, sample)
+        return store.save(engine.id, version, bitDepth, settings)
+    }
+
+    private suspend fun run(engine: RawEngine, version: String, sample: Path): Pair<BitDepthReport, SettingsReport> {
+        val controls = engine.controls(version)
+        val exposure = controls.firstOrNull { it.shared == SharedControl.EXPOSURE }
+        val temperature = controls.firstOrNull { it.shared == SharedControl.TEMPERATURE }
+        if (exposure == null || temperature == null) {
+            val msg = "The engine has no ${if (exposure == null) "exposure" else "temperature"} control, so its settings cannot be checked."
+            return skipped(msg) to SettingsReport(SettingsVerdict.INCONCLUSIVE, msg)
+        }
+        val evZero = 0.0.coerceIn(exposure.min, exposure.max)
+        val evUp = (evZero + 1.0).coerceAtMost(exposure.max)
+        val cool = COOL_K.coerceIn(temperature.min, temperature.max)
+        val warm = WARM_K.coerceIn(temperature.min, temperature.max)
+        if (evUp <= evZero || warm <= cool) {
+            val msg = "The control ranges are too narrow to test exposure and temperature."
+            return skipped(msg) to SettingsReport(SettingsVerdict.INCONCLUSIVE, msg)
+        }
+        val variants = listOf(
+            evZero to temperature.default, evUp to temperature.default, evZero to cool, evZero to warm,
+        )
+        val jobs = variants.mapIndexed { i, (ev, k) ->
+            FrameJob(sample, i, defaults(controls) + (exposure.key to num(ev)) + (temperature.key to num(k)))
+        }
+        val results = try {
+            engine.renderFinals(jobs).toList()
+        } catch (e: Exception) {
+            return failed("The engine stopped while rendering: ${e.message}")
+        }
+        val files = ArrayList<Path>()
+        for (job in jobs) {
+            val r = results.firstOrNull { it.index == job.index }
+            when {
+                r == null -> return failed("The engine gave no result for test render ${job.index}.")
+                r is FrameResult.Failed -> return failed("Test render ${job.index} failed: ${r.reason}", inconclusive = true)
+                r is FrameResult.Ok && !Files.isRegularFile(r.file) ->
+                    return failed("The engine reported success but wrote no file for test render ${job.index}.")
+                r is FrameResult.Ok -> files += r.file
+            }
+        }
+        val bitDepth = BitDepthCheck.check(files[0], bitDepthBorder)
+        val settings = SettingsCheck.check(files[0], files[1], files[2], files[3])
+        return bitDepth to settings
+    }
+
+    private fun defaults(controls: List<ControlSpec>): Map<String, SettingValue> =
+        controls.associate { it.key to num(it.default) }
+
+    private fun num(v: Double) = SettingValue.Numeric(v)
+
+    private fun skipped(msg: String) = BitDepthReport(BitDepthVerdict.INCONCLUSIVE, 0, 0, 0, emptyList(), false, msg)
+
+    private fun failed(msg: String, inconclusive: Boolean = false): Pair<BitDepthReport, SettingsReport> {
+        val bv = if (inconclusive) BitDepthVerdict.INCONCLUSIVE else BitDepthVerdict.FAIL
+        val sv = if (inconclusive) SettingsVerdict.INCONCLUSIVE else SettingsVerdict.FAIL
+        return BitDepthReport(bv, 0, 0, 0, emptyList(), false, msg) to SettingsReport(sv, msg)
+    }
+
+    companion object {
+        const val COOL_K = 4000.0
+        const val WARM_K = 8000.0
+    }
+}
