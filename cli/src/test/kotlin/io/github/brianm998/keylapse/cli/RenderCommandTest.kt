@@ -66,6 +66,7 @@ class RenderCommandTest {
     private val renders = AtomicInteger()
     private val faults = mutableMapOf<Int, FakeEngine.Fault>()
     private var obeys = true
+    private var joined: ExpectedVideo? = null
     private var encoderFails = false
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
@@ -78,17 +79,18 @@ class RenderCommandTest {
     @AfterTest fun cleanup() { root.toFile().deleteRecursively() }
 
     private val encoder = object : RenderEncoder {
-        private fun done(target: Path, frames: Int, rate: FrameRate): VideoOutcome {
+        private fun done(target: Path, frames: Int, expected: ExpectedVideo): VideoOutcome {
             onEncode()
             if (encoderFails) return VideoOutcome.Failed("injected encoder failure")
             return VideoOutcome.Done(
                 Files.writeString(target, "video"),
-                StreamInfo("prores", "yuv422p10le", 32, 24, rate, frames, "bt709", "bt709", "bt709", "tv"),
+                StreamInfo("prores", expected.profile.pixelFormat, expected.width, expected.height, expected.rate, frames, "bt709", "bt709", "bt709", "tv"),
             )
         }
 
-        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = done(target, images.count, expected.rate)
-        override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, segments.sumOf { it.frames }, expected.rate)
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = done(target, images.count, expected)
+        override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) =
+            done(target, segments.sumOf { it.frames }, expected).also { joined = expected }
     }
 
     private var facts: io.github.brianm998.keylapse.verify.EngineFacts? = null
@@ -164,6 +166,21 @@ class RenderCommandTest {
         assertEquals(0, code2, text2)
         assertFalse("first time" in text2)
         assertEquals(before, snapshot())
+    }
+
+    @Test fun rejectsUnavailableFormatsAndInvalidWidthsBeforeRendering() {
+        assertEquals(EXIT_USAGE, cli(*base, "--format", "unknown").first)
+        assertEquals(EXIT_USAGE, cli(*base, "--width", "1919").first)
+        val (code, text) = cli(*base, "--format", "hevc")
+        assertEquals(EXIT_FAILED, code)
+        assertTrue("libx265" in text, text)
+        assertEquals(0, renders.get())
+    }
+
+    @Test fun selects4444AndScalesTheActualFrames() {
+        val (code, text) = cli(*base, "--format", "prores-4444", "--width", "1920")
+        assertEquals(EXIT_OK, code, text)
+        assertEquals(ExpectedVideo(VideoProfile.PRORES_4444, 1920, 1440, FrameRate(24), 6), joined)
     }
 
     @Test fun rendersARange() {

@@ -48,7 +48,15 @@ object FfmpegCommand {
         "-i", images.directory.resolve(images.pattern).toString(),
         "-frames:v", images.count.toString(),
         "-vf", filter(profile, width, height),
-    ) + profile.codecArgs + listOf(
+    ) + outputArgs(profile, output)
+
+    fun hevc(ffmpeg: String, master: Path, expected: ExpectedVideo, output: Path): List<String> =
+        listOf(ffmpeg) + quiet + listOf(
+            "-y", "-i", master.toString(),
+            "-vf", filter(VideoProfile.HEVC, expected.width, expected.height),
+        ) + outputArgs(VideoProfile.HEVC, output)
+
+    private fun outputArgs(profile: VideoProfile, output: Path) = profile.codecArgs + listOf(
         "-color_primaries", profile.tags.primaries,
         "-color_trc", profile.tags.transfer,
         "-colorspace", profile.tags.matrix,
@@ -66,7 +74,7 @@ object FfmpegCommand {
         listOf(ffprobe, "-v", "error", "-select_streams", "v:0") +
             (if (countFrames) listOf("-count_frames") else emptyList()) + listOf(
             "-show_entries",
-            "stream=codec_name,pix_fmt,width,height,r_frame_rate,color_range,color_space,color_transfer," +
+            "stream=codec_name,codec_tag_string,pix_fmt,width,height,r_frame_rate,color_range,color_space,color_transfer," +
                 "color_primaries,nb_read_frames",
             "-of", "default=noprint_wrappers=1",
             file.toString(),

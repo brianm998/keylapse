@@ -33,7 +33,7 @@ data class ColorTags(val primaries: String, val transfer: String, val matrix: St
 
 /**
  * How one codec is written: the codec arguments, the pixel format the frames must end in and
- * what a probe must report afterwards. ProRes 4444 and HEVC (Milestone 3) become more profiles.
+ * what a probe must report afterwards.
  */
 data class VideoProfile(
     val id: String,
@@ -57,5 +57,15 @@ data class VideoProfile(
             tags = ColorTags.REC709_TV,
             scaleOptions = "out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int",
         )
+        val PRORES_4444 = PRORES_422_HQ.copy(
+            id = "prores-4444", pixelFormat = "yuv444p12le",
+            codecArgs = listOf("-c:v", "prores_ks", "-profile:v", "4"),
+        )
+        val HEVC = PRORES_422_HQ.copy(
+            id = "hevc", codecName = "hevc", pixelFormat = "yuv420p10le",
+            codecArgs = listOf("-c:v", "libx265", "-crf", "16", "-tag:v", "hvc1"),
+            requiredSourceFormat = PRORES_4444.pixelFormat,
+        )
+        val exports = listOf(PRORES_422_HQ, PRORES_4444, HEVC)
     }
 }
