@@ -1,0 +1,21 @@
+# Changelog
+
+## 1.0.0 (not released)
+
+**Not ready for release.** Nothing is tagged or published. The open items are in [docs/release/checklist.md](docs/release/checklist.md).
+
+The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-line tool (`keylapse --version`). Release builds pass the tag's number with `-Pkeylapse.version`.
+
+### Added
+
+- Command-line tool: `doctor`, `render` and `verify`, with keyframed exposure, temperature and tint, ProRes 422 HQ, ProRes 4444 and HEVC output, resumable exports and cancellation with Ctrl-C.
+- RawTherapee and Adobe (DNG Converter previews, Photoshop finals) engines, each used for 16-bit only after its depth and settings checks pass on the machine.
+- Desktop app: import, frame, compare and grid views, keyframe editing with undo, playback, deflicker, export with resume, first-run guide.
+- Bundled FFmpeg (GPL, with libx265), ffprobe and ExifTool in native packages; notices and licence files.
+- Packages: Linux `.deb` and portable archive, Windows `.msi` (unsigned), macOS `.dmg` script (signing and notarizing untested).
+
+### Known limits
+
+- Photoshop finals, Windows Adobe support, signing and notarizing are untested: see the checklist.
+- Camera results exist for a Sony sequence only. Canon, Nikon, Fujifilm and DNG rows are untested.
+- Intel Macs are not supported. H.264 output is not offered.
