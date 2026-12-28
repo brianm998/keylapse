@@ -8,6 +8,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 - Code must run on macOS, Linux and Windows. Keep operating-system differences behind the platform interfaces, and use `Path`, never hand-built path strings.
 - Branch from `develop` and merge back to `develop`.
 - Tests must pass without raw engines or real photos. Tests that need them read `KEYLAPSE_TEST_SEQUENCE` and report themselves as skipped when it is unset.
+- If `KEYLAPSE_TEST_SEQUENCE` is unset, read the folder from the one-line file `~/.config/keylapse/test-sequence` and export it for the run; ask the owner only if that file is missing too. Never write the path into the repository.
 - The interface follows the Lightroom-like layout in STARTUP.md. Don't model it on LRTimelapse, and don't copy Adobe's icons or artwork.
 - Never open windows on screen in tests. Render interface tests offscreen.
 
