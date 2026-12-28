@@ -41,7 +41,7 @@ private class GradientEngine(private val dir: Path, private val obeys: Boolean =
     override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = flowOf(*jobs.map { job ->
         val ev = (job.settings["ev"] as SettingValue.Numeric).value
         val k = (job.settings["k"] as SettingValue.Numeric).value
-        val gain = if (obeys) Math.pow(2.0, ev) * (if (flip) 0.5 else 1.0).let { if (flip) Math.pow(2.0, -ev) / 0.5 else 1.0 } else 1.0
+        val gain = if (!obeys) 1.0 else if (flip) Math.pow(2.0, -ev) else Math.pow(2.0, ev)
         val warm = if (obeys) Math.sqrt(k / 5500.0).let { if (flip) 1 / it else it } else 1.0
         val g = doubleArrayOf(gain * warm, gain, gain / warm)
         val w = 2000; val h = 100
