@@ -8,3 +8,8 @@ dependencies {
     implementation(project(":video"))
     testImplementation(testFixtures(project(":engine-api")))
 }
+
+tasks.test {
+    // The kill test starts a second JVM with the test classpath.
+    systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
+}

@@ -14,6 +14,8 @@ data class RenderRequest(
     val workBase: java.nio.file.Path?,
     /** `--engine`; null means the default for this machine. */
     val engine: io.github.brianm998.keylapse.verify.EngineKind? = null,
+    /** `--restart`: discard an interrupted render of this folder instead of continuing it. */
+    val restart: Boolean = false,
 ) {
     companion object {
         fun parse(
@@ -24,6 +26,7 @@ data class RenderRequest(
             keyframes: List<String>,
             workDir: String?,
             engine: String? = null,
+            restart: Boolean = false,
         ): RenderRequest = RenderRequest(
             java.nio.file.Path.of(folder),
             java.nio.file.Path.of(out),
@@ -32,6 +35,7 @@ data class RenderRequest(
             KeyframeParser.parseAll(keyframes),
             workDir?.let { java.nio.file.Path.of(it) },
             engine?.let(::parseEngine),
+            restart,
         )
     }
 }
