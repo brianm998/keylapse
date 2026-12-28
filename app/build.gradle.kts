@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":metadata"))
     implementation(project(":engine-api"))
     implementation(project(":engine-rawtherapee"))
+    implementation(project(":engine-adobe"))
     implementation(project(":verify"))
     implementation(project(":video"))
     implementation(project(":render"))
@@ -19,6 +20,7 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.serialization.json)
     testImplementation(libs.coroutines.test)
+    testImplementation(testFixtures(project(":engine-api")))
 
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
