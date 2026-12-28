@@ -98,9 +98,23 @@ class AppState(
             return EditResult.Rejected(e.message ?: "invalid edit")
         }
         if (result === h.project) return EditResult.NoChange
-        publish(h.record(command, result, clock.millis(), mergeWindowMillis))
+        val window = when {
+            !gesture -> mergeWindowMillis
+            gestureFirst -> Long.MIN_VALUE
+            else -> Long.MAX_VALUE
+        }
+        if (gesture) gestureFirst = false
+        publish(h.record(command, result, clock.millis(), window))
         EditResult.Applied
     }
+
+    private var gesture = false
+    private var gestureFirst = false
+
+    /** Until [endGesture], every edit with the same merge key (a slider drag) is one undo step, however long it takes. */
+    fun beginGesture() = synchronized(lock) { gesture = true; gestureFirst = true }
+
+    fun endGesture() = synchronized(lock) { gesture = false; gestureFirst = false }
 
     fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) publish(it.undo()) } }
 

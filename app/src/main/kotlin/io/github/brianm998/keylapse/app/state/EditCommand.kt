@@ -27,6 +27,8 @@ sealed interface EditCommand {
 
     data class AddKeyframe(val control: ControlKey, val frame: Int, val value: SettingValue) : EditCommand {
         override val name get() = "Add ${control.id} keyframe at frame $frame"
+        // Adding a keyframe and then dragging its value is one undo step.
+        override val mergeKey get() = "keyframe:${control.id}:$frame"
 
         override fun apply(project: Project): Project = project.editKeyframes(control) { list ->
             requireFrame(project, frame)

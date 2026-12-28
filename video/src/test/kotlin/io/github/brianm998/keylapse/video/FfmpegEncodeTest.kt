@@ -3,7 +3,11 @@ package io.github.brianm998.keylapse.video
 import io.github.brianm998.keylapse.process.JobLog
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
+import kotlin.math.abs
+import kotlin.time.measureTime
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
@@ -53,9 +57,18 @@ class FfmpegEncodeTest {
 
     private fun decodeLuma(file: Path): ByteArray {
         val raw = dir.resolve(file.fileName.toString() + ".y")
-        ff("-i", file.toString(), "-vf", "extractplanes=y", "-pix_fmt", "gray10le", "-f", "rawvideo", raw.toString())
+        ff("-i", file.toString(), "-vf", "extractplanes=y", "-f", "rawvideo", raw.toString())
         return Files.readAllBytes(raw)
     }
+
+    private fun row(file: Path): List<Int> {
+        val luma = decodeLuma(file)
+        return (0 until w).map { i ->
+            (luma[2 * i].toInt() and 0xff) or ((luma[2 * i + 1].toInt() and 0xff) shl 8)
+        }
+    }
+
+    private fun levels(file: Path) = row(file).toSet().size
 
     private fun encoder() = SegmentEncoder("ffmpeg", "ffprobe")
 
@@ -68,11 +81,87 @@ class FfmpegEncodeTest {
         val done = assertIs<VideoOutcome.Done>(r)
         assertEquals(4, done.info.decodedFrames)
         assertEquals("yuv422p10le", done.info.pixelFormat)
-        val luma = decodeLuma(out)
-        val levels = HashSet<Int>()
-        for (i in 0 until w) levels += (luma[2 * i].toInt() and 0xff) or ((luma[2 * i + 1].toInt() and 0xff) shl 8)
-        assertTrue(levels.size > 256, "levels: ${levels.size}")
+        val hq = levels(out)
+        assertTrue(hq > 320, "levels: $hq")
+        val master = dir.resolve("master.mov")
+        val encoder4444 = SegmentEncoder("ffmpeg", "ffprobe", VideoProfile.PRORES_4444)
+        log("4444").use { assertIs<VideoOutcome.Done>(encoder4444.encode(seq, rate, w, h, master, it)) }
+        assertTrue(levels(master) > hq)
         assertEquals(emptyList(), Files.list(dir.resolve(".")).use { s -> s.filter { it.fileName.toString().endsWith(".part") }.toList() })
+    }
+
+    @Test
+    fun `HEVC from an odd 4444 master keeps more than 8 bits and the QuickTime tag`() = runBlocking {
+        need()
+        val hevc = HevcEncoder("ffmpeg", "ffprobe")
+        assumeTrue(hevc.unavailableReason() == null, "Needs 10-bit libx265")
+        val seq = makeTiffs("gradient", 4, "rgb48le")
+        val master = dir.resolve("master.mov")
+        val output = dir.resolve("share.mov")
+        log("share").use { log ->
+            val encoder = SegmentEncoder("ffmpeg", "ffprobe", VideoProfile.PRORES_4444)
+            assertIs<VideoOutcome.Done>(encoder.encode(seq, rate, w + 1, h + 1, master, log))
+            val expected = ExportSettings(VideoProfile.HEVC).output(w + 1, h + 1, rate, 4)
+            val result = assertIs<VideoOutcome.Done>(hevc.encode(master, expected, output, log))
+            assertEquals("hvc1", result.info.codecTag)
+            assertTrue(levels(output) > 320)
+        }
+    }
+
+    /** Diagnostic only. An unavailable hardware session must never enable an export option. */
+    @Test
+    @EnabledOnOs(OS.MAC)
+    fun `compare VideoToolbox with software on a gradient`() = runBlocking {
+        need()
+        val seq = makeTiffs("comparison", 24, "rgb48le")
+        val master = dir.resolve("prores-4444.mov")
+        val prober = Prober("ffprobe")
+        val unavailable = mutableListOf<String>()
+        for (profile in VideoProfile.exports) {
+            val hevc = profile == VideoProfile.HEVC
+            if (hevc && HevcEncoder("ffmpeg", "ffprobe").unavailableReason() != null) {
+                unavailable += "libx265"
+                continue
+            }
+            val input = if (hevc) listOf("-i", master.toString()) else
+                listOf("-framerate", rate.text, "-start_number", "1", "-i", seq.directory.resolve(seq.pattern).toString())
+            val hardware = when (profile) {
+                VideoProfile.PRORES_422_HQ -> profile.copy(pixelFormat = "p210le")
+                VideoProfile.PRORES_4444 -> profile.copy(pixelFormat = "p416le")
+                else -> profile.copy(pixelFormat = "p010le")
+            }
+            val options = if (hevc) listOf("-profile:v", "main10", "-b:v", "8M", "-tag:v", "hvc1")
+                else profile.codecArgs.drop(2)
+            val candidate = hardware.copy(
+                id = "vt-${profile.id}",
+                codecArgs = listOf("-c:v", "${profile.codecName}_videotoolbox", "-allow_sw", "0") + options,
+            )
+            var reference = emptyList<Int>()
+            for (codec in listOf(profile, candidate)) {
+                val file = dir.resolve("${codec.id}.mov")
+                val args = input + listOf("-vf", FfmpegCommand.filter(codec, w, h)) + codec.codecArgs +
+                    listOf("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", file.toString())
+                val elapsed = try {
+                    measureTime { ff(*args.toTypedArray()) }
+                } catch (e: AssertionError) {
+                    if (codec == profile) throw e
+                    unavailable += "${codec.id} ${e.message?.lineSequence()?.firstOrNull()}"
+                    continue
+                }
+                val info = log(codec.id).use { prober.probe(file, true, it) }
+                val errors = info?.let { ProbeParser.mismatches(it, ExpectedVideo(profile, w, h, rate, seq.count)) }
+                if (errors == null || errors.isNotEmpty()) {
+                    if (codec == profile) error("Bad reference $info")
+                    unavailable += "${codec.id} failed $info"
+                    continue
+                }
+                val samples = row(file)
+                if (codec == profile) reference = samples
+                val mae = samples.zip(reference) { a, b -> abs(a - b) }.average()
+                println("${codec.id} $elapsed ${samples.toSet().size} levels, MAE $mae, $info")
+            }
+        }
+        assumeTrue(unavailable.isEmpty(), unavailable.joinToString())
     }
 
     @Test

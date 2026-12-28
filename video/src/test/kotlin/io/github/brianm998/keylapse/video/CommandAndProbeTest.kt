@@ -27,6 +27,22 @@ class CommandAndProbeTest {
     }
 
     @Test
+    fun `only Main10 capable x265 is available and HEVC cannot be joined`() {
+        assertTrue(!HevcEncoder.supportsMain10(listOf("out| Codec 'libx265' is not recognized")))
+        assertTrue(!HevcEncoder.supportsMain10(listOf("out| Supported pixel formats: yuv420p")))
+        assertTrue(HevcEncoder.supportsMain10(listOf("out| Supported pixel formats: yuv420p yuv420p10le")))
+        assertFailsWith<IllegalArgumentException> { Joiner("ffmpeg", "ffprobe", VideoProfile.HEVC) }
+        assertFailsWith<IllegalArgumentException> { SegmentEncoder("ffmpeg", "ffprobe", VideoProfile.HEVC) }
+        val export = ExportSettings(VideoProfile.HEVC, 1920)
+        val expected = export.output(3840, 2160, FrameRate(24), 6)
+        assertEquals(1080, expected.height)
+        val command = FfmpegCommand.hevc("ffmpeg", Path.of("master.mov"), expected, Path.of("out.mov"))
+        assertTrue(command.any { it.startsWith("scale=1920:1080:") && ",format=yuv420p10le," in it })
+        val info = StreamInfo("hevc", "yuv420p10le", 1920, 1080, FrameRate(24), 6, "bt709", "bt709", "bt709", "tv", "hev1")
+        assertTrue(ProbeParser.mismatches(info, expected).single().contains("hvc1"))
+    }
+
+    @Test
     fun `fractional rates stay exact`() {
         assertEquals("30000/1001", FrameRate(30000, 1001).text)
         assertTrue(FrameRate(24).sameAs(FrameRate(48, 2)))

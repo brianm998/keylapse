@@ -35,7 +35,7 @@ data class RenderFingerprint(
         else if (version != old.version) add("the $engine version changed from ${old.version} to $version")
         if (settings != old.settings) add("the settings (keyframes or resolved values) are different")
         if (sources != old.sources) add("the source files or the chosen frames are different")
-        if (export != old.export) add("the export settings (frame rate, bit depth, chunk size or output) are different")
+        if (export != old.export) add("the export settings (format, width, frame rate, bit depth, chunk size or output) are different")
     }
 }
 
@@ -60,6 +60,7 @@ data class RenderJournal(
     val chunkSize: Int,
     val reference: ImageInfo?,
     val chunks: List<JournalChunk>,
+    val masterHash: String? = null,
 ) {
     fun text(): String {
         val body = buildString {
@@ -71,6 +72,7 @@ data class RenderJournal(
             appendLine(line("export", fingerprint.export))
             appendLine(line("plan", chunkCount.toString(), chunkSize.toString()))
             reference?.let { appendLine(line("image", it.width.toString(), it.height.toString(), it.bitsPerSample.toString(), it.channels.toString())) }
+            masterHash?.let { appendLine(line("master", it)) }
             for (c in chunks) {
                 appendLine(line("done", c.number.toString(), c.frames.toString(), c.bytes.toString(), c.sha256, c.file ?: "-"))
                 for (m in c.missing) appendLine(line("missing", c.number.toString(), m.index.toString(), m.source.toString(), m.reason))
@@ -150,7 +152,10 @@ data class RenderJournal(
                 }
             }
             if (chunks.withIndex().any { (i, c) -> c.number != i }) return Read.Damaged("its chunks are out of order")
-            val journal = RenderJournal(RenderFingerprint(engine, version, settings, sources, export), plan[1].toInt(), plan[2].toInt(), image, chunks)
+            val journal = RenderJournal(
+                RenderFingerprint(engine, version, settings, sources, export), plan[1].toInt(), plan[2].toInt(), image, chunks,
+                fields.singleOrNull { it[0] == "master" }?.get(1),
+            )
             if (chunks.size > journal.chunkCount) return Read.Damaged("it lists more chunks than were planned")
             return Read.Found(journal)
         }
