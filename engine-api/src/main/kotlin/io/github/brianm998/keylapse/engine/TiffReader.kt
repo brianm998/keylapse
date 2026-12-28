@@ -68,7 +68,7 @@ object TiffReader {
             val total = n * unit
             if (n > 1_000_000) throw ImageFormatException("tag $tag has too many values")
             val data: ByteBuffer = if (total <= 4) {
-                entries.duplicate().order(bo).apply { position(o + 8) }
+                entries.duplicate().apply { position(o + 8) }.slice().order(bo)
             } else {
                 val off = entries.getInt(o + 8).toLong() and 0xFFFFFFFFL
                 if (off + total > size) throw ImageFormatException("tag $tag data is outside the file")
