@@ -1,0 +1,152 @@
+package io.github.brianm998.keylapse.render.deflicker
+
+import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.deflickerStep
+import io.github.brianm998.keylapse.core.deflicker.estimateGain
+import io.github.brianm998.keylapse.core.deflicker.smoothTarget
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.render.preview.BatchPolicy
+import io.github.brianm998.keylapse.render.preview.PreviewCache
+import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val tolerance: Double = 0.01) {
+    init {
+        require(window > 0 && tolerance.isFinite() && tolerance > 0)
+    }
+}
+
+data class DeflickerResult(
+    val layer: DeflickerLayer,
+    val analysis: DeflickerAnalysis,
+    val passes: Int,
+    val gain: Double,
+    val rms: Double?,
+    val skipped: Map<Int, String>,
+    val clamped: Set<Int>,
+)
+
+/** [baseline] contains engine jobs resolved without deflicker. Only publish the returned layer on success. */
+class DeflickerRun(
+    private val engine: RawEngine,
+    private val version: String,
+    private val cache: PreviewCache,
+    private val edge: Int = 640,
+) {
+    private val exposure = engine.controls(version).single { it.shared == SharedControl.EXPOSURE }
+
+    suspend fun run(
+        baseline: List<FrameJob>,
+        previous: DeflickerLayer = DeflickerLayer(),
+        options: DeflickerOptions = DeflickerOptions(),
+    ): DeflickerResult = withContext(Dispatchers.IO) {
+        require(baseline.isNotEmpty() && baseline.zipWithNext().all { (a, b) -> b.index == a.index + 1 })
+        val queue = PreviewQueue(this, engine, version, cache, edge, maxParallel = 1, batches = BatchPolicy(userBatch = 12))
+        try {
+            val measure = PreviewMeasure(queue, edge, options.area)
+            val frames = baseline.associateBy { it.index }
+            val skipped = mutableMapOf<Int, String>()
+            val clamped = mutableSetOf<Int>()
+            val first = measure.read(baseline, skipped)
+            val curve = smoothTarget(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN }, options.window)
+            val target = first.keys.associateWith { curve[it - baseline.first().index] }
+            val active = first.keys.sorted().toMutableList()
+            val best = first.toMutableMap()
+            val offsets = mutableMapOf<Int, Double>()
+            val stalled = mutableSetOf<Int>()
+            var gain = 1.0
+            var passes = 0
+            var rms: Double? = null
+            while (active.isNotEmpty()) {
+                ensureActive()
+                fun samples(values: Map<Int, Double>) = DoubleArray(active.size) { values.getValue(active[it]) }
+                val desired = samples(target)
+                val measured = samples(best)
+                val layer = DoubleArray(active.size) { offsets[active[it]] ?: 0.0 }
+                val step = deflickerStep(desired, measured, gain, layer)
+                rms = step.rmsError
+                if (rms < options.tolerance || passes == 5) break
+                val next = if (passes == 0) {
+                    gain = probeGain(active, frames, first, measure)
+                    deflickerStep(desired, measured, gain, layer).layer
+                } else step.layer
+
+                val candidates = mutableMapOf<Int, Double>()
+                val jobs = active.mapIndexedNotNull { i, index ->
+                    if (index in stalled) return@mapIndexedNotNull null
+                    val job = frames.getValue(index)
+                    val base = exposureOf(job)
+                    val requested = base + next[i]
+                    val used = requested.coerceIn(exposure.min, exposure.max)
+                    if (used != requested) clamped += index
+                    if (abs(used - (base + layer[i])) < 1e-12) return@mapIndexedNotNull null
+                    candidates[index] = used - base
+                    withExposure(job, used)
+                }
+                if (jobs.isEmpty()) break
+                passes++
+                val results = measure.read(jobs, skipped)
+                for ((index, value) in results) {
+                    val goal = target.getValue(index)
+                    if (abs(goal - value) < abs(goal - best.getValue(index))) {
+                        best[index] = value
+                        offsets[index] = candidates.getValue(index)
+                    } else stalled += index
+                }
+                active.removeAll(skipped.keys)
+                if (active.isEmpty()) rms = null
+            }
+            ensureActive()
+            val state = if (rms != null && rms < options.tolerance) DeflickerState.CONVERGED else DeflickerState.BEST_EFFORT
+            val kept = previous.offsets.toMutableMap()
+            for (index in active) {
+                kept.remove(index)
+                offsets[index]?.let { kept[index] = it }
+            }
+            DeflickerResult(
+                DeflickerLayer(kept), DeflickerAnalysis(target, options.window, options.area, state),
+                passes, gain, rms, skipped, clamped,
+            )
+        } finally {
+            coroutineContext.cancelChildren()
+        }
+    }
+
+    private fun exposureOf(job: FrameJob) =
+        (job.settings[exposure.key] as? SettingValue.Numeric)?.value ?: exposure.default
+
+    private fun withExposure(job: FrameJob, ev: Double) =
+        job.copy(settings = job.settings + (exposure.key to SettingValue.Numeric(ev)))
+
+    private suspend fun probeGain(
+        active: List<Int>,
+        frames: Map<Int, FrameJob>,
+        first: Map<Int, Double>,
+        measure: PreviewMeasure,
+    ): Double {
+        val indices = listOf(active.first(), active[active.size / 2], active.last()).distinct()
+        val delta = minOf(0.1, (exposure.max - exposure.min) / 2)
+        val signs = indices.associateWith { if (exposureOf(frames.getValue(it)) + delta <= exposure.max) 1 else -1 }
+        val probes = indices.map {
+            val job = frames.getValue(it)
+            withExposure(job, exposureOf(job) + signs.getValue(it) * delta)
+        }
+        // A failed probe loses only that pair. The original preview is still usable.
+        val shifted = measure.read(probes, mutableMapOf())
+        val differences = DoubleArray(indices.size) { i ->
+            val index = indices[i]
+            ((shifted[index] ?: Double.NaN) - first.getValue(index)) * signs.getValue(index)
+        }
+        return estimateGain(DoubleArray(indices.size), differences, delta)
+    }
+}

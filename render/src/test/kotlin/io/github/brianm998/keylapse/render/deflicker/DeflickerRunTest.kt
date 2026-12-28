@@ -1,0 +1,114 @@
+package io.github.brianm998.keylapse.render.deflicker
+
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.render.preview.PreviewCache
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class DeflickerRunTest {
+    private val root = Files.createTempDirectory("deflicker")
+    private val fake = FakeEngine(root.resolve("engine"))
+    private val cache = PreviewCache(root.resolve("cache"), 1_000_000)
+    private val runner = DeflickerRun(fake, "1.0", cache, 96)
+    private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val random = Random(4395)
+    private val points = (1..30).map { Keyframe(it, SettingValue.Numeric(if (random.nextBoolean()) 0.2 else -0.2)) }
+    private val base = BaseLayer(mapOf("temperature" to SettingValue.Numeric(5300.0)))
+    private val keys = KeyframeLayer(listOf(Keyframes(exposure, points)))
+    private val previous = DeflickerLayer(mapOf(2 to 0.13, 40 to 0.4))
+    private val jobs = points.map {
+        val source = Files.createFile(root.resolve("frame-" + it.frame))
+        val temperature = ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
+        FrameJob(source, it.frame, resolveFrame(SettingsLayers(base, keys), it.frame, listOf(exposure, temperature)).values)
+    }
+
+    @AfterTest fun cleanup() { root.toFile().deleteRecursively() }
+
+    @Test fun correctsPointTwoEvWithoutEditingUserSettingsAndReusesCachedPreviews() = runBlocking {
+        val before = jobs.map { it.settings.toMap() }
+        val initial = runner.run(jobs, options = DeflickerOptions(tolerance = 2.0))
+        assertEquals(0, initial.passes)
+        val result = runner.run(jobs, previous)
+        assertEquals(initial.analysis.target, result.analysis.target)
+        assertTrue(result.passes in 1..5)
+        assertTrue(result.gain > 1.5)
+        assertTrue(result.rms!! < 0.01, result.toString())
+        assertEquals(DeflickerState.CONVERGED, result.analysis.state)
+        assertEquals(30, result.analysis.target.size)
+        assertEquals(points, keys.byControl.getValue("exposure").frames)
+        assertEquals(mapOf("temperature" to SettingValue.Numeric(5300.0)), base.values)
+        assertEquals(before, jobs.map { it.settings })
+        assertEquals(0.4, result.layer.exposureOffset(40))
+        val counts = jobs.map { fake.attemptsFor(it.index) }
+        assertEquals(result.analysis, runner.run(jobs).analysis)
+        assertEquals(counts, jobs.map { fake.attemptsFor(it.index) })
+    }
+
+    @Test fun unchangedFramesAreNotRenderedAgainEvenAfterCacheEviction() = runBlocking {
+        cache.maxBytes = 0
+        val mostlyFlat = jobs.map { job ->
+            job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (job.index == 22) 0.2 else 0.0)))
+        }
+        val result = runner.run(mostlyFlat, options = DeflickerOptions(window = 5))
+        assertTrue(result.passes > 0)
+        // Frame 5 lies outside the flicker's window and is not one of the three probes.
+        assertEquals(1, fake.attemptsFor(5))
+        assertTrue(fake.attemptsFor(22) > 1)
+    }
+
+    @Test fun skipsFailuresAndKeepsTheirOldOffsets() = runBlocking {
+        fake.inject(2, FakeEngine.Fault.FAIL_ALWAYS)
+        val result = runner.run(jobs, previous)
+        assertEquals(setOf(2), result.skipped.keys)
+        assertEquals(1, fake.attemptsFor(2))
+        assertEquals(0.13, result.layer.exposureOffset(2))
+        assertTrue(2 !in result.analysis.target)
+        assertTrue(result.rms!! < 0.01)
+    }
+
+    @Test fun unusableAreaDoesNotReportFalseConvergence() = runBlocking {
+        val result = runner.run(jobs.take(3), previous, DeflickerOptions(area = Area(200, 200, 1, 1)))
+        assertEquals(3, result.skipped.size)
+        assertEquals(null, result.rms)
+        assertEquals(previous.offsets, result.layer.offsets)
+    }
+
+    @Test fun clampsAndKeepsTheBestMeasuredLayer() = runBlocking {
+        val limited = object : RawEngine by fake {
+            override fun controls(version: String) = fake.controls(version).map {
+                if (it.shared == SharedControl.EXPOSURE) it.copy(min = -0.21, max = 0.21) else it
+            }
+        }
+        val dark = jobs.mapIndexed { i, job ->
+            job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (i == 3) 0.21 else -0.21)))
+        }
+        val result = DeflickerRun(limited, "1.0", cache, 96).run(dark, options = DeflickerOptions(tolerance = 1e-8))
+        assertTrue(result.clamped.isNotEmpty())
+        assertTrue(result.rms!! > 1e-8)
+        assertEquals(DeflickerState.BEST_EFFORT, result.analysis.state)
+        assertTrue(result.layer.exposureOffset(4) < 0)
+        assertTrue(result.passes <= 5)
+    }
+
+    @Test fun cancellationLeavesPreviousLayerAlone() = runBlocking {
+        fake.inject(2, FakeEngine.Fault.STALL)
+        var published = previous
+        val job = launch { published = runner.run(jobs, previous).layer }
+        withTimeout(5000) { while (fake.attemptsFor(2) == 0) yield() }
+        job.cancelAndJoin()
+        assertTrue(published === previous)
+        assertEquals(mapOf(2 to 0.13, 40 to 0.4), previous.offsets)
+    }
+}

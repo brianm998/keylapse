@@ -11,7 +11,19 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** Brings a project file's JSON up to [ProjectFile.CURRENT_VERSION], one version at a time. */
 object Migration {
-    private val steps: Map<Int, (JsonObject) -> JsonObject> = mapOf(1 to ::v1ToV2)
+    private val steps: Map<Int, (JsonObject) -> JsonObject> = mapOf(1 to ::v1ToV2, 2 to ::v2ToV3)
+
+    // Older offsets have no measured target to establish that they are current.
+    private fun v2ToV3(old: JsonObject): JsonObject {
+        val offsets = (old["layers"] as? JsonObject)?.get("deflicker") as? JsonObject
+        val analysis = if (offsets.isNullOrEmpty()) JsonNull else JsonObject(
+            mapOf(
+                "target" to JsonObject(emptyMap()), "window" to JsonPrimitive(15),
+                "area" to JsonNull, "state" to JsonPrimitive("STALE"),
+            ),
+        )
+        return JsonObject(old + mapOf("schemaVersion" to JsonPrimitive(3), "analysis" to analysis))
+    }
 
     fun migrate(root: JsonObject): JsonObject {
         val version = (root["schemaVersion"] as? JsonPrimitive)?.intOrNull

@@ -1,5 +1,7 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
@@ -152,6 +154,32 @@ class RenderCommandTest {
     }
 
     private fun leftovers() = Files.list(outFolder).use { s -> s.map { it.name }.toList() }
+
+    @Test fun deflickerMeasuresBeforeFinalsAndProtectsTheSource() {
+        val before = snapshot()
+        val (code, text) = cli(
+            source.toString(), "--out", movie().toString(), "--deflicker", "--deflicker-window", "9",
+            "--deflicker-area", "0,0,64,64", "--deflicker-tolerance", "0.02",
+        )
+        assertEquals(0, code, text)
+        val file = text.lineSequence().single { it.startsWith("Saved deflicker project to ") }.substringAfter("project to ")
+        val saved = ProjectFile.load(Path.of(file))
+        assertEquals(Area(0, 0, 64, 64), saved.analysis?.area)
+        assertEquals(6, saved.analysis?.target?.size)
+        assertTrue(saved.keyframes.byControl.isEmpty())
+        assertTrue("window 9" in text && "tolerance 0.02" in text, text)
+        assertTrue(text.indexOf("Deflicker after") in 0 until text.indexOf("Frames 6 of 6"), text)
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun invalidDeflickerArgumentsStopBeforeRendering() {
+        for ((option, value) in listOf("--deflicker-window" to "0", "--deflicker-area" to "0,1,-2,3", "--deflicker-tolerance" to "NaN")) {
+            val (code, text) = cli(*base, "--deflicker", option, value)
+            assertEquals(2, code, text)
+            assertTrue(option in text, text)
+        }
+        assertEquals(0, renders.get())
+    }
 
     @Test fun rendersAndLeavesTheSourceAlone() {
         val before = snapshot()
