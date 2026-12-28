@@ -20,7 +20,7 @@ Entitlements (`packaging/macos/entitlements.plist`): apple-events (Photoshop), p
 
 ## Status
 
-- Unsigned build, bundle metadata, architecture check: **[TESTED]** on Apple silicon macOS with a Homebrew JDK 21 and stand-in tools. A full build with the real FFmpeg failed on this machine in `packaging/ffmpeg.sh` ("x265 not found using pkg-config"); that belongs to the native tool build.
+- Unsigned build, bundle metadata, architecture check: **[TESTED]** on Apple silicon macOS with a Homebrew JDK 21 and the real FFmpeg 9.1, x265 4.4, ExifTool 13.68 and Perl 5.44.0, built from source (Apple M5 Ultra, macOS 27.2, 2026-12-28). The FFmpeg programs and Perl target macOS 14.0.
 - Signing, notarization, stapling, `spctl`: **[UNTESTED]**, waiting for the owner's Developer ID certificate and notary profile.
 - Release builds should use Temurin or Corretto 21; Compose warns about Homebrew's JDK.
 

@@ -15,4 +15,6 @@ Use a JDK 21 matching the target, Python 3.12+ (`KEYLAPSE_PYTHON` defaults to `p
 
 On macOS the build puts Apple's tools first on PATH and targets macOS 14, whatever the build machine runs; the smoke test checks both FFmpeg programs' minimum version. On Linux, FFmpeg links dynamically only to glibc (including `libmvec`), `libgcc_s` and `libstdc++`, and the smoke test refuses anything else.
 
-[UNTESTED] Native builds, installer signing and release asset hosting need release-runner evidence.
+[TESTED: Apple M5 Ultra, macOS 27.2, 2026-12-28] The macOS native build, its smoke test and the bundled video test pass.
+
+[UNTESTED] Linux and Windows native builds, installer signing and release asset hosting need release-runner evidence.
