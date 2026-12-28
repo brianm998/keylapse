@@ -24,7 +24,13 @@ sealed interface FrameResult {
     val index: Int
 
     /** [bitsVerified] is the engine's own claim; the output checks decide whether to believe it. */
-    data class Ok(override val index: Int, val file: Path, val bitsVerified: Boolean) : FrameResult
+    data class Ok(
+        override val index: Int,
+        val file: Path,
+        val bitsVerified: Boolean,
+        /** Shown to the user with the frame, e.g. "8-bit final". Null for the engine's normal output. */
+        val label: String? = null,
+    ) : FrameResult
 
     data class Failed(override val index: Int, val reason: String, val retryable: Boolean) : FrameResult
 }

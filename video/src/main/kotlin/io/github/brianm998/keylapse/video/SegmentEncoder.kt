@@ -26,20 +26,30 @@ class SegmentEncoder(
         target: Path,
         log: JobLog,
         overwrite: Boolean = false,
+        /**
+         * True only when the engine declares that its finals are 8-bit (the DNG Converter route
+         * without Photoshop). Then rgb24 is accepted as well as rgb48le. Otherwise 8-bit is refused.
+         */
+        eightBitFinals: Boolean = false,
     ): VideoOutcome {
         if (width <= 0 || height <= 0 || width % 2 != 0) return VideoOutcome.Failed("Size ${width}x$height must be positive with an even width")
         if (profile.pixelFormat.contains("420") && height % 2 != 0) return VideoOutcome.Failed("Height must be even for 4:2:0")
         images.all.firstOrNull { !Files.isRegularFile(it) }?.let { return VideoOutcome.Failed("Missing image $it") }
         val source = prober.probe(images.first, countFrames = false, log)
             ?: return VideoOutcome.Failed("Could not probe ${images.first}")
-        if (source.pixelFormat != profile.requiredSourceFormat) {
+        val accepted = listOfNotNull(profile.requiredSourceFormat, if (eightBitFinals) EIGHT_BIT_FORMAT else null)
+        if (source.pixelFormat !in accepted) {
             return VideoOutcome.Failed(
-                "Refused: ${images.first.fileName} is ${source.pixelFormat ?: "unknown"}, not ${profile.requiredSourceFormat}",
+                "Refused: ${images.first.fileName} is ${source.pixelFormat ?: "unknown"}, not ${accepted.joinToString(" or ")}",
             )
         }
         val expected = ExpectedVideo(profile, width, height, rate, images.count)
         return job.run(target, overwrite, expected, log) { temp ->
             FfmpegCommand.encodeSegment(ffmpeg, images, rate, width, height, profile, temp)
         }
+    }
+
+    private companion object {
+        const val EIGHT_BIT_FORMAT = "rgb24"
     }
 }
