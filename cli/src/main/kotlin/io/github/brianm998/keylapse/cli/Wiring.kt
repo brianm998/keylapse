@@ -1,6 +1,19 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.engine.AdobeProgram
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.adobe.AdobeApps
+import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
+import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
+import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
+import kotlinx.coroutines.flow.Flow
+import io.github.brianm998.keylapse.platform.OperatingSystem
+import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
 import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
@@ -34,28 +47,87 @@ class Wiring(
     val defaultWorkBase: Path,
     val disk: DiskSpace = DiskSpace.SYSTEM,
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
+    /** The engines to choose between. Null means [engineFor] is the only engine and no choice is made. */
+    val engines: EngineSet? = null,
 )
 
-/** Finds RawTherapee, ExifTool and FFmpeg on this machine. Throws [WiringException] naming what is missing. */
+/** What the machine has, and how to build the engine a chosen option stands for. */
+class EngineSet(
+    /** Detection and stored results, as facts for [io.github.brianm998.keylapse.verify.EngineChoice]. */
+    val facts: (VerificationStore) -> EngineFacts,
+    /** Makes the engine for [option] writing its finals into the given new folder. */
+    val engineFor: (EngineOption, Path) -> RawEngine,
+)
+
+/** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
+internal class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
+    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = adobe.renderEightBitFinals(jobs)
+}
+
+internal fun hostOf(os: OperatingSystem) = when (os) {
+    OperatingSystem.MACOS -> HostSystem.MACOS
+    OperatingSystem.LINUX -> HostSystem.LINUX
+    OperatingSystem.WINDOWS -> HostSystem.WINDOWS
+}
+
+/**
+ * Finds ExifTool and FFmpeg, which every render needs, and RawTherapee and the Adobe programs, of which at least one is
+ * needed. Throws [WiringException] naming what is missing.
+ */
 fun realWiring(): Wiring {
     val platform = Platform.current()
     val results = ToolDiscovery(platform.os, platform.tools).findAll(pathVariable = System.getenv("PATH"))
 
-    fun path(tool: Tool): Path = when (val r = results.firstOrNull { it.tool == tool }) {
+    fun find(tool: Tool): Path? = when (val r = results.firstOrNull { it.tool == tool }) {
         is ToolResult.Found -> r.path
         is ToolResult.Broken -> throw WiringException("${tool.id} at ${r.path} does not work: ${r.reason}. Run 'keylapse doctor'.")
-        else -> throw WiringException("${tool.id} was not found. Run 'keylapse doctor' for what to install.")
+        else -> null
     }
 
-    val rawTherapee = path(Tool.RAWTHERAPEE)
+    fun path(tool: Tool): Path = find(tool) ?: throw WiringException("${tool.id} was not found. Run 'keylapse doctor' for what to install.")
+
+    val rawTherapee = find(Tool.RAWTHERAPEE)
     val exiftool = path(Tool.EXIFTOOL)
     val ffmpeg = path(Tool.FFMPEG)
     val ffprobe = path(Tool.FFPROBE)
+    val adobe = AdobeApps.findAll(platform.apps)
+    fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
+    val dng = install(AdobeProgram.DNG_CONVERTER)
+    val photoshop = install(AdobeProgram.PHOTOSHOP)
+    val host = hostOf(platform.os)
+
+    val engines = EngineSet(
+        facts = { store ->
+            EngineFacts(
+                host = host,
+                rawTherapeeInstalled = rawTherapee != null,
+                dngConverterInstalled = dng != null,
+                photoshopInstalled = photoshop != null,
+                // Working means a stored check passed for this Photoshop version on this machine.
+                photoshopWorking = photoshop != null && store.lookup("adobe", photoshop.version)?.passed == true,
+            )
+        },
+        engineFor = { option, dir ->
+            when (option.engine) {
+                EngineKind.RAWTHERAPEE -> RawTherapeeEngine(workDir = dir, executable = checkNotNull(rawTherapee))
+                EngineKind.ADOBE -> {
+                    val engine = AdobeEngine(
+                        install = dng, workDir = dir, exiftool = listOf(exiftool.toString()), platform = platform,
+                        photoshop = if (option.isEightBitFinal) null else photoshop?.let { PhotoshopFinals(it, notifyUser = ::println) },
+                    )
+                    if (option.isEightBitFinal) EightBitFinalEngine(engine) else engine
+                }
+            }
+        },
+    )
     return Wiring(
-        engineFor = { dir -> RawTherapeeEngine(workDir = dir, executable = rawTherapee) },
+        engineFor = { dir ->
+            RawTherapeeEngine(workDir = dir, executable = rawTherapee ?: throw WiringException("rawtherapee was not found. Run 'keylapse doctor' for what to install."))
+        },
         encoder = ProResEncoder(ffmpeg.toString(), ffprobe.toString()),
         metadata = { dir -> ExifToolReader(dir, exiftool.toString()) },
         verificationFolder = platform.appDirs.dataDir.resolve("verification"),
         defaultWorkBase = platform.appDirs.cacheDir,
+        engines = engines,
     )
 }

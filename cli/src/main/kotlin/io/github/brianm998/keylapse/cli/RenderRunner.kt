@@ -35,6 +35,10 @@ import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 
+private object EightBit {
+    const val LABEL = io.github.brianm998.keylapse.verify.EngineChoice.EIGHT_BIT_LABEL
+}
+
 /** Exit codes of `keylapse render`. */
 const val EXIT_OK = 0
 const val EXIT_FAILED = 1
@@ -99,7 +103,9 @@ class RenderRunner(
         val range = (request.frames ?: FrameRangeText(1, sequence.size)).toRange(sequence.size)
 
         val verifyDirectory = work.finals.resolve("verify")
-        val probe = wiring.engineFor(verifyDirectory)
+        val store = VerificationStore(wiring.verificationFolder)
+        val selected = selectEngine(wiring, store, request.engine)
+        val probe = selected.engineFor(verifyDirectory)
         val installed = when (val d = probe.detect()) {
             is Detection.Installed -> d
             Detection.NotInstalled -> throw WiringException("The ${probe.id} engine is not installed. Run 'keylapse doctor'.")
@@ -118,9 +124,15 @@ class RenderRunner(
         if (plan.clamps.isNotEmpty()) reportClamps(plan.clamps)
 
         val first = sequence.frame(range.first)
-        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}")
+        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}${selected.option?.label?.let { " ($it)" } ?: ""}")
 
-        if (!checkEngine(wiring, probe, installed.version, jobs.first().source, verifyDirectory)) return EXIT_FAILED
+        if (selected.eightBit) {
+            // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
+            out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
+        } else {
+            if (!checkEngine(wiring, store, probe, installed.version, jobs.first().source, verifyDirectory)) return EXIT_FAILED
+            out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
+        }
 
         val chunks = ChunkPlan(jobs, first.width ?: FALLBACK_WIDTH, first.height ?: FALLBACK_HEIGHT)
         val missing = ArrayList<MissingFrame>()
@@ -128,7 +140,7 @@ class RenderRunner(
         var done = 0
         val started = nanoTime()
         var runDirectory: Path? = null
-        val finalRender = FinalRender(wiring.engineFor, wiring.encoder, wiring.disk)
+        val finalRender = FinalRender(selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version, finalBits = if (selected.eightBit) 8 else 16)
         finalRender.render(chunks, request.rate, target).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
@@ -227,8 +239,7 @@ class RenderRunner(
      * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
      * checks and stores the result. Returns false, after explaining, when they do not pass.
      */
-    private suspend fun checkEngine(wiring: Wiring, engine: RawEngine, version: String, sample: Path, directory: Path): Boolean {
-        val store = VerificationStore(wiring.verificationFolder)
+    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, sample: Path, directory: Path): Boolean {
         val verifier: EngineVerifier = wiring.verifier(store)
         var record = store.lookup(engine.id, version)
         if (record == null || !record.passed) {
