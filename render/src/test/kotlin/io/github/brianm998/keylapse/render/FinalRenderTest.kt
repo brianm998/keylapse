@@ -1,0 +1,166 @@
+package io.github.brianm998.keylapse.render
+
+import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.video.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.*
+
+class FinalRenderTest {
+    private val root = Files.createTempDirectory("final render ")
+    private val source = Files.createDirectory(root.resolve("photos"))
+    private val output = root.resolve("movie.mov")
+    private lateinit var fake: FakeEngine
+    private val calls = mutableListOf<List<Int>>()
+    private val sequences = mutableListOf<ImageSequence>()
+    private var faults = mapOf<Int, FakeEngine.Fault>()
+    private var wrongSize: Int? = null
+    private var free = Long.MAX_VALUE
+    private var countError = 0
+    private var onJoin: suspend () -> Unit = {}
+
+    @AfterTest fun cleanup() { root.toFile().deleteRecursively() }
+
+    private fun engine(dir: Path): RawEngine {
+        fake = FakeEngine(dir)
+        faults.forEach { (index, fault) -> fake.inject(index, fault) }
+        return object : RawEngine by fake {
+            override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+                calls.add(jobs.map { it.index })
+                return fake.renderFinals(jobs).onEach {
+                    if (it is FrameResult.Ok && it.index == wrongSize) {
+                        TiffWriter.write16(it.file, 2, 2, 3, IntArray(12))
+                    }
+                }
+            }
+        }
+    }
+
+    private val encoder = object : RenderEncoder {
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path): VideoOutcome {
+            sequences.lastOrNull()?.all?.forEach { assertFalse(Files.exists(it)) }
+            sequences.add(images)
+            images.all.forEach { assertIs<ProbeResult.Ok>(OutputProbe.probe(it)) }
+            assertEquals(32, expected.width)
+            assertEquals(24, expected.height)
+            return done(target, images.count + countError)
+        }
+
+        override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
+            assertEquals(sequences.map { it.count }, segments.map { it.frames })
+            val result = done(target, segments.sumOf { it.frames })
+            onJoin()
+            return result
+        }
+
+        private fun done(target: Path, frames: Int) = VideoOutcome.Done(
+            Files.writeString(target, "video"),
+            StreamInfo("prores", "yuv422p10le", 32, 24, FrameRate(24), frames, "bt709", "bt709", "bt709", "tv"),
+        )
+    }
+
+    private fun render(count: Int, target: Path = output): Flow<RenderEvent> {
+        val jobs = (1..count).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        return FinalRender(::engine, encoder, DiskSpace { free })
+            .render(ChunkPlan(jobs, 40, 30), FrameRate(24), target)
+    }
+
+    @Test fun retriesOnceThenCompletes() = runBlocking {
+        faults = mapOf(2 to FakeEngine.Fault.FAIL_ONCE)
+        assertEquals(RenderEvent.Complete(output), render(3).last())
+        assertEquals(listOf(listOf(1, 2, 3), listOf(2)), calls)
+        assertEquals(3, sequences.single().count)
+    }
+
+    @Test fun joinsRealSegmentsWhenFfmpegIsInstalled() = runBlocking {
+        val available = listOf("ffmpeg", "ffprobe").all {
+            try {
+                val process = ProcessBuilder(it, "-version").redirectErrorStream(true).start()
+                process.inputStream.use { stream -> stream.readAllBytes() }
+                process.waitFor() == 0
+            } catch (_: java.io.IOException) {
+                false
+            }
+        }
+        org.junit.jupiter.api.Assumptions.assumeTrue(available, "Requires ffmpeg and ffprobe")
+        val jobs = (1..26).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val renderer = FinalRender(::engine, ProResEncoder("ffmpeg", "ffprobe"))
+        val events = renderer.render(ChunkPlan(jobs, 32, 24), FrameRate(24), output).toList()
+        assertEquals(RenderEvent.Complete(output), events.last())
+        assertEquals(listOf(25, 1), events.filterIsInstance<RenderEvent.SegmentReady>().map { it.frames })
+    }
+
+    @Test fun verifiesAndReleasesEachChunkBeforeTheNext() = runBlocking {
+        val events = render(51).toList()
+        assertEquals(RenderEvent.Complete(output), events.last())
+        assertTrue(Files.exists(output))
+        assertEquals(listOf(25, 25, 1), calls.map { it.size })
+        assertEquals(listOf(25, 25, 1), sequences.map { it.count })
+        assertTrue(sequences.flatMap { it.all }.none { Files.exists(it) })
+        assertEquals(
+            listOf("segment0000.mov", "segment0001.mov", "segment0002.mov"),
+            events.filterIsInstance<RenderEvent.SegmentReady>().map { it.file.fileName.toString() },
+        )
+    }
+
+    @Test fun retriesAloneAndCompactsSurvivors() = runBlocking {
+        faults = mapOf(1 to FakeEngine.Fault.FAIL_ONCE, 2 to FakeEngine.Fault.FAIL_ALWAYS, 4 to FakeEngine.Fault.NO_FILE)
+        wrongSize = 5
+        val events = render(6).toList()
+        assertEquals(listOf(listOf(1), listOf(2), listOf(4), listOf(5)), calls.drop(1))
+        assertEquals(listOf(2, 2, 1, 2, 2, 1), (1..6).map(fake::attemptsFor))
+        val result = assertIs<RenderEvent.Incomplete>(events.last())
+        assertEquals(listOf("2.raw", "4.raw", "5.raw"), result.missing.map { it.source.fileName.toString() })
+        assertTrue("permanent" in result.missing[0].reason)
+        assertTrue("Missing TIFF" in result.missing[1].reason)
+        assertTrue("expected 32x24" in result.missing[2].reason)
+        assertEquals(listOf("f000.tif", "f001.tif", "f002.tif"), sequences.single().all.map { it.fileName.toString() })
+        assertTrue(Files.exists(result.file!!))
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun allMissingSkipsEncoding() = runBlocking {
+        faults = mapOf(1 to FakeEngine.Fault.NO_FILE)
+        assertNull(assertIs<RenderEvent.Incomplete>(render(1).last()).file)
+        assertTrue(sequences.isEmpty())
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun badCountKeepsTiffsAndStops() = runBlocking {
+        countError = -1
+        assertTrue("frame count" in assertIs<RenderEvent.Failed>(render(26).last()).reason)
+        assertTrue(sequences.single().all.all { Files.exists(it) })
+        assertEquals(1, calls.size)
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun preflightChecksWholeBudgetAndProtectsSources() = runBlocking {
+        free = 40L * 30 * (6 * 25 + 2 * 51) - 1
+        val error = assertIs<RenderEvent.Failed>(render(51).last())
+        assertTrue("need ${free + 1} bytes" in error.reason)
+        free = Long.MAX_VALUE
+        assertIs<RenderEvent.Failed>(render(1, source.resolve("out.mov")).last())
+        assertEquals(0L, Files.list(source).use { it.count() })
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun cancellationStopsStalledEngineWithoutRetry() = runBlocking {
+        faults = mapOf(1 to FakeEngine.Fault.STALL)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { render(2).collect() }
+        assertTrue(job.isActive)
+        job.cancelAndJoin()
+        assertEquals(1, fake.attemptsFor(1))
+        assertEquals(0, fake.attemptsFor(2))
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun cancellationDuringJoinNeverPublishes() = runBlocking {
+        onJoin = { awaitCancellation() }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { render(1).collect() }
+        assertTrue(job.isActive)
+        job.cancelAndJoin()
+        assertFalse(Files.exists(output))
+    }
+}

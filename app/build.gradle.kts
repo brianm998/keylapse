@@ -1,6 +1,7 @@
 plugins {
     id("keylapse.kotlin-module")
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.compose)
 }
 
@@ -16,6 +17,7 @@ dependencies {
     implementation(project(":render"))
 
     implementation(libs.coroutines.core)
+    implementation(libs.serialization.json)
     testImplementation(libs.coroutines.test)
 
     implementation(compose.desktop.currentOs)
