@@ -19,7 +19,10 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
+import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
+import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.left.LeftPanel
 import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
@@ -49,7 +52,18 @@ internal fun PanelLayout.fit(first: Area, second: Area, space: Int): Pair<Int, I
 }
 
 /** What the workspace needs to open and show a real sequence. Without it the workspace is the empty shell. */
-class ShellContext(val session: Session, val chooser: FolderChooser, val toolProblems: List<ToolProblem>)
+class ShellContext(
+    val session: Session,
+    val chooser: FolderChooser,
+    val toolProblems: List<ToolProblem>,
+    /** The export of the open sequence. Without it the Export button does nothing. */
+    val exports: ExportController? = null,
+    /** Asks where to save the video; null when cancelled. */
+    val chooseExportFolder: () -> java.nio.file.Path? = { null },
+    val copyToClipboard: (String) -> Unit = {},
+    /** Quits the app. Called once the user has agreed to stop a running export. */
+    val quit: () -> Unit = {},
+)
 
 @Composable
 fun Workspace(
@@ -69,13 +83,18 @@ fun Workspace(
             .onKeyEvent(browser::navigate).focusable()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
+        shell?.exports?.let { exports ->
+            LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
+        }
         BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
             val horizontal = maxWidth.value.toInt() - 320
             val vertical = maxHeight.value.toInt() - 40 - 34 - 180
             val (left, right) = layout.fit(Area.LEFT, Area.RIGHT, horizontal)
             val (curves, strip) = layout.fit(Area.CURVES, Area.STRIP, vertical)
             Column(Modifier.fillMaxSize()) {
-                TopBar(mode, select, sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() } ?: "No sequence")
+                TopBar(mode, select, sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() } ?: "No sequence",
+                    onExport = shell?.exports?.takeIf { sequence != null }?.let { it::open })
+                shell?.exports?.let { ExportStrip(it) }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (left > 0) {
                         if (shell == null) LeftPanel((left - 6).dp, layout, update)
@@ -106,6 +125,7 @@ fun Workspace(
                     else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
                 }
             }
+            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
         }
     }
 }
