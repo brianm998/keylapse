@@ -51,6 +51,15 @@ From the repository root with JDK 21, run `./gradlew :app:run` on macOS or Linux
 
 On Windows, run it from Git Bash. The script finds a JDK 21, then runs Gradle's `check` task. It uses the committed Gradle wrapper, so no Gradle install is needed. Set `KEYLAPSE_JAVA_HOME` to choose a specific JDK. GitHub Actions (`.github/workflows/ci.yml`) runs the same script on macOS (Apple silicon), Linux and Windows for pushes to `develop` and for pull requests.
 
+With `make` and Bash you can use short names for the same work:
+
+- `make develop` (the default) compiles every module and its tests. It does not package anything or download tools.
+- `make run` builds what changed and starts the desktop app.
+- `make release` builds the macOS `.dmg` in `build/mac-release`. It needs an Apple silicon Mac and is unsigned by default; see [docs/release/macos.md](docs/release/macos.md).
+- `make clean` deletes the modules' and root `build` output, including the downloaded packaging tools.
+
+Without `make`, use `./gradlew` (`gradlew.bat` on Windows) directly, for example `./gradlew classes testClasses`, `./gradlew :app:run` and `./gradlew clean`.
+
 Tests on real raws need `KEYLAPSE_TEST_SEQUENCE` set to a folder of raw frames. Don't commit raw photos: their metadata can reveal locations and serial numbers.
 
 ## Licence
