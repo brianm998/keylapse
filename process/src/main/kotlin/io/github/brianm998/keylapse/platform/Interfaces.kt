@@ -4,7 +4,9 @@ import java.nio.file.Path
 
 /** The external programs Keylapse runs. Names and version flags are data. */
 enum class Tool(val id: String, val baseName: String, val versionArgs: List<String>, val scriptLike: Boolean = false) {
-    RAWTHERAPEE("RawTherapee", "rawtherapee-cli", listOf("-v")),
+    // Without arguments rawtherapee-cli prints its banner and exits 0 (5.13 on a Mac). Its "-v" and "--version"
+    // print the banner too but exit 255 and 2, which discovery rightly reads as a failure.
+    RAWTHERAPEE("RawTherapee", "rawtherapee-cli", emptyList()),
     EXIFTOOL("ExifTool", "exiftool", listOf("-ver"), scriptLike = true),
     FFMPEG("FFmpeg", "ffmpeg", listOf("-version")),
     FFPROBE("ffprobe", "ffprobe", listOf("-version")),

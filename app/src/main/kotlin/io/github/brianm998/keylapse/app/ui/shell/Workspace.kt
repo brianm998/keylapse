@@ -1,5 +1,12 @@
 package io.github.brianm998.keylapse.app.ui.shell
 
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
+import io.github.brianm998.keylapse.app.thumbs.rememberPreviews
+import io.github.brianm998.keylapse.app.ui.strip.ThumbnailStrip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -51,12 +58,18 @@ fun Workspace(
     select: (ViewMode) -> Unit = {},
     update: (PanelLayout) -> Unit = {},
     shell: ShellContext? = null,
+    app: AppState? = shell?.session?.app,
 ) {
     KeylapseTheme {
-        val sequence = shell?.session?.app?.sequence?.collectAsState()?.value
+        val sequence = app?.sequence?.collectAsState()?.value
+        val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
+        val queue = shell?.session?.let { rememberPreviews(it, sequence) }
+        val browser = app?.let { rememberBrowser(it, queue, metadata) }
+        val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
+            .onKeyEvent(browser::navigate).focusable()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
-        BoxWithConstraints(Modifier.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
+        BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
             val horizontal = maxWidth.value.toInt() - 320
             val vertical = maxHeight.value.toInt() - 40 - 34 - 180
             val (left, right) = layout.fit(Area.LEFT, Area.RIGHT, horizontal)
@@ -71,7 +84,7 @@ fun Workspace(
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
                         if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems)
-                        else views.getValue(mode).Content(viewer)
+                        else views.getValue(mode).Content(viewer, browser)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
@@ -82,14 +95,15 @@ fun Workspace(
                         RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session.app, controls, preview) })
                     }
                 }
-                Playback(viewer)
+                Playback(viewer, browser)
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
                     Curves((curves - 6).dp)
                 }
                 if (strip > 0) {
                     Handle(Area.STRIP, strip, vertical - curves, layout, update)
-                    Thumbnails((strip - 6).dp)
+                    if (browser != null) ThumbnailStrip(browser, (strip - 6).dp)
+                    else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
                 }
             }
         }
