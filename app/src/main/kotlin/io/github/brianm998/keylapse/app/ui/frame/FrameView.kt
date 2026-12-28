@@ -62,7 +62,7 @@ internal fun FrameView(viewer: Viewer) {
     val controller = viewer.app.deflicker
     val controls by controller.controls.collectAsState()
     Column {
-        Preview(viewer.picture(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth(),
+        Preview(viewer.shown(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth(),
             overlay = if (controls.editing) {
                 { ReferenceAreaOverlay(controls.options.reference, viewer.zoom.scale, controller::area) }
             } else null)

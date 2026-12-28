@@ -6,8 +6,20 @@ import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import io.github.brianm998.keylapse.app.live.*
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.ApproximatePreview
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.project.Project
+import java.nio.file.Path
 
-internal class Viewer(val app: AppState, val count: Int) {
+/**
+ * The pictures of the open sequence. While a slider is dragged, [live] shows an approximation of the current frame,
+ * marked as such. It lives only here: it never reaches the preview cache, deflicker or final renders. The real
+ * picture still comes from the preview queue and replaces it once it is ready for the settings after the drag.
+ * Call the drag functions from the UI thread.
+ */
+internal class Viewer(val app: AppState, val count: Int, private val scope: CoroutineScope = CoroutineScope(SupervisorJob())) {
     val player = Player(app, count)
     val zoom = Zoom()
     val ring = ImageRing()
@@ -15,6 +27,87 @@ internal class Viewer(val app: AppState, val count: Int) {
     var before by mutableStateOf(false)
     var statuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
     var failure by mutableStateOf<String?>(null)
+    /** The live picture of the latest drag; read it only while [dragFrame] is not 0. */
+    var live by mutableStateOf<LivePreview?>(null)
+        private set
+    /** The frame the live picture belongs to while a drag runs or waits for its real render; 0 otherwise. */
+    var dragFrame by mutableIntStateOf(0)
+        private set
+    var approximation: ApproximatePreview? = null
+    var controls: List<ControlSpec> = emptyList()
+
+    private var dragging = false
+    private var decoded = false
+    private var generation = 0
+    private var latest: Map<String, SettingValue> = emptyMap()
+    private var startFile: Path? = null
+
+    fun beginDrag() {
+        val project = app.sequence.value?.project ?: return
+        val frame = app.currentFrame.value
+        val preview = LivePreview(scope, approximation, render = { error("Real renders come from the preview queue") })
+        val settings = PreviewJobs(project, controls).job(frame).settings
+        val mine = ++generation
+        live = preview
+        dragFrame = frame
+        dragging = true
+        decoded = false
+        latest = settings
+        val file = (statuses[frame] as? PreviewStatus.Ready)?.file
+        startFile = file
+        // Without a real picture there is nothing to approximate from; the queue's picture stays.
+        if (file == null) return
+        scope.launch {
+            val real = withContext(Dispatchers.Default) { LiveImages.decode(file) }
+            if (mine != generation) return@launch
+            preview.setReal(real, settings)
+            decoded = true
+            preview.drag(latest)
+        }
+    }
+
+    /** The slider moved; [project] holds the new value. */
+    fun dragTo(project: Project) {
+        val preview = live ?: return
+        if (!dragging) return
+        latest = PreviewJobs(project, controls).job(dragFrame).settings
+        if (decoded) preview.drag(latest)
+    }
+
+    fun endDrag() {
+        if (!dragging) return
+        dragging = false
+        // An approximation stays until the queue's picture for the new settings is ready.
+        if (live?.frame?.value?.mark == LiveMark.REAL || !decoded) finish() else settle()
+    }
+
+    /** Called when the queue's statuses or the current frame change. */
+    fun settle() {
+        if (dragFrame == 0) return
+        if (app.currentFrame.value != dragFrame) return finish()
+        if (dragging) return
+        val ready = (statuses[dragFrame] as? PreviewStatus.Ready)?.file
+        if (ready != null && ready != startFile) finish()
+    }
+
+    private fun finish() {
+        generation++
+        live?.release()
+        dragging = false
+        dragFrame = 0
+    }
+
+    /** The picture to show for [slot]: the live one while a drag or its pending render is on this frame. */
+    @Composable
+    fun shown(slot: Int): Picture {
+        val preview = live
+        val frame = preview?.frame?.collectAsState()?.value
+        val approx = frame?.picture
+        if (dragFrame != slot || frame == null || approx == null || frame.mark == LiveMark.REAL) return picture(slot)
+        val bitmap = remember(approx) { LiveImages.bitmap(approx) }
+        return Picture(bitmap, frame.mark.text)
+    }
+
     fun picture(slot: Int) = failure?.let { Picture(null, it) } ?: ring.picture(slot, statuses[slot])
 }
 
@@ -26,7 +119,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
     val p = seq.project
     if (p.frames.isEmpty()) return null
     return key(app, seq.file, p.sourceFolder, p.frames, p.engine, p.preview) {
-        val viewer = remember { Viewer(app, seq.frameCount) }
+        val viewer = rememberCoroutineScope().let { scope -> remember { Viewer(app, seq.frameCount, scope) } }
         val current by app.currentFrame.collectAsState()
         val playback by app.playback.collectAsState()
         val player = viewer.player
@@ -44,7 +137,10 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
         LaunchedEffect(viewer) {
             try {
                 withContext(Dispatchers.IO) {
-                    watchPreviews(projects, viewport, session.wiring::desktopPreviews) { viewer.statuses = it }
+                    watchPreviews(projects, viewport, session.wiring::desktopPreviews, { approximation, specs ->
+                        viewer.approximation = approximation
+                        viewer.controls = specs
+                    }) { viewer.statuses = it; viewer.settle() }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -53,6 +149,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
             }
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
+        LaunchedEffect(current) { viewer.settle() }
         LaunchedEffect(current, ref, ahead, viewer.statuses) {
             viewer.ring.request((listOfNotNull(current, ref) + ahead).associateWith { viewer.statuses[it] })
         }

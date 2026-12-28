@@ -14,12 +14,15 @@ import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.deflickerEngine
 import io.github.brianm998.keylapse.app.ui.right.DeflickerPanel
 import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 /** What the right panel shows of the open sequence. Without it the panel is the empty shell. */
 internal class RightPanelContext(
     val session: Session,
     val controls: List<ControlSpec>,
     val preview: ImageBitmap?,
+    /** Shows the live picture while a slider is dragged. */
+    val viewer: Viewer? = null,
 )
 
 @Composable
@@ -36,9 +39,12 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                 val app = context.session.app
                 ControlsPanel(model) { spec ->
                     SliderActions(
-                        set = { app.execute(model.setValue(spec, it)) },
-                        begin = app::beginGesture,
-                        end = app::endGesture,
+                        set = {
+                            app.execute(model.setValue(spec, it))
+                            app.sequence.value?.let { s -> context.viewer?.dragTo(s.project) }
+                        },
+                        begin = { app.beginGesture(); context.viewer?.beginDrag() },
+                        end = { app.endGesture(); context.viewer?.endDrag() },
                         reset = { app.execute(model.reset(spec)) },
                         toggleKeyframe = { app.execute(model.toggleKeyframe(spec)) },
                         goTo = app::setCurrentFrame,
