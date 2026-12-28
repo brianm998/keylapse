@@ -24,14 +24,7 @@ import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.io.path.extension
 
-/**
- * The Adobe route that works without Photoshop: previews from DNG Converter, and, only when asked
- * for by name, a full-size 8-bit final. It never produces 16-bit output ([renderFinals] refuses),
- * and [renderEightBitFinals] always renders anew from the raw, never from the preview cache.
- *
- * Raw files are cloned into a scratch folder together with a generated sidecar; the user's files
- * and folder are never written.
- */
+/** DNG Converter supplies fast previews and explicit 8-bit exports. Photoshop can run independently. */
 @OptIn(ExperimentalPathApi::class)
 class AdobeEngine(
     private val install: AdobeInstall?,
@@ -40,14 +33,19 @@ class AdobeEngine(
     private val platform: Platform = Platform.current(),
     private val xmp: XmpWriter = XmpWriter(),
     private val converterFactory: (Path) -> DngConverter = { DngConverter(listOf(it.toString()), exiftool) },
+    private val photoshop: PhotoshopFinals? = null,
 ) : RawEngine {
     override val id = "adobe"
 
     private val executable: Path? get() = install?.app?.resolve("Contents")?.resolve("MacOS")?.resolve("Adobe DNG Converter")
 
+    val hasFastPreviews: Boolean get() = executable?.let { Files.isRegularFile(it) } == true
+
     override suspend fun detect(): Detection = withContext(Dispatchers.IO) {
         val exe = executable
         when {
+            photoshop != null && Files.isDirectory(photoshop.install.app) ->
+                Detection.Installed(photoshop.install.version, photoshop.install.app)
             install == null || exe == null -> Detection.NotInstalled
             !Files.isRegularFile(exe) -> Detection.Broken("Adobe DNG Converter is missing its program: $exe")
             else -> Detection.Installed(install.version, exe)
@@ -61,11 +59,14 @@ class AdobeEngine(
     )
 
     override suspend fun canOpen(sample: Path): OpenResult =
-        when (val r = renderPreviews(listOf(FrameJob(sample, 0, emptyMap())), 512).single()) {
-            is FrameResult.Failed -> OpenResult.Unsupported(r.reason)
-            is FrameResult.Ok -> {
-                Files.deleteIfExists(r.file)
-                OpenResult.Ok
+        listOf(FrameJob(sample, 0, emptyMap())).let { jobs ->
+            val probe = if (hasFastPreviews) renderPreviews(jobs, 512) else renderFinals(jobs)
+            when (val r = probe.single()) {
+                is FrameResult.Failed -> OpenResult.Unsupported(r.reason)
+                is FrameResult.Ok -> {
+                    Files.deleteIfExists(r.file)
+                    OpenResult.Ok
+                }
             }
         }
 
@@ -74,61 +75,83 @@ class AdobeEngine(
         return render(jobs, DngOutput.Preview(longEdge))
     }
 
-    /** DNG Converter's output is 8-bit at best here; 16-bit finals come from Photoshop only. */
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = flow {
-        for (job in jobs) emit(FrameResult.Failed(job.index, "16-bit finals need Photoshop; use the 8-bit final route", false))
+    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+        val bridge = photoshop ?: return flow {
+            for (job in jobs) emit(FrameResult.Failed(job.index, "16-bit finals need Photoshop; use the 8-bit final route", false))
+        }
+        return flow {
+            var announced = false
+            staged(jobs, bridge.batchSize) { frames, scratch, out ->
+                if (!announced && frames.isNotEmpty()) {
+                    bridge.announce()
+                    announced = true
+                }
+                bridge.render(frames, scratch, out)
+            }.collect { emit(it) }
+        }
     }
 
     /** Full-size 8-bit TIFFs, labelled [DngConverter.EIGHT_BIT_LABEL]. Always rendered anew. */
     fun renderEightBitFinals(jobs: List<FrameJob>): Flow<FrameResult> = render(jobs, DngOutput.EightBitFinal)
 
-    private fun render(jobs: List<FrameJob>, output: DngOutput): Flow<FrameResult> = flow {
-        if (jobs.isEmpty()) return@flow
+    private fun render(jobs: List<FrameJob>, output: DngOutput): Flow<FrameResult> {
         val exe = executable
-        if (install == null || exe == null || !Files.isRegularFile(exe)) {
-            for (job in jobs) emit(FrameResult.Failed(job.index, "Adobe DNG Converter is not installed", false))
-            return@flow
+        if (exe == null || !Files.isRegularFile(exe)) return flow {
+            for (job in jobs) emit(FrameResult.Failed(job.index, "No fast previews: Adobe DNG Converter is not installed", false))
         }
+        return staged(jobs, jobs.size.coerceAtLeast(1)) { frames, scratch, out ->
+            converterFactory(exe).render(frames, output, scratch, out)
+        }
+    }
+
+    private fun staged(
+        jobs: List<FrameJob>,
+        batchSize: Int,
+        renderBatch: suspend (List<DngFrame>, Path, Path) -> List<FrameResult>,
+    ): Flow<FrameResult> = flow {
+        if (jobs.isEmpty()) return@flow
         var completed = 0
         try {
-            val root = Files.createDirectories(workDir.toAbsolutePath().normalize())
-            SourceFolderGuard().check(root.resolve("dng"))
-            for (job in jobs) {
-                val folder = job.source.toAbsolutePath().parent
-                if (folder != null && root.toRealPath().startsWith(folder.toRealPath())) {
-                    throw IllegalArgumentException("Working directory inside source folder: $root")
-                }
+            val root = workDir.toAbsolutePath().normalize()
+            SourceFolderGuard().check(root.resolve("scratch"))
+            // Resolve existing ancestors before creating even the first working directory.
+            val ancestor = generateSequence(root) { it.parent }.first { Files.exists(it) }.toRealPath()
+            for (folder in jobs.mapNotNull { it.source.toAbsolutePath().parent }.distinct()) {
+                require(!ancestor.startsWith(folder.toRealPath())) { "Working directory inside source folder: $root" }
             }
-            val run = Files.createTempDirectory(root, "dng-")
-            try {
-                val scratch = Files.createDirectory(run.resolve("scratch"))
-                val frames = ArrayList<DngFrame>()
-                val staged = HashMap<Int, FrameResult.Failed>()
-                for ((position, job) in jobs.withIndex()) {
-                    val raw = scratch.resolve("frame-$position.${job.source.extension.ifEmpty { "raw" }}")
-                    try {
-                        platform.cloner.clone(job.source.toAbsolutePath(), raw)
-                        xmp.write(raw.fileName.toString(), scratch, toXmp(job.settings))
-                        frames += DngFrame(position, raw)
-                    } catch (e: IOException) {
-                        staged[position] = FrameResult.Failed(job.index, e.toString(), true)
-                    } catch (e: IllegalArgumentException) {
-                        staged[position] = FrameResult.Failed(job.index, e.toString(), false)
+            Files.createDirectories(root)
+            for (batch in jobs.chunked(batchSize)) {
+                val run = Files.createTempDirectory(root, "adobe-")
+                try {
+                    val scratch = Files.createDirectory(run.resolve("scratch"))
+                    val frames = ArrayList<DngFrame>()
+                    val staged = HashMap<Int, FrameResult.Failed>()
+                    for ((position, job) in batch.withIndex()) {
+                        val raw = scratch.resolve("frame-$position.${job.source.extension.ifEmpty { "raw" }}")
+                        try {
+                            platform.cloner.clone(job.source.toAbsolutePath(), raw)
+                            xmp.write(raw.fileName.toString(), scratch, toXmp(job.settings))
+                            frames += DngFrame(position, raw)
+                        } catch (e: IOException) {
+                            staged[position] = FrameResult.Failed(job.index, e.toString(), true)
+                        } catch (e: IllegalArgumentException) {
+                            staged[position] = FrameResult.Failed(job.index, e.toString(), false)
+                        }
                     }
-                }
-                val results = converterFactory(exe).render(frames, output, scratch, run.resolve("out")).associateBy { it.index }
-                for ((position, job) in jobs.withIndex()) {
-                    val r = staged[position] ?: results.getValue(position)
-                    val moved = when (r) {
-                        is FrameResult.Ok -> FrameResult.Ok(job.index, Files.move(r.file, run.resolve(r.file.fileName)), r.bitsVerified, r.label)
-                        is FrameResult.Failed -> FrameResult.Failed(job.index, r.reason, r.retryable)
+                    val results = renderBatch(frames, scratch, run.resolve("out")).associateBy { it.index }
+                    for ((position, job) in batch.withIndex()) {
+                        val r = staged[position] ?: results.getValue(position)
+                        val moved = when (r) {
+                            is FrameResult.Ok -> FrameResult.Ok(job.index, Files.move(r.file, run.resolve(r.file.fileName)), r.bitsVerified, r.label)
+                            is FrameResult.Failed -> FrameResult.Failed(job.index, r.reason, r.retryable)
+                        }
+                        emit(moved)
+                        completed++
                     }
-                    emit(moved)
-                    completed++
+                } finally {
+                    // Finished outputs were moved up into [run]; only scratch and the converter's folders go.
+                    for (name in listOf("scratch", "out")) run.resolve(name).deleteRecursively()
                 }
-            } finally {
-                // Finished outputs were moved up into [run]; only scratch and the converter's folders go.
-                for (name in listOf("scratch", "out")) run.resolve(name).deleteRecursively()
             }
         } catch (e: IOException) {
             for (job in jobs.drop(completed)) emit(FrameResult.Failed(job.index, e.toString(), true))
