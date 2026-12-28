@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
@@ -72,7 +74,7 @@ class CurvesTest {
     }
 
     @Test
-    fun axisMatchesTheThumbnailsAtSeveralZoomLevels() = runTest {
+    fun axisMatchesTheThumbnailsAtSeveralZoomLevelsAndClickSelectsAFrame() = runTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
@@ -81,7 +83,7 @@ class CurvesTest {
             val scene = ImageComposeScene(900, 400, Density(1f)) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
-                    Column {
+                    Column(Modifier.focusRequester(browser.focus).focusable()) {
                         CurvesStrip(app, state, stripHeight, 120.dp, emptyMap(), null, listOf(spec))
                         ThumbnailStrip(browser, stripHeight, state)
                     }
@@ -97,6 +99,13 @@ class CurvesTest {
                 for (item in state.layoutInfo.visibleItemsInfo) {
                     assertEquals(item.offset + pitch / 2f, axis.center(item.index + 1), 0.01f, "frame ${item.index + 1} at $stripHeight")
                 }
+                // The curves occupy the top 120 dp, below the toggle row: press a point of the plot.
+                val target = state.layoutInfo.visibleItemsInfo[3].index + 1
+                val at = Offset(axis.center(target), 90f)
+                scene.sendPointerEvent(PointerEventType.Press, at)
+                scene.sendPointerEvent(PointerEventType.Release, at)
+                repeat(4) { scene.render().close() }
+                assertEquals(target, app.currentFrame.value, "click at $stripHeight")
             } finally {
                 scene.close()
             }
