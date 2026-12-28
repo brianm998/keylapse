@@ -24,3 +24,15 @@ application {
     applicationName = "keylapse"
     mainClass = "io.github.brianm998.keylapse.cli.MainKt"
 }
+
+tasks.test {
+    systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
+    useJUnitPlatform { excludeTags("photoshop-real") }
+}
+
+// Deliberately outside check. This task can bring Photoshop onto the user's screen.
+tasks.register<Test>("photoshopReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("photoshop-real") }
+}

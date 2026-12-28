@@ -1,0 +1,162 @@
+package io.github.brianm998.keylapse.cli
+
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.AdobeProgram
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.TiffWriter
+import io.github.brianm998.keylapse.engine.adobe.AdobeApps
+import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
+import io.github.brianm998.keylapse.engine.adobe.AdobeInstall
+import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
+import io.github.brianm998.keylapse.engine.adobe.AdobeSource
+import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
+import io.github.brianm998.keylapse.platform.OperatingSystem
+import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.verify.BitDepthCheck
+import io.github.brianm998.keylapse.verify.SettingsCheck
+import io.github.brianm998.keylapse.verify.SettingsVerdict
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.io.TempDir
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption.APPEND
+import java.nio.file.StandardOpenOption.CREATE
+import kotlin.io.path.extension
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+private fun probes(raw: Path) = listOf(0.0 to 5000, 1.0 to 5000, 0.0 to 3500, 0.0 to 7500).mapIndexed { i, (ev, k) ->
+    FrameJob(raw, i, mapOf("Exposure2012" to SettingValue.Numeric(ev), "Temperature" to SettingValue.Numeric(k.toDouble())))
+}
+
+private fun followsXmp(script: String) =
+    "CameraRAWSettingsType.CAMERA" !in script && !Regex("""\bo\s*\.\s*settings\s*=""").containsMatchIn(script)
+
+object FakeOsascript {
+    @JvmStatic fun main(args: Array<String>) {
+        check(Files.exists(Path.of(args.first()))) // notification preceded launch
+        val jsx = Path.of(args[args.lastIndex - 1])
+        check(Files.isSameFile(jsx, Path.of("render.jsx")))
+        check(args.any { "do javascript file jsxFile" in it })
+        check(followsXmp(Files.readString(jsx)))
+        val jobs = Files.readAllLines(Path.of("jobs.json"))
+        check(jobs.first() == "[" && jobs.last() == "]")
+        jobs.drop(1).dropLast(1).forEachIndexed { i, line ->
+            val (raw, out) = line.removeSuffix(",").removeSurrounding("[\"", "\"]").split("\",\"").map { Path.of(URI(it)) }
+            val xmp = raw.resolveSibling(raw.fileName.toString().substringBeforeLast('.') + ".xmp")
+            check("Exposure2012" in Files.readString(xmp))
+            val mode = Files.readString(raw)
+            when (mode) {
+                "deny" -> { System.err.println("Apple event error (-1743)"); return }
+                "stall" -> Thread.sleep(60_000)
+                "missing" -> Unit
+                "broken" -> Files.writeString(out, "broken")
+                else -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 })
+            }
+            val lineOut = when (mode) {
+                "silent" -> return@forEachIndexed
+                "wrong" -> "OK 160 159"
+                "error" -> "ERROR save failed"
+                else -> "OK 160 160"
+            }
+            Files.writeString(Path.of("results.log"), "$i $lineOut\n", CREATE, APPEND)
+        }
+    }
+}
+
+class PhotoshopFinalsTest {
+    @TempDir lateinit var dir: Path
+    private val quote = if (Platform.current().os == OperatingSystem.WINDOWS) "'" else "\""
+    private val work get() = dir.resolve("résultats $quote test")
+    private val source get() = dir.resolve("photos")
+    private fun raw(mode: String) = Files.writeString(Files.createDirectories(source).resolve("été $quote $mode.ARW"), mode)
+
+    private fun engine(root: Path = work): AdobeEngine {
+        val install = AdobeInstall(AdobeProgram.PHOTOSHOP, dir, "27", null, AdobeSource.USER_PATH)
+        val notice = dir.resolve("notice")
+        val fake = listOf(
+            ProcessHandle.current().info().command().orElseThrow(), "-cp", System.getProperty("keylapse.test.classpath"),
+            FakeOsascript::class.java.name, notice.toString(),
+        )
+        val bridge = PhotoshopFinals(install, { Files.writeString(notice, it, CREATE, APPEND) }, fake, 4, 3.seconds)
+        return AdobeEngine(null, root, photoshop = bridge)
+    }
+
+    @Test fun scriptGuardsDocumentsAndDialogs() {
+        val script = checkNotNull(javaClass.getResourceAsStream("/render.jsx")).bufferedReader().use { it.readText() }
+        assertTrue(followsXmp(script))
+        assertFalse(followsXmp(script.replace("var doc =", "o.settings = CameraRAWSettingsType.CAMERA; var doc =")))
+        assertTrue("BitsPerChannelType.SIXTEEN" in script && "ColorSpaceType.SRGB" in script && "embedColorProfile = true" in script)
+        assertTrue("existing[app.documents[i].id]" in script && "if (existing[doc.id]) throw" in script)
+        assertTrue(Regex("""finally\s*\{\s*doc.close""").containsMatchIn(script))
+        assertTrue(Regex("""finally\s*\{\s*app.displayDialogs = old""").containsMatchIn(script))
+        assertFalse("quit(" in script)
+    }
+
+    @Test fun checksBothLogAndFileAcrossChunks() = runBlocking {
+        val engine = engine()
+        assertFalse(engine.hasFastPreviews)
+        assertIs<Detection.Installed>(engine.detect())
+        val modes = listOf("ok", "missing", "broken", "error", "wrong", "silent", "last")
+        val jobs = modes.mapIndexed { i, mode -> FrameJob(raw(mode), i + 40, emptyMap()) }
+        val results = engine.renderFinals(jobs).toList()
+        assertEquals(jobs.map { it.index }, results.map { it.index })
+        assertEquals(listOf(40, 46), results.filterIsInstance<FrameResult.Ok>().map { it.index }, results.toString())
+        assertEquals("save failed", assertIs<FrameResult.Failed>(results[3]).reason)
+        assertEquals(1, Files.readString(dir.resolve("notice")).split("Keylapse").size - 1)
+        assertEquals(modes.size.toLong(), Files.list(source).use { it.count() })
+    }
+
+    @Test fun rejectsCameraOutputEvenWhenDepthPasses() = runBlocking {
+        val files = engine().renderFinals(probes(raw("ignore"))).toList().map {
+            val ok = assertIs<FrameResult.Ok>(it)
+            assertFalse(ok.bitsVerified)
+            ok.file
+        }
+        assertTrue(BitDepthCheck.check(files.first()).passed)
+        assertEquals(SettingsVerdict.FAIL, SettingsCheck.check(files[0], files[1], files[2], files[3]).verdict)
+    }
+
+    @Test fun handlesRefusalAndStalls() = runBlocking {
+        suspend fun failure(mode: String) = assertIs<FrameResult.Failed>(
+            engine().renderFinals(listOf(FrameJob(raw(mode), 0, emptyMap()))).toList().single(),
+        )
+        assertTrue("System Settings > Privacy & Security > Automation" in failure("deny").reason)
+        assertTrue("STALLED" in failure("stall").reason)
+    }
+
+    @Test fun refusesWorkInsidePhotosBeforeCreatingIt() = runBlocking {
+        val root = source.resolve("work")
+        val job = FrameJob(raw("ok"), 1, emptyMap())
+        assertIs<FrameResult.Failed>(engine(root).renderFinals(listOf(job)).toList().single())
+        assertFalse(Files.exists(root))
+    }
+
+    @Tag("photoshop-real")
+    @Test fun realPhotoshopFollowsXmp() = runBlocking {
+        val folder = System.getenv("KEYLAPSE_TEST_SEQUENCE")
+        assumeTrue(folder != null, "needs KEYLAPSE_TEST_SEQUENCE")
+        val found = AdobeApps.find(AdobeProgram.PHOTOSHOP, Platform.current().apps)
+        assumeTrue(found is AdobeLookupResult.Found, "needs Photoshop on macOS")
+        val raw = Files.list(Path.of(folder!!)).use { files ->
+            files.filter { Files.isRegularFile(it) && it.extension.lowercase() in setOf("arw", "cr2", "cr3", "nef", "raf", "orf", "rw2") }
+                .sorted().findFirst().orElseThrow()
+        }
+        val bridge = PhotoshopFinals((found as AdobeLookupResult.Found).selected, ::println)
+        val files = AdobeEngine(null, work, photoshop = bridge).renderFinals(probes(raw)).toList().map { assertIs<FrameResult.Ok>(it).file }
+        val depth = BitDepthCheck.check(files.first())
+        assertTrue(depth.passed, depth.message)
+        val settings = SettingsCheck.check(files[0], files[1], files[2], files[3])
+        assertTrue(settings.passed, settings.message)
+    }
+}
