@@ -10,12 +10,14 @@ import io.github.brianm998.keylapse.app.ui.right.ControlsModel
 import io.github.brianm998.keylapse.app.ui.right.ControlsPanel
 import io.github.brianm998.keylapse.app.ui.right.Histogram
 import io.github.brianm998.keylapse.app.ui.right.SliderActions
-import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.deflickerEngine
+import io.github.brianm998.keylapse.app.ui.right.DeflickerPanel
 import io.github.brianm998.keylapse.engine.ControlSpec
 
 /** What the right panel shows of the open sequence. Without it the panel is the empty shell. */
 internal class RightPanelContext(
-    val app: AppState,
+    val session: Session,
     val controls: List<ControlSpec>,
     val preview: ImageBitmap?,
 )
@@ -25,13 +27,13 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
     Panel(width) {
         Section(Group.Histogram, layout, update) { Histogram(context?.preview) }
         if (context != null) {
-            val sequence by context.app.sequence.collectAsState()
-            val frame by context.app.currentFrame.collectAsState()
-            val selection by context.app.selection.collectAsState()
+            val sequence by context.session.app.sequence.collectAsState()
+            val frame by context.session.app.currentFrame.collectAsState()
+            val selection by context.session.app.selection.collectAsState()
             val seq = sequence
             if (seq != null) {
                 val model = ControlsModel(seq.project, context.controls, frame, selection.frames.size)
-                val app = context.app
+                val app = context.session.app
                 ControlsPanel(model) { spec ->
                     SliderActions(
                         set = { app.execute(model.setValue(spec, it)) },
@@ -45,7 +47,11 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                 Spacer(Modifier.height(6.dp))
             }
         }
-        // Deflicker (Milestone 4) gets its section here; its values come from measurement, not from sliders.
-        Section(Group.Deflicker, layout, update) { Label("Arrives in Milestone 4") }
+        Section(Group.Deflicker, layout, update) {
+            if (context == null) Label("Open a sequence")
+            else DeflickerPanel(context.session.app) {
+                context.session.app.deflicker.start(context.session::deflickerEngine)
+            }
+        }
     }
 }

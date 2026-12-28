@@ -11,6 +11,7 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.RelativeArea
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -87,7 +88,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 3
+    const val CURRENT_VERSION = 4
 
     internal val json = Json {
         prettyPrint = true
@@ -178,11 +179,20 @@ internal data class ExportDto(val fps: Int, val codec: String, val bitDepth: Int
 internal data class AreaDto(val x: Int, val y: Int, val width: Int, val height: Int)
 
 @Serializable
+internal data class ReferenceDto(val left: Double, val top: Double, val right: Double, val bottom: Double)
+
+@Serializable
 internal data class AnalysisDto(
     val target: Map<Int, Double>,
     val window: Int,
     val area: AreaDto?,
     val state: String,
+    val reference: ReferenceDto? = null,
+    val before: Map<Int, Double> = emptyMap(),
+    val after: Map<Int, Double> = emptyMap(),
+    val skipped: Set<Int> = emptySet(),
+    val passes: Int = 0,
+    val rms: Double? = null,
 )
 
 @Serializable
@@ -211,7 +221,10 @@ private fun ValueDto.toValue(): SettingValue = when {
 internal fun Project.toDto() = ProjectDto(
     schemaVersion = ProjectFile.CURRENT_VERSION,
     analysis = analysis?.let { a ->
-        AnalysisDto(a.target, a.window, a.area?.let { AreaDto(it.x, it.y, it.width, it.height) }, a.state.name)
+        AnalysisDto(a.target, a.window, a.area?.let { AreaDto(it.x, it.y, it.width, it.height) }, a.state.name,
+            a.reference?.let { ReferenceDto(it.left, it.top, it.right, it.bottom) },
+            a.before, a.after, a.skipped, a.passes, a.rms,
+        )
     },
     sourceFolder = sourceFolder,
     frames = frames.map { FrameDto(it.name, it.size, it.modifiedMillis) },
@@ -236,7 +249,10 @@ internal fun ProjectDto.toProject(): Project {
     require(schemaVersion == ProjectFile.CURRENT_VERSION) { "unexpected schema version $schemaVersion" }
     return Project(
         analysis = analysis?.let { a ->
-            DeflickerAnalysis(a.target, a.window, a.area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(a.state))
+            DeflickerAnalysis(a.target, a.window, a.area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(a.state),
+                a.reference?.let { RelativeArea(it.left, it.top, it.right, it.bottom) },
+                a.before, a.after, a.skipped, a.passes, a.rms,
+            )
         },
         sourceFolder = sourceFolder,
         frames = frames.map { FrameRecord(it.name, it.size, it.modifiedMillis) },

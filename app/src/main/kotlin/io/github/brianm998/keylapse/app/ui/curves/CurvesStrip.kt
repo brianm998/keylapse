@@ -1,5 +1,7 @@
 package io.github.brianm998.keylapse.app.ui.curves
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,7 +34,11 @@ import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import io.github.brianm998.keylapse.app.ui.strip.FrameAxis
 import io.github.brianm998.keylapse.app.ui.strip.stripPitch
+import io.github.brianm998.keylapse.core.deflicker.Luminance
+import io.github.brianm998.keylapse.core.deflicker.RelativeArea
+import io.github.brianm998.keylapse.render.deflicker.measurePreview
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
@@ -58,28 +64,34 @@ internal fun CurvesStrip(
     metadata: Map<String, FrameInfo>,
     queue: PreviewQueue?,
     controls: List<ControlSpec>,
-    meter: LuminanceMeter = MeanLuminance,
 ) {
     val sequence = app.sequence.collectAsState().value ?: return
     val current = app.currentFrame.collectAsState().value
     val project = sequence.project
     val count = sequence.frameCount
-    val luminance = rememberLuminance(queue, meter)
-    val series = remember(project, controls, metadata, luminance, count) {
+    val options = app.deflicker.controls.collectAsState().value.options
+    val luminance = rememberLuminance(if (project.analysis == null) queue else null, options.reference,
+        maxOf(project.preview.width, project.preview.height))
+    val series = remember(project, controls, metadata, luminance, count, options.window) {
         val keyed = controls.filter { project.keyframes.byControl[it.cliName]?.frames?.isNotEmpty() == true }
         curveSeries(
             count,
             project.frames.map { metadata[it.name] },
-            luminance,
+            luminance.filterValues { it.isFinite() },
             project.resolvedSettings(keyed),
             keyed.associate { it.cliName to it.label },
             keyed.associate { c -> c.cliName to project.keyframes.byControl.getValue(c.cliName).frames.map { it.frame }.toSet() },
+            project.analysis, options.window,
         )
+    }
+    val skipped = remember(project.analysis, luminance) {
+        project.analysis?.skipped ?: luminance.filterValues { it.isNaN() }.keys
     }
     var off by remember { mutableStateOf(setOf<String>()) }
     val pitch = with(LocalDensity.current) { stripPitch(stripHeight).roundToPx() }
     Column(Modifier.fillMaxWidth().height(height).background(KeylapseColors.Graph)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (skipped.isNotEmpty()) Text("× Skipped", color = palette[4], fontSize = 11.sp)
             series.forEachIndexed { i, s ->
                 val on = s.id !in off
                 Row(
@@ -113,6 +125,12 @@ internal fun CurvesStrip(
         }) {
             val axis = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
             drawCurves(series.filter { it.id !in off }, series, axis, current)
+            for (frame in skipped) {
+                val center = Offset(axis.center(frame), size.height / 2)
+                for (delta in listOf(Offset(5f, 5f), Offset(-5f, 5f))) {
+                    drawLine(palette[4], center - delta, center + delta, 2f)
+                }
+            }
         }
     }
 }
@@ -150,17 +168,23 @@ private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: F
 
 /** Frame to log2 luminance for every frame whose preview is ready; computed off the UI thread. */
 @Composable
-private fun rememberLuminance(queue: PreviewQueue?, meter: LuminanceMeter): Map<Int, Double> {
-    val state = remember(queue, meter) { mutableStateOf(emptyMap<Int, Double>()) }
-    LaunchedEffect(queue, meter) {
-        val known = HashMap<java.nio.file.Path, Double?>()
+private fun rememberLuminance(queue: PreviewQueue?, area: RelativeArea?, edge: Int): Map<Int, Double> {
+    val state = remember(queue, area, edge) { mutableStateOf(emptyMap<Int, Double>()) }
+    LaunchedEffect(queue, area, edge) {
+        val known = HashMap<java.nio.file.Path, Double>()
         queue?.statuses?.collectLatest { statuses ->
             val next = withContext(Dispatchers.IO) {
                 val out = HashMap<Int, Double>()
                 for ((frame, status) in statuses) {
+                    ensureActive()
                     val file = (status as? PreviewStatus.Ready)?.file ?: continue
-                    val v = known.getOrPut(file) { meter.measure(file) } ?: continue
-                    out[frame] = v
+                    out[frame] = known.getOrPut(file) {
+                        try {
+                            (measurePreview(file, edge, area) as? Luminance.Value)?.ev ?: Double.NaN
+                        } catch (_: java.io.IOException) {
+                            Double.NaN
+                        }
+                    }
                 }
                 out
             }

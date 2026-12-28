@@ -14,16 +14,25 @@ import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.render.preview.BatchPolicy
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import io.github.brianm998.keylapse.core.deflicker.RelativeArea
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val tolerance: Double = 0.01) {
+data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val tolerance: Double = 0.01, val reference: RelativeArea? = null) {
     init {
+        require(area == null || reference == null)
         require(window > 0 && tolerance.isFinite() && tolerance > 0)
     }
+}
+
+sealed interface DeflickerEvent {
+    data class Pass(val number: Int, val rms: Double?) : DeflickerEvent
+    data class Finished(val result: DeflickerResult) : DeflickerEvent
 }
 
 data class DeflickerResult(
@@ -45,15 +54,22 @@ class DeflickerRun(
 ) {
     private val exposure = engine.controls(version).single { it.shared == SharedControl.EXPOSURE }
 
+    fun events(baseline: List<FrameJob>, previous: DeflickerLayer, options: DeflickerOptions): Flow<DeflickerEvent> =
+        channelFlow {
+            val result = run(baseline, previous, options) { send(it) }
+            send(DeflickerEvent.Finished(result))
+        }
+
     suspend fun run(
         baseline: List<FrameJob>,
         previous: DeflickerLayer = DeflickerLayer(),
         options: DeflickerOptions = DeflickerOptions(),
+        progress: suspend (DeflickerEvent.Pass) -> Unit = {},
     ): DeflickerResult = withContext(Dispatchers.IO) {
         require(baseline.isNotEmpty() && baseline.zipWithNext().all { (a, b) -> b.index == a.index + 1 })
         val queue = PreviewQueue(this, engine, version, cache, edge, maxParallel = 1, batches = BatchPolicy(userBatch = 12))
         try {
-            val measure = PreviewMeasure(queue, edge, options.area)
+            val measure = PreviewMeasure(queue, edge, options)
             val frames = baseline.associateBy { it.index }
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()
@@ -76,6 +92,7 @@ class DeflickerRun(
                 val step = deflickerStep(desired, measured, gain, layer)
                 rms = step.rmsError
                 if (rms < options.tolerance || passes == 5) break
+                progress(DeflickerEvent.Pass(passes + 1, rms))
                 val next = if (passes == 0) {
                     gain = probeGain(active, frames, first, measure)
                     deflickerStep(desired, measured, gain, layer).layer
@@ -114,7 +131,11 @@ class DeflickerRun(
                 offsets[index]?.let { kept[index] = it }
             }
             DeflickerResult(
-                DeflickerLayer(kept), DeflickerAnalysis(target, options.window, options.area, state),
+                DeflickerLayer(kept),
+                DeflickerAnalysis(
+                    target, options.window, options.area, state, options.reference,
+                    first, best - skipped.keys, skipped.keys.toSet(), passes, rms,
+                ),
                 passes, gain, rms, skipped, clamped,
             )
         } finally {

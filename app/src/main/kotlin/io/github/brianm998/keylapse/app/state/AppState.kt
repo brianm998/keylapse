@@ -44,6 +44,7 @@ class AppState(
     saveFile: (Path, Project) -> Unit = { file, project -> ProjectFile.save(file, project) },
 ) {
     private val lock = Any()
+    internal val deflicker = DeflickerController(this, scope, lock)
 
     private val _sequence = MutableStateFlow<OpenSequence?>(null)
     private val _currentFrame = MutableStateFlow(1)
@@ -66,6 +67,7 @@ class AppState(
     fun open(file: Path, project: Project) = synchronized(lock) {
         saver.flush()
         saver.reset()
+        deflicker.reset(project.analysis)
         _history.value = History(project)
         _sequence.value = OpenSequence(file, project)
         anchor = 1
@@ -78,6 +80,7 @@ class AppState(
     fun closeSequence() = synchronized(lock) {
         saver.flush()
         saver.reset()
+        deflicker.reset(null)
         _history.value = null
         _sequence.value = null
         _currentFrame.value = 1
@@ -86,7 +89,7 @@ class AppState(
     }
 
     /** Saves unsaved edits. Call on closing. */
-    fun close() = synchronized(lock) { saver.flush() }
+    fun close() = synchronized(lock) { deflicker.cancel(); saver.flush() }
 
     fun execute(command: EditCommand): EditResult = synchronized(lock) {
         val h = _history.value ?: return EditResult.Rejected("no sequence is open")
@@ -116,13 +119,13 @@ class AppState(
 
     fun endGesture() = synchronized(lock) { gesture = false; gestureFirst = false }
 
-    fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) publish(it.undo()) } }
+    fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) restore(it.undo()) } }
 
-    fun redo() = synchronized(lock) { _history.value?.let { if (it.canRedo) publish(it.redo()) } }
+    fun redo() = synchronized(lock) { _history.value?.let { if (it.canRedo) restore(it.redo()) } }
 
     /** Jumps to an entry of [History.labels]; 0 is the opened state. */
     fun jumpToHistory(index: Int) = synchronized(lock) {
-        _history.value?.let { if (index != it.position) publish(it.jumpTo(index)) }
+        _history.value?.let { if (index != it.position) restore(it.jumpTo(index)) }
     }
 
     private var anchor = 1
@@ -160,6 +163,11 @@ class AppState(
     fun setPlayback(state: PlaybackState) { _playback.value = state }
 
     private fun clampFrame(frame: Int): Int = frame.coerceIn(1, maxOf(1, _sequence.value?.frameCount ?: 1))
+
+    private fun restore(h: History) {
+        if (h.project.analysis != _sequence.value?.project?.analysis) deflicker.reset(h.project.analysis)
+        publish(h)
+    }
 
     private fun publish(h: History) {
         _history.value = h

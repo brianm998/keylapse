@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.render.deflicker
 
 import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.RelativeArea
 import io.github.brianm998.keylapse.core.deflicker.Luminance
 import io.github.brianm998.keylapse.core.deflicker.measureLuminance
 import io.github.brianm998.keylapse.engine.FrameJob
@@ -14,7 +15,7 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 
 /** Only engine JPEGs from the queue are eligible. Pin a bounded batch until decoded. */
-internal class PreviewMeasure(private val queue: PreviewQueue, private val edge: Int, private val area: Area?) {
+internal class PreviewMeasure(private val queue: PreviewQueue, private val edge: Int, private val options: DeflickerOptions) {
     suspend fun read(jobs: List<FrameJob>, failures: MutableMap<Int, String>): Map<Int, Double> {
         val values = mutableMapOf<Int, Double>()
         for (batch in jobs.chunked(12)) {
@@ -30,7 +31,7 @@ internal class PreviewMeasure(private val queue: PreviewQueue, private val edge:
                     when (status) {
                         is PreviewStatus.Failed -> failures[index] = status.reason
                         is PreviewStatus.Ready -> try {
-                            when (val value = decode(status.file)) {
+                            when (val value = measurePreview(status.file, edge, options.reference, options.area)) {
                                 is Luminance.Value -> values[index] = value.ev
                                 is Luminance.Insufficient -> failures[index] = "too few usable pixels (" + value.usablePixels + ")"
                             }
@@ -46,22 +47,23 @@ internal class PreviewMeasure(private val queue: PreviewQueue, private val edge:
         }
         return values
     }
+}
 
-    private fun decode(file: Path): Luminance {
-        val image = ImageIO.read(file.toFile()) ?: throw IOException("invalid JPEG")
-        val w = image.width
-        val h = image.height
-        if (maxOf(w, h) > edge || image.colorModel.componentSize.any { it != 8 }) {
-            throw IOException("unexpected preview format or size ($w x $h)")
-        }
-        val samples = FloatArray(w * h * 3)
-        var i = 0
-        for (y in 0 until h) for (x in 0 until w) {
-            val rgb = image.getRGB(x, y)
-            samples[i++] = ((rgb shr 16) and 255) / 255f
-            samples[i++] = ((rgb shr 8) and 255) / 255f
-            samples[i++] = (rgb and 255) / 255f
-        }
-        return measureLuminance(samples, w, h, area)
+/** Decode only engine previews. Convert the reference using each file's actual dimensions. */
+fun measurePreview(file: Path, edge: Int, reference: RelativeArea? = null, area: Area? = null): Luminance {
+    val image = ImageIO.read(file.toFile()) ?: throw IOException("invalid JPEG")
+    val w = image.width
+    val h = image.height
+    if (maxOf(w, h) > edge || image.colorModel.componentSize.any { it != 8 }) {
+        throw IOException("unexpected preview format or size ($w x $h)")
     }
+    val samples = FloatArray(w * h * 3)
+    var i = 0
+    for (y in 0 until h) for (x in 0 until w) {
+        val rgb = image.getRGB(x, y)
+        samples[i++] = ((rgb shr 16) and 255) / 255f
+        samples[i++] = ((rgb shr 8) and 255) / 255f
+        samples[i++] = (rgb and 255) / 255f
+    }
+    return measureLuminance(samples, w, h, reference?.pixels(w, h) ?: area)
 }
