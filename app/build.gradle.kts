@@ -15,6 +15,9 @@ dependencies {
     implementation(project(":video"))
     implementation(project(":render"))
 
+    implementation(libs.coroutines.core)
+    testImplementation(libs.coroutines.test)
+
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
 }

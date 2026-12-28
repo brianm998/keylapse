@@ -1,0 +1,35 @@
+package io.github.brianm998.keylapse.cli
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import io.github.brianm998.keylapse.platform.OperatingSystem
+import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.platform.ToolDiscovery
+import java.nio.file.Path
+
+/** Discovery for the real machine. Tests pass their own source. */
+fun realDoctorInput(): DoctorInput {
+    val platform = Platform.current()
+    val home = Path.of(System.getProperty("user.home"))
+    val results = ToolDiscovery(platform.os, platform.tools).findAll(pathVariable = System.getenv("PATH"))
+    val java = JavaInfo(
+        System.getProperty("java.version").orEmpty(),
+        System.getProperty("os.arch").orEmpty(),
+        System.getProperty("java.home").orEmpty(),
+    )
+    return DoctorInput(platform.os, home, results, java)
+}
+
+class DoctorCommand(
+    private val source: () -> DoctorInput = ::realDoctorInput,
+    private val print: (String) -> Unit = ::println,
+) : CliktCommand(name = "doctor") {
+    override fun help(context: Context) = "Check that RawTherapee, ExifTool, FFmpeg and ffprobe are installed and usable."
+
+    override fun run() {
+        val report = DoctorFormatter.format(source())
+        print(report.text)
+        if (report.exitCode != 0) throw ProgramResult(report.exitCode)
+    }
+}
