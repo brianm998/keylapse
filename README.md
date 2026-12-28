@@ -2,7 +2,7 @@
 
 Keylapse keyframes raw development settings across a timelapse sequence and renders high-quality video. It drives raw engines you already have, instead of developing raw files itself, and never writes to your photo folder.
 
-**Status:** just started. There is no working application yet. The first version will be a command-line tool that uses RawTherapee; a desktop app, Adobe engines and deflicker follow. See [STARTUP.md](STARTUP.md) for the plan and [docs/technical-guide.md](docs/technical-guide.md) for the technical detail.
+**Status:** The desktop app and command-line tool are in development. Start with the [desktop user guide](docs/user-guide.md). See [STARTUP.md](STARTUP.md) for the plan and [docs/technical-guide.md](docs/technical-guide.md) for the technical detail.
 
 ## Requirements
 

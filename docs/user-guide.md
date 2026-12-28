@@ -1,0 +1,65 @@
+# Make a timelapse in Keylapse
+
+Start with a folder of raw photos in capture order. **Keylapse never changes the source folder.** Keep the originals available even after importing. Keylapse reads them again to make the video.
+
+## Set up a raw engine
+
+The first-run guide lists what Keylapse found. You can choose **Skip** and return through **Help → First-run guide**. If you’re running from source, see the [build requirements](../README.md#requirements) and start the desktop app with `./gradlew :app:run` from the repository.
+
+1. Install [RawTherapee](https://rawtherapee.com/downloads/). On Apple silicon, put the compatible app in Applications. On Linux, install your distribution’s `rawtherapee` package. On Windows, run the installer and add the folder containing `rawtherapee-cli.exe` to PATH.
+2. Install [ExifTool](https://exiftool.org/) for import and [FFmpeg](https://ffmpeg.org/download.html) with ffprobe for video export and validation. Restart Keylapse after installing tools.
+3. Choose **Check with a raw…** under the engine you want. Pick a detailed photo with both shadows and midtones. The check renders variations in a temporary folder and reports the result under the button. Repeat after an engine update.
+
+On macOS you can also install [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html) for previews and [Photoshop](https://www.adobe.com/products/photoshop.html) through Creative Cloud for finals. Sign in to Photoshop first. Checking DNG Converter tests whether it can open the photo. Used alone, it gives 8-bit finals. Check Photoshop separately to enable its finals.
+
+**Before checking Photoshop**, expect macOS to ask whether the requesting app may control Photoshop. Keylapse needs that access to open copies and render frames. If you refused, go to **System Settings → Privacy & Security → Automation**, turn on Photoshop under the app that requested access, then repeat the check.
+
+An 8-bit final frame holds 256 shades per colour channel, which can leave visible bands in skies. A 16-bit frame can hold up to 65,536 shades per channel and gives you more room to adjust colour. The engine must pass the depth and settings checks on this computer for its version to be labelled 16-bit.
+
+## Import and edit
+
+Choose **File → Open Folder…** or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
+
+![Frame workspace with a generated landscape, keyframes on the left, controls on the right and thumbnails below](design/mockup-frame.png)
+
+[DESIGN] This offscreen illustration uses generated images. Some controls shown are planned.
+
+1. Select the first frame in the strip. Adjust a slider such as **Exposure** to create a keyframe for that setting.
+2. Select a later frame and adjust the same slider. Keylapse fills in the values between the two keyframes and holds the end values outside them. For a gradual brightening, try 0 EV at the start and +1 EV at the end.
+3. Use the arrows beside a slider to revisit its keyframes. Toggle its keyframe indicator to add the current value or remove that keyframe. Even with several frames selected, sliders edit the current frame.
+4. Play the sequence to judge the transition. Use **Grid** to find outliers and **Compare** to check two frames side by side.
+
+## Check for flicker
+
+Look for rapid brightness jumps during playback. Compare the luminance curve above the thumbnails with the camera exposure curve. Wait for previews to finish before judging gaps. If one frame looks wrong, check its neighbours and adjust exposure with keyframes to keep the correction local.
+
+**Deflicker [DESIGN]** is planned. The current panel has no automatic correction button. The intended tool will measure rendered previews and smooth short brightness changes in a separate exposure layer so your keyframes remain editable.
+
+## Export and resume
+
+Choose **Export** and try a short range first. At 24 frames per second, 240 photos give ten seconds of video. Pick **Sharing** for a compact HEVC copy, **Editing** for ProRes 422 HQ, or **Highest quality** for a larger ProRes 4444 master. Choose the width, frame rate and a new movie name outside the source folder. Review the size estimate and select **Start export**. The video codec’s bit depth cannot recover shades lost in an 8-bit final frame.
+
+If you need to quit, choose **Stop and quit**. Keylapse keeps finished chunks. Reopen the same project with **File → Open Recent** and select **Continue**. Leave the originals, project, engine and export settings unchanged so saved chunks can be reused. If they no longer match, start a fresh export. Check any missing-frame report before sharing a movie.
+
+## Find your files and manage disk space
+
+Edits are saved automatically in `sequence.keylapse.json` inside the sequence’s working folder. Reopen that file by dropping it on Keylapse or use **Open Recent**. Back up the project file with your originals before clearing system caches. Importing the folder again can replace the project.
+
+| System | Working folders | Preferences, recent projects and checks |
+| --- | --- | --- |
+| macOS | `~/Library/Caches/Keylapse` | `~/Library/Application Support/Keylapse` |
+| Linux | `~/.cache/keylapse` | `~/.local/share/keylapse` |
+| Windows | `%LOCALAPPDATA%\Keylapse\Cache` | `%APPDATA%\Keylapse` |
+
+Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has separate preview storage targets of 8 GiB for playback, 4 GiB for browsing and 256 MiB for thumbnails. Older previews are removed as space is needed. Files in use may take the cache over its target. Temporary finals and saved video segments need extra space.
+
+To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports and keep the project file for your edits. Your finished movie goes to the destination you chose.
+
+## Common problems
+
+- **Engine missing** — Check that the command-line program is installed, restart Keylapse and inspect the start screen for missing tools. The command-line tool’s `keylapse doctor` lists paths and versions.
+- **Check failed** — Try a different raw with detail and normal exposure. An all-white or nearly black frame may have too few levels to measure. Check Automation access if Photoshop was refused.
+- **Source missing** — Reconnect the drive and restore the original folder and file names before reopening the project.
+- **Export blocked** — Check free space on both the working and destination drives. If FFmpeg lacks the HEVC encoder, try Editing. For a failed frame, check the named raw is readable and retry.
+
+Keylapse is an independent project and is not affiliated with or endorsed by Adobe, RawTherapee or LRTimelapse.

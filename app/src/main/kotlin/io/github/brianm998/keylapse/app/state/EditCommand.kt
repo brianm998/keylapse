@@ -1,6 +1,9 @@
 package io.github.brianm998.keylapse.app.state
 
 import io.github.brianm998.keylapse.core.BaseLayer
+import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.Keyframe
@@ -11,8 +14,7 @@ import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 
 /**
- * A user edit as a pure function from project to project. There is deliberately no command for
- * deflicker values: they come from measurement, and no command here reads or writes them.
+ * A user edit as a pure function from project to project.
  *
  * [apply] throws [IllegalArgumentException] when the edit is invalid; the state holder reports it.
  */
@@ -24,6 +26,18 @@ sealed interface EditCommand {
     val mergeKey: String? get() = null
 
     fun apply(project: Project): Project
+
+    data class ApplyDeflicker(val layer: DeflickerLayer, val analysis: DeflickerAnalysis) : EditCommand {
+        override val name = "Run deflicker"
+        override fun apply(project: Project) = project.copy(deflicker = layer, analysis = analysis)
+    }
+
+    data object ClearDeflicker : EditCommand {
+        override val name = "Clear deflicker"
+        override fun apply(project: Project) =
+            if (project.analysis == null && project.deflicker.offsets.isEmpty()) project
+            else project.copy(deflicker = DeflickerLayer(), analysis = null)
+    }
 
     data class AddKeyframe(val control: ControlKey, val frame: Int, val value: SettingValue) : EditCommand {
         override val name get() = "Add ${control.id} keyframe at frame $frame"
@@ -78,7 +92,10 @@ sealed interface EditCommand {
             if (control.kind == InterpolationKind.MIRED) {
                 require((value as SettingValue.Numeric).value > 0.0) { "temperature must be positive" }
             }
-            return project.copy(base = BaseLayer(project.base.values + (control.id to value)))
+            return project.copy(
+                base = BaseLayer(project.base.values + (control.id to value)),
+                analysis = project.analysis?.copy(state = DeflickerState.STALE),
+            )
         }
     }
 

@@ -59,8 +59,14 @@ internal fun ZoomControls(zoom: Zoom) {
 @Composable
 internal fun FrameView(viewer: Viewer) {
     val current by viewer.app.currentFrame.collectAsState()
+    val controller = viewer.app.deflicker
+    val controls by controller.controls.collectAsState()
     Column {
-        Preview(viewer.picture(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth())
+        Preview(viewer.picture(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth(),
+            overlay = if (controls.editing) {
+                { ReferenceAreaOverlay(controls.options.reference, viewer.zoom.scale, controller::area) }
+            } else null)
+        if (controls.editing) Action("Done editing reference area") { controller.edit(false) }
         Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             ZoomControls(viewer.zoom)
         }
@@ -68,11 +74,12 @@ internal fun FrameView(viewer: Viewer) {
 }
 
 @Composable
-internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: String? = null) {
+internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: String? = null, overlay: (@Composable () -> Unit)? = null) {
     Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         picture.bitmap?.let { image ->
-            Image(image, caption, Modifier.aspectRatio(image.width.toFloat() / image.height)
-                .pointerInput(zoom) {
+            Box(Modifier.aspectRatio(image.width.toFloat() / image.height)
+                .pointerInput(zoom, overlay != null) {
+                    if (overlay != null) return@pointerInput
                     detectDragGestures { change, delta ->
                         change.consume()
                         zoom.pan(Offset(delta.x / size.width, delta.y / size.height))
@@ -82,7 +89,10 @@ internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: 
                     scaleY = zoom.scale
                     translationX = zoom.offset.x * size.width
                     translationY = zoom.offset.y * size.height
-                }, contentScale = ContentScale.Fit)
+                }) {
+                Image(image, caption, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                overlay?.invoke()
+            }
         }
         if (caption != null) Box(Modifier.align(Alignment.TopStart).padding(6.dp)
             .background(KeylapseColors.Canvas).padding(5.dp)) { Label(caption, false) }

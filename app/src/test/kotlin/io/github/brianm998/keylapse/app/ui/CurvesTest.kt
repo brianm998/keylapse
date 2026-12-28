@@ -24,6 +24,8 @@ import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.project.*
 import kotlinx.coroutines.test.runTest
 import java.awt.image.BufferedImage
+import io.github.brianm998.keylapse.core.deflicker.*
+import io.github.brianm998.keylapse.render.deflicker.measurePreview
 import kotlin.system.measureNanoTime
 import kotlin.test.*
 
@@ -66,11 +68,29 @@ class CurvesTest {
     }
 
     @Test
-    fun meanLuminanceIsLinearRec709InLog2() {
-        val white = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB).apply { for (x in 0..3) for (y in 0..3) setRGB(x, y, 0xFFFFFF) }
-        assertEquals(0.0, MeanLuminance.meanLog2(white), 1e-6)
-        val grey = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB).apply { for (x in 0..3) for (y in 0..3) setRGB(x, y, 0xBCBCBC) }
-        assertEquals(-1.0, MeanLuminance.meanLog2(grey), 0.02) // sRGB 188 is about 50 % linear
+    fun robustPreviewDropsClippedHighlightsAndMarksDarkAreas() {
+        val image = BufferedImage(8, 4, BufferedImage.TYPE_INT_RGB)
+        for (x in 0..3) for (y in 0..3) image.setRGB(x, y, if (x == 0) 0xFFFFFF else 0xBCBCBC)
+        val file = java.nio.file.Files.createTempFile("light", ".png")
+        try {
+            javax.imageio.ImageIO.write(image, "png", file.toFile())
+            assertEquals(-1.0, (measurePreview(file, 8) as Luminance.Value).ev, 0.02)
+            assertIs<Luminance.Insufficient>(measurePreview(file, 8, RelativeArea(0.5, 0.0, 1.0, 1.0)))
+        } finally {
+            java.nio.file.Files.delete(file)
+        }
+    }
+
+    @Test
+    fun smoothingOnlyChangesTargetAndAllLinesShareOneScale() {
+        val before = mapOf(1 to -1.0, 2 to -3.0, 3 to -1.0)
+        val after = before.mapValues { -2.0 }
+        val analysis = DeflickerAnalysis(before, 1, null, DeflickerState.CONVERGED, before = before, after = after)
+        val lines = lightCurves(4, emptyMap(), analysis, 9)
+        assertContentEquals(before.values.toList(), lines[0].values.take(3))
+        assertTrue(lines[1].values[1] > -3.0)
+        assertEquals(0.5, lines[2].unit(2))
+        assertTrue(lines.all { it.values.last().isNaN() })
     }
 
     @Test
