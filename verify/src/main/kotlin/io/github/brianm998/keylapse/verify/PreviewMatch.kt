@@ -40,8 +40,8 @@ object PreviewMatch {
     /** The bias of every channel must be smaller than this, of 255. */
     const val MAX_CHANNEL_BIAS = 1.0
 
-    /** Sizes may differ in scale by this fraction, or by one preview pixel, whichever is more. */
-    const val MAX_SCALE_MISMATCH = 0.01
+    /** The preview may be this many pixels off the size its other side implies (a one-pixel rounding difference). */
+    const val SIZE_SLACK_PIXELS = 1.5
 
     private const val STEPS = 16 // histogram resolution: 1/16 of a level
     private const val MAX = 65535
@@ -67,11 +67,10 @@ object PreviewMatch {
         val h = info.height
         if (info.channels < 3) return fail("The final has ${info.channels} channel(s); red, green and blue are needed.")
         if (pw > w || ph > h) return fail("The preview (${pw}x$ph) is larger than the final (${w}x$h).")
-        val sx = w.toDouble() / pw
-        val sy = h.toDouble() / ph
-        val allowed = max(MAX_SCALE_MISMATCH, 1.0 / min(pw, ph))
-        if (abs(sx - sy) / max(sx, sy) > allowed) {
-            return fail("The preview shape (${pw}x$ph) does not fit the final (${w}x$h): the scales differ ($sx and $sy).")
+        val offHeight = abs(ph - h.toDouble() * pw / w)
+        val offWidth = abs(pw - w.toDouble() * ph / h)
+        if (offHeight > SIZE_SLACK_PIXELS && offWidth > SIZE_SLACK_PIXELS) {
+            return fail("The preview shape (${pw}x$ph) does not fit the final (${w}x$h): the shapes differ by more than a pixel.")
         }
         if (pw.toLong() * ph > Int.MAX_VALUE / 3) return fail("The preview is too large to compare.")
 
