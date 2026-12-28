@@ -14,6 +14,10 @@ object KeylapseColors {
     val TextDim = Color(0xFF9A9A9A)
     val Canvas = Color(0xFF1A1A1A)
     val Selected = Color(0xFF4A4A4A)
+    val Keyframe = Color(0xFFFFCA60)
+    val ExposureStep = Color(0xFF85D6FF)
+    val Pending = Color(0xFFCDACFF)
+    val Failed = Color(0xFFFF7777)
     val Graph = Color(0xFF242424)
 }
 
