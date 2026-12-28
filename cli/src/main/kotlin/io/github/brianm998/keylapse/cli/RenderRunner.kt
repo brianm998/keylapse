@@ -21,6 +21,7 @@ import io.github.brianm998.keylapse.render.ChunkPlan
 import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
+import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.verify.EngineVerifier
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.CancellationException
@@ -68,8 +69,12 @@ class RenderRunner(
             err("Error: ${e.message}")
             EXIT_FAILED
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { runDirectory?.let(::removeRunDirectory) }
-            err("Cancelled. Nothing was written to the source folder, and the unfinished files were removed.")
+            val kept = withContext(NonCancellable) { runDirectory?.let(::keepOrRemove) } ?: false
+            if (kept) {
+                err("Cancelled. Nothing was written to the source folder. Finished chunks are kept: run the same command again to continue, or add --restart to start again.")
+            } else {
+                err("Cancelled. Nothing was written to the source folder, and the unfinished files were removed.")
+            }
             EXIT_CANCELLED
         } catch (e: Exception) {
             err("Error: ${e.message ?: e.javaClass.simpleName}")
@@ -140,12 +145,23 @@ class RenderRunner(
         var done = 0
         val started = nanoTime()
         var runDirectory: Path? = null
+        val journalDirectory = work.segments.resolve("final-" + RenderJournal.sha256(source.toString().toByteArray()).take(16))
+        var completed = false
         val finalRender = FinalRender(selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version, finalBits = if (selected.eightBit) 8 else 16)
-        finalRender.render(chunks, request.rate, target).flowOn(Dispatchers.IO).collect { event ->
+        finalRender.render(chunks, request.rate, target, journalDirectory, request.restart).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
                     runDirectory = event.directory
                     onRunDirectory(event.directory)
+                }
+                is RenderEvent.Resumed ->
+                    out("Continuing an earlier render: ${event.chunks} chunks (${event.frames} frames) are already done and were checked.")
+                is RenderEvent.Restarting -> out(event.reason)
+                is RenderEvent.ResumeRefused -> {
+                    exit = EXIT_FAILED
+                    err("Error: an earlier render of this folder was stopped, but it cannot be continued because:")
+                    for (d in event.differences) err("  - $d")
+                    err("Nothing was changed. Run the same command with --restart to discard it and start again.")
                 }
                 is RenderEvent.Retrying -> out("Retrying ${event.source.fileName}: ${event.reason}")
                 is RenderEvent.Skipped -> {
@@ -164,7 +180,7 @@ class RenderRunner(
                     } else {
                         out("Wrote ${event.file} (${jobs.size} frames, ${Files.size(event.file)} bytes)")
                     }
-                    runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
+                    completed = true
                 }
                 is RenderEvent.Incomplete -> {
                     exit = EXIT_INCOMPLETE
@@ -180,10 +196,11 @@ class RenderRunner(
                 is RenderEvent.Failed -> {
                     exit = EXIT_FAILED
                     err("Error: the render failed: ${event.reason}")
-                    runDirectory?.let { err("Files kept for inspection: $it") }
+                    runDirectory?.let { err("Files kept for inspection: $it. Run the same command again to continue from the last finished chunk.") }
                 }
             }
         }
+        if (completed) runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
         if (exit == EXIT_OK && flagged.unreadable > 0) {
             err("Incomplete: ${flagged.unreadable} raw files could not be read and are not in the video.")
             exit = EXIT_INCOMPLETE
@@ -278,6 +295,14 @@ class RenderRunner(
         err("Warning: ${clamps.size} values were outside the engine's range and were clamped:")
         for (c in clamps.take(MAX_LISTED)) err("  frame ${c.frame} ${c.control}: ${plain(c.requested)} became ${plain(c.used)}")
         if (clamps.size > MAX_LISTED) err("  and ${clamps.size - MAX_LISTED} more")
+    }
+
+    /** Removes a cancelled render's directory unless it holds finished chunks that a later run can continue from. */
+    private fun keepOrRemove(directory: Path): Boolean {
+        val read = RenderJournal.read(directory)
+        if (read is RenderJournal.Read.Found && read.journal.chunks.isNotEmpty()) return true
+        removeRunDirectory(directory)
+        return false
     }
 
     @OptIn(ExperimentalPathApi::class)

@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
@@ -39,9 +40,11 @@ class RenderCommand(
 
     private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
 
+    private val restart by option("--restart", help = "Discard an interrupted render of this folder and start again. Default: continue it from the last finished chunk.").flag()
+
     override fun run() {
         val request = try {
-            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine)
+            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine, restart)
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)
