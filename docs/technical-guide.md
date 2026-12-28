@@ -69,6 +69,7 @@ sealed interface FrameResult {
 - Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, engine ID and version, layers, preview and export settings. Save atomically.
 - Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
+- Implemented in the `project` module: `ProjectFile` (schema version 2, atomic save via temp file and rename, newer versions refused), `Migration` (version 1 to 2), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
 ## 3. RawTherapee
@@ -244,7 +245,7 @@ app.displayDialogs = old;
 
 Photoshop follows settings embedded in a DNG **[TESTED]**. Whether DNG Converter rebuilds the preview after embedded XMP changes, and whether a sidecar beside a DNG is used, are **[UNTESTED]**. Likely approach: copy the DNG, embed XMP with ExifTool, then render.
 
-The DNG Converter licence has **not** been read (`LEGAL-1`). Until then: don't bundle it, link to Adobe's download page, and don't imply endorsement.
+The DNG Converter licence has been read and summarised in [docs/legal/dng-converter.md](legal/dng-converter.md) (`LEGAL-1`). The owner's decision on it is **pending**. Until it is made: don't bundle it, link to Adobe's download page, and don't imply endorsement.
 
 ## 5. Later engines
 

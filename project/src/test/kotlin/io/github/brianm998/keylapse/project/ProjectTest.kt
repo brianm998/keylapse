@@ -1,0 +1,197 @@
+package io.github.brianm998.keylapse.project
+
+import io.github.brianm998.keylapse.core.BaseLayer
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.Keyframe
+import io.github.brianm998.keylapse.core.KeyframeLayer
+import io.github.brianm998.keylapse.core.Keyframes
+import io.github.brianm998.keylapse.core.SettingValue
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class ProjectTest {
+    private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val wb = ControlKey("wb", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
+    private val profile = ControlKey("profile", InterpolationKind.HOLD, SettingValue.Text("a"))
+
+    private fun layer(vararg frames: Pair<Int, Double>) = KeyframeLayer(
+        listOf(Keyframes(exposure, frames.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })),
+    )
+
+    private fun sample() = Project(
+        sourceFolder = "/photos/seq",
+        frames = listOf(FrameRecord("a.ARW", 10, 1000), FrameRecord("b.ARW", 20, 2000)),
+        engine = EngineRef("rawtherapee", "5.10"),
+        base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.5), "profile" to SettingValue.Text("x"))),
+        keyframesByEngine = mapOf(
+            "rawtherapee" to KeyframeLayer(
+                listOf(
+                    Keyframes(exposure, listOf(Keyframe(1, SettingValue.Numeric(0.0)), Keyframe(2, SettingValue.Numeric(1.0)))),
+                    Keyframes(wb, listOf(Keyframe(1, SettingValue.Numeric(4000.0)))),
+                    Keyframes(profile, listOf(Keyframe(2, SettingValue.Text("b")))),
+                ),
+            ),
+        ),
+        deflicker = DeflickerLayer(mapOf(2 to -0.25)),
+    )
+
+    private fun tmp(): Path = Files.createTempDirectory("keylapse-project-test")
+
+    @Test
+    fun roundTripKeepsEverything() {
+        val p = sample()
+        val back = ProjectFile.decode(ProjectFile.encode(p))
+        assertEquals(p.sourceFolder, back.sourceFolder)
+        assertEquals(p.frames, back.frames)
+        assertEquals(p.engine, back.engine)
+        assertEquals(p.base.values, back.base.values)
+        assertEquals(p.deflicker.offsets, back.deflicker.offsets)
+        assertEquals(p.preview, back.preview)
+        assertEquals(p.export, back.export)
+        val kf = back.keyframes.byControl
+        assertEquals(setOf("exposure", "wb", "profile"), kf.keys)
+        assertEquals(listOf(1, 2), kf.getValue("exposure").frames.map { it.frame })
+        assertEquals(SettingValue.Text("b"), kf.getValue("profile").frames.single().value)
+        assertEquals(InterpolationKind.MIRED, kf.getValue("wb").control.kind)
+    }
+
+    @Test
+    fun switchingEngineKeepsOldKeyframes() {
+        val p = sample().withEngine(EngineRef("other", "1.0"))
+        assertTrue(p.keyframes.byControl.isEmpty())
+        val edited = p.withKeyframes(layer(1 to 2.0))
+        val back = ProjectFile.decode(ProjectFile.encode(edited))
+        assertEquals(setOf("rawtherapee", "other"), back.keyframesByEngine.keys)
+        assertEquals(3, back.keyframesByEngine.getValue("rawtherapee").byControl.size)
+        assertEquals(1, back.keyframes.byControl.size)
+    }
+
+    @Test
+    fun failedSaveLeavesOldFileIntact() {
+        val file = tmp().resolve("p.keylapse.json")
+        ProjectFile.save(file, sample())
+        val before = Files.readString(file)
+        assertFailsWith<IllegalStateException> {
+            ProjectFile.save(file, sample().copy(sourceFolder = "/other")) { throw IllegalStateException("disk gone") }
+        }
+        assertEquals(before, Files.readString(file))
+        Files.list(file.parent).use { assertEquals(listOf(file.fileName.toString()), it.map { p -> p.fileName.toString() }.toList()) }
+        assertEquals("/photos/seq", ProjectFile.load(file).sourceFolder)
+    }
+
+    @Test
+    fun saveReplacesFile() {
+        val file = tmp().resolve("p.json")
+        ProjectFile.save(file, sample())
+        ProjectFile.save(file, sample().copy(sourceFolder = "/other"))
+        assertEquals("/other", ProjectFile.load(file).sourceFolder)
+    }
+
+    @Test
+    fun newerSchemaIsRefused() {
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 2", "\"schemaVersion\": 99")
+        val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
+        assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
+    }
+
+    @Test
+    fun garbageIsRefusedWithMessage() {
+        assertFailsWith<ProjectFormatException> { ProjectFile.decode("not json") }
+        assertFailsWith<ProjectFormatException> { ProjectFile.decode("{}") }
+    }
+
+    @Test
+    fun version1SampleMigrates() {
+        val v1 = """
+            {
+              "schemaVersion": 1,
+              "sourceFolder": "/photos/old",
+              "frames": [{"name": "a.ARW", "size": 5, "modifiedMillis": 7}],
+              "engineId": "rawtherapee",
+              "engineVersion": "5.9",
+              "base": {"exposure": {"number": 0.25}},
+              "keyframes": [
+                {"control": {"id": "exposure", "kind": "LINEAR", "default": {"number": 0.0}},
+                 "points": [{"frame": 1, "value": {"number": 1.5}}]}
+              ],
+              "deflicker": {"1": 0.1},
+              "preview": {"width": 1280, "height": 720, "jpegQuality": 80},
+              "export": {"fps": 30, "codec": "h264", "bitDepth": 16}
+            }
+        """.trimIndent()
+        val p = ProjectFile.decode(v1)
+        assertEquals(EngineRef("rawtherapee", "5.9"), p.engine)
+        assertEquals(listOf(FrameRecord("a.ARW", 5, 7)), p.frames)
+        assertEquals(SettingValue.Numeric(0.25), p.base.values["exposure"])
+        assertEquals(SettingValue.Numeric(1.5), p.keyframes.byControl.getValue("exposure").frames.single().value)
+        assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
+        assertEquals(PreviewSettings(1280, 720, 80), p.preview)
+        assertEquals(30, p.export.fps)
+        assertTrue("\"schemaVersion\": 2" in ProjectFile.encode(p))
+    }
+
+    @Test
+    fun workingFolderHasAreas() {
+        val source = tmp()
+        val wf = WorkingFolder.create(tmp(), "proj", source)
+        for (d in listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs)) assertTrue(Files.isDirectory(d))
+        assertEquals(5, listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs).toSet().size)
+    }
+
+    @Test
+    fun workingFolderInsideSourceIsRefusedAndNothingCreated() {
+        val source = tmp()
+        assertFailsWith<WorkingFolderException> { WorkingFolder.create(source.resolve("cache"), "proj", source) }
+        assertFailsWith<WorkingFolderException> { WorkingFolder.create(source, "proj", source) }
+        Files.list(source).use { assertEquals(0, it.count()) }
+    }
+
+    @Test
+    fun workingFolderThroughSymlinkIsRefused() {
+        val source = tmp()
+        val elsewhere = tmp()
+        val link = elsewhere.resolve("link")
+        try {
+            Files.createSymbolicLink(link, source)
+        } catch (e: Exception) {
+            return // symbolic links not permitted on this machine
+        }
+        assertFailsWith<WorkingFolderException> { WorkingFolder.create(link, "proj", source) }
+        // the working folder name itself is a link into the source
+        Files.createSymbolicLink(elsewhere.resolve("proj"), source)
+        assertFailsWith<WorkingFolderException> { WorkingFolder.create(elsewhere, "proj", source) }
+        Files.list(source).use { assertEquals(0, it.count()) }
+    }
+
+    @Test
+    fun diffListsMissingChangedAndNew() {
+        val dir = tmp()
+        fun write(name: String, text: String, mtime: Long) {
+            val f = dir.resolve(name)
+            Files.writeString(f, text)
+            Files.setLastModifiedTime(f, FileTime.fromMillis(mtime))
+        }
+        write("same.ARW", "aaaa", 1000)
+        write("changed.ARW", "bbbbbb", 3000)
+        write("new.ARW", "c", 4000)
+        val p = sample().copy(
+            frames = listOf(
+                FrameRecord("same.ARW", 4, 1000),
+                FrameRecord("changed.ARW", 5, 2000),
+                FrameRecord("gone.ARW", 9, 9),
+            ),
+        )
+        val diff = FrameDiff.compare(p, dir)
+        assertEquals(listOf("gone.ARW"), diff.missing.map { it.name })
+        assertEquals(listOf(FrameRecord("changed.ARW", 6, 3000)), diff.changed)
+        assertEquals(listOf("new.ARW"), diff.added.map { it.name })
+        assertTrue(FrameDiff.compare(listOf(FrameRecord("x", 1, 1)), listOf(FrameRecord("x", 1, 1))).isClean)
+    }
+}
