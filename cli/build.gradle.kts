@@ -60,17 +60,25 @@ tasks.register<Test>("milestone4Real") {
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
-distributions.main {
-    contents {
-        from(rootProject.layout.buildDirectory.dir("native-tools/resources").map { it.asFile.listFiles().orEmpty() }) {
-            into("resources")
-            filesMatching(listOf("tools/ffmpeg", "tools/ffprobe", "tools/exiftool", "tools/exiftool_files/perl/bin/perl")) {
-                permissions { unix("0755") }
-            }
-            includeEmptyDirs = false
+// Archives carry the native tools. A development install finds the system's, unless -Pkeylapse.bundleTools asks for ours.
+val bundleInstall = providers.gradleProperty("keylapse.bundleTools").map { it != "false" }.getOrElse(false)
+val bundledTools = copySpec {
+    from(rootProject.layout.buildDirectory.dir("native-tools/resources").map { it.asFile.listFiles().orEmpty() }) {
+        into("resources")
+        filesMatching(listOf("tools/ffmpeg", "tools/ffprobe", "tools/exiftool", "tools/exiftool_files/perl/bin/perl")) {
+            permissions { unix("0755") }
         }
+        includeEmptyDirs = false
     }
 }
-tasks.configureEach {
-    if (name in setOf("installDist", "distZip", "distTar")) dependsOn(":bundleTools")
+tasks.withType<AbstractArchiveTask>().matching { it.name in setOf("distZip", "distTar") }.configureEach {
+    dependsOn(":bundleTools")
+    // The archive holds one top folder, named like the archive.
+    into(archiveFileName.map { it.removeSuffix(".${archiveExtension.get()}") }) { with(bundledTools) }
+}
+tasks.named<Sync>("installDist") {
+    if (bundleInstall) {
+        dependsOn(":bundleTools")
+        with(bundledTools)
+    }
 }

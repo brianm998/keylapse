@@ -34,7 +34,7 @@ From the repository root with JDK 21, run `./gradlew :app:run` on macOS or Linux
   --keyframe "100:exposure=1,temperature=4200"
 ```
 
-(`./gradlew :cli:installDist` builds the `keylapse` launcher.)
+(`./gradlew :cli:installDist` builds the `keylapse` launcher. It uses the ExifTool and FFmpeg installed on your system.)
 
 - `doctor` lists each tool's path and version and says what is missing.
 - `render` renders the raw files directly in `<folder>` to one `.mov`. Choose `--format prores-422-hq` (default), `prores-4444` or `hevc` (10-bit libx265 via a temporary 4444 master). Use `--width 1920` or another even width to scale proportionally. Frame numbers start at 1, in the order of capture time, then file name. `--frames` and `--fps` default to the whole sequence and 24. `--keyframe "FRAME:control=value,..."` can be repeated; the controls are `exposure`, `temperature` (kelvin) and `tint`, and decimals use a dot. `--work-dir` chooses the working folder. `--engine rawtherapee|adobe` overrides the default engine (RawTherapee unless DNG Converter and a Photoshop that passed its check are both there); the engine, version and final bit depth are printed before rendering. Adobe without Photoshop gives an "8-bit final".
