@@ -8,6 +8,9 @@ import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -35,12 +38,14 @@ data class Project(
     val deflicker: DeflickerLayer = DeflickerLayer(),
     val preview: PreviewSettings = PreviewSettings(),
     val export: ExportSettings = ExportSettings(),
+    val analysis: DeflickerAnalysis? = null,
 ) {
     /** The keyframes of the current engine; empty if it has none yet. */
     val keyframes: KeyframeLayer get() = keyframesByEngine[engine.id] ?: KeyframeLayer()
 
     /** Switches engine. The old engine's keyframes stay stored under its id. */
-    fun withEngine(newEngine: EngineRef): Project = copy(engine = newEngine)
+    fun withEngine(newEngine: EngineRef): Project = if (newEngine == engine) this else
+        copy(engine = newEngine, analysis = analysis?.copy(state = DeflickerState.STALE))
 
     /** Compares the engine locked in this project with the one installed now. */
     fun checkEngine(installed: EngineRef): EngineLockStatus = when {
@@ -57,7 +62,10 @@ data class Project(
 
     /** Replaces the current engine's keyframes only. */
     fun withKeyframes(layer: KeyframeLayer): Project =
-        copy(keyframesByEngine = keyframesByEngine + (engine.id to layer))
+        copy(
+            keyframesByEngine = keyframesByEngine + (engine.id to layer),
+            analysis = analysis?.copy(state = DeflickerState.STALE),
+        )
 }
 
 /** How the installed engine compares with the one a project is locked to. */
@@ -79,7 +87,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 2
+    const val CURRENT_VERSION = 3
 
     internal val json = Json {
         prettyPrint = true
@@ -167,6 +175,17 @@ internal data class PreviewDto(val width: Int, val height: Int, val jpegQuality:
 internal data class ExportDto(val fps: Int, val codec: String, val bitDepth: Int)
 
 @Serializable
+internal data class AreaDto(val x: Int, val y: Int, val width: Int, val height: Int)
+
+@Serializable
+internal data class AnalysisDto(
+    val target: Map<Int, Double>,
+    val window: Int,
+    val area: AreaDto?,
+    val state: String,
+)
+
+@Serializable
 internal data class ProjectDto(
     val schemaVersion: Int,
     val sourceFolder: String,
@@ -175,6 +194,7 @@ internal data class ProjectDto(
     val layers: LayersDto,
     val preview: PreviewDto,
     val export: ExportDto,
+    val analysis: AnalysisDto?,
 )
 
 private fun SettingValue.toDto() = when (this) {
@@ -190,6 +210,9 @@ private fun ValueDto.toValue(): SettingValue = when {
 
 internal fun Project.toDto() = ProjectDto(
     schemaVersion = ProjectFile.CURRENT_VERSION,
+    analysis = analysis?.let { a ->
+        AnalysisDto(a.target, a.window, a.area?.let { AreaDto(it.x, it.y, it.width, it.height) }, a.state.name)
+    },
     sourceFolder = sourceFolder,
     frames = frames.map { FrameDto(it.name, it.size, it.modifiedMillis) },
     engine = EngineDto(engine.id, engine.version),
@@ -212,6 +235,9 @@ internal fun Project.toDto() = ProjectDto(
 internal fun ProjectDto.toProject(): Project {
     require(schemaVersion == ProjectFile.CURRENT_VERSION) { "unexpected schema version $schemaVersion" }
     return Project(
+        analysis = analysis?.let { a ->
+            DeflickerAnalysis(a.target, a.window, a.area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(a.state))
+        },
         sourceFolder = sourceFolder,
         frames = frames.map { FrameRecord(it.name, it.size, it.modifiedMillis) },
         engine = EngineRef(engine.id, engine.version),

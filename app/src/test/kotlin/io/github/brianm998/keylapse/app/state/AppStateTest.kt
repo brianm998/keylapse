@@ -44,6 +44,21 @@ private fun newProject(): Project = Project(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppStateTest {
+    @Test
+    fun rangeRetainsAnchorAndTogglePreservesOtherFrames() = runTest {
+        val app = Rig(this).state
+        app.chooseFrame(8)
+        app.selectFrame(13, extend = true, toggle = false)
+        assertEquals((8..13).toSet(), app.selection.value.frames)
+        app.selectFrame(6, extend = true, toggle = false)
+        app.selectFrame(7, extend = false, toggle = true)
+        app.selectFrame(99, extend = false, toggle = true)
+        assertEquals(setOf(6, 8, 99), app.selection.value.frames)
+        assertEquals(99, app.currentFrame.value)
+        app.selectFrame(110, extend = true, toggle = true)
+        assertEquals(setOf(6, 8, 99, 100), app.selection.value.frames)
+    }
+
     private class Rig(val scope: TestScope) {
         val clock = TestClock()
         val saves = mutableListOf<Project>()
@@ -105,6 +120,7 @@ class AppStateTest {
     fun `slider changes merge into one step`() = runTest {
         val r = Rig(this)
         r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(0.0)))
+        r.clock.millis += 5_000 // an add followed quickly by changes is one step; this one starts the changes apart
         for (i in 1..5) {
             r.clock.millis += 100
             r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(i.toDouble())))

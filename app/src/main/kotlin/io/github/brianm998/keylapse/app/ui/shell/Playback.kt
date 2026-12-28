@@ -9,16 +9,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.PlaybackState
+import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 @Composable
-internal fun Playback(viewer: Viewer?) {
+internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
     Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp)
         .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         if (viewer == null) {
-            Label("Play      |‹      ›|        Frame  – / –")
+            val position = browser?.let { "${it.current} / ${it.count}" } ?: "– / –"
+            Label("Play      |‹      ›|        Frame  $position")
             return@Row
         }
         val player = viewer.player
