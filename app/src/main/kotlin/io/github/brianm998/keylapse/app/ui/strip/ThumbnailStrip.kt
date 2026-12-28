@@ -14,9 +14,12 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.thumbs.*
 
+/** The width of one frame in the strip. The curves use the same value, so both share one axis. */
+internal fun stripPitch(height: Dp): Dp = (height * 1.5f).coerceAtLeast(112.dp)
+
 @Composable
 internal fun ThumbnailStrip(browser: FrameBrowser, height: Dp, state: LazyListState = rememberLazyListState()) {
-    val width = (height * 1.5f).coerceAtLeast(112.dp)
+    val width = stripPitch(height)
     val pitch = with(LocalDensity.current) { width.roundToPx() }
     val current = browser.current
     LaunchedEffect(state, browser) {

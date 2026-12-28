@@ -1,0 +1,124 @@
+package io.github.brianm998.keylapse.app.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
+import io.github.brianm998.keylapse.app.thumbs.resolvedSettings
+import io.github.brianm998.keylapse.app.ui.curves.*
+import io.github.brianm998.keylapse.app.ui.strip.FrameAxis
+import io.github.brianm998.keylapse.app.ui.strip.ThumbnailStrip
+import io.github.brianm998.keylapse.app.ui.strip.stripPitch
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.project.*
+import kotlinx.coroutines.test.runTest
+import java.awt.image.BufferedImage
+import kotlin.system.measureNanoTime
+import kotlin.test.*
+
+@OptIn(ExperimentalComposeUiApi::class)
+class CurvesTest {
+    private val wb = ControlKey("wb", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
+    private val spec = ControlSpec("Temperature", null, "WB", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.MIRED, cliName = "wb")
+
+    private fun project(count: Int, vararg keys: Pair<Int, Double>) = Project(
+        "/photos/seq", (1..count).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1"),
+        keyframesByEngine = mapOf("fake" to KeyframeLayer(
+            listOf(Keyframes(wb, keys.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })),
+        )),
+    )
+
+    @Test
+    fun temperatureFollowsMiredInterpolationFromTheResolver() {
+        val resolved = project(3, 1 to 2000.0, 3 to 6000.0).resolvedSettings(listOf(spec))
+        val s = curveSeries(3, emptyList(), emptyMap(), resolved, mapOf("wb" to "Temperature"), mapOf("wb" to setOf(1, 3)))
+            .single { it.id == "setting:wb" }
+        assertEquals(1e6 / ((1e6 / 2000 + 1e6 / 6000) / 2), s.values[1], 1.0)
+        assertTrue(s.values[1] < 3100)
+        assertEquals(setOf(1, 3), s.keyframes)
+    }
+
+    @Test
+    fun framesWithoutMeasurementLeaveGaps() {
+        val infos = listOf(FrameInfo("a", iso = 100, shutterSeconds = 1.0, aperture = 1.0), null,
+            FrameInfo("c", iso = 200, shutterSeconds = 1.0, aperture = 1.0))
+        val series = curveSeries(3, infos, mapOf(1 to 0.0, 3 to -2.0), emptyList(), emptyMap(), emptyMap())
+        val exposure = series.single { it.id == EXPOSURE }
+        assertEquals(0.0, exposure.values[0])
+        assertTrue(exposure.values[1].isNaN())
+        assertEquals(-1.0, exposure.values[2])
+        val luminance = series.single { it.id == LUMINANCE }
+        assertTrue(luminance.values[1].isNaN())
+        val runs = luminance.runs(FrameAxis(1, 0, 100, 3), 300f)
+        assertEquals(listOf(listOf(1), listOf(3)), runs.map { r -> r.map { it.frame } })
+        assertEquals(50f, runs[0][0].x)
+    }
+
+    @Test
+    fun meanLuminanceIsLinearRec709InLog2() {
+        val white = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB).apply { for (x in 0..3) for (y in 0..3) setRGB(x, y, 0xFFFFFF) }
+        assertEquals(0.0, MeanLuminance.meanLog2(white), 1e-6)
+        val grey = BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB).apply { for (x in 0..3) for (y in 0..3) setRGB(x, y, 0xBCBCBC) }
+        assertEquals(-1.0, MeanLuminance.meanLog2(grey), 0.02) // sRGB 188 is about 50 % linear
+    }
+
+    @Test
+    fun axisMatchesTheThumbnailsAtSeveralZoomLevels() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
+        for (stripHeight in listOf(60.dp, 100.dp, 160.dp)) {
+            val state = LazyListState()
+            val scene = ImageComposeScene(900, 400, Density(1f)) {
+                KeylapseTheme {
+                    val browser = rememberBrowser(app)!!
+                    Column {
+                        CurvesStrip(app, state, stripHeight, 120.dp, emptyMap(), null, listOf(spec))
+                        ThumbnailStrip(browser, stripHeight, state)
+                    }
+                }
+            }
+            try {
+                repeat(3) { scene.render().close() }
+                state.dispatchRawDelta(1234f)
+                repeat(3) { scene.render().close() }
+                val pitch = stripPitch(stripHeight).value.toInt()
+                val axis = FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset, pitch, 2000)
+                assertTrue(state.layoutInfo.visibleItemsInfo.size > 2)
+                for (item in state.layoutInfo.visibleItemsInfo) {
+                    assertEquals(item.offset + pitch / 2f, axis.center(item.index + 1), 0.01f, "frame ${item.index + 1} at $stripHeight")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun drawsTwoThousandFramesQuickly() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
+        val state = LazyListState()
+        val scene = ImageComposeScene(900, 300, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, state, 80.dp, 200.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(5) { scene.render().close() }
+            val times = List(60) { measureNanoTime { app.setCurrentFrame(it + 1); scene.render().close() } / 1e6 }.drop(10).sorted()
+            println("Curves, 2,000 frames, p95 = ${times[(times.size * 95) / 100]} ms")
+            assertTrue(times[(times.size * 95) / 100] < 100)
+        } finally {
+            scene.close()
+        }
+    }
+}

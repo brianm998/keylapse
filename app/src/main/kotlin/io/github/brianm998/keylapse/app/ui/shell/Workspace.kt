@@ -1,6 +1,8 @@
 package io.github.brianm998.keylapse.app.ui.shell
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import io.github.brianm998.keylapse.app.ui.curves.CurvesStrip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
 import io.github.brianm998.keylapse.app.state.AppState
@@ -67,6 +69,9 @@ fun Workspace(
         val browser = app?.let { rememberBrowser(it, queue, metadata) }
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
             .onKeyEvent(browser::navigate).focusable()
+        val status = shell?.session?.engines?.status?.collectAsState()?.value
+        val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
+        val stripState = rememberLazyListState()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
         BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
@@ -88,8 +93,6 @@ fun Workspace(
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
-                        val status = shell?.session?.engines?.status?.collectAsState()?.value
-                        val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
                         val current = shell?.session?.app?.currentFrame?.collectAsState()?.value ?: 1
                         val preview = viewer?.picture(current)?.bitmap
                         RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session.app, controls, preview) })
@@ -98,11 +101,13 @@ fun Workspace(
                 Playback(viewer, browser)
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
-                    Curves((curves - 6).dp)
+                    if (browser != null && app != null) {
+                        CurvesStrip(app, stripState, (strip - 6).dp, (curves - 6).dp, metadata, queue, controls)
+                    } else Curves((curves - 6).dp)
                 }
                 if (strip > 0) {
                     Handle(Area.STRIP, strip, vertical - curves, layout, update)
-                    if (browser != null) ThumbnailStrip(browser, (strip - 6).dp)
+                    if (browser != null) ThumbnailStrip(browser, (strip - 6).dp, stripState)
                     else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
                 }
             }

@@ -1,0 +1,171 @@
+package io.github.brianm998.keylapse.app.ui.curves
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.theme.KeylapseColors
+import io.github.brianm998.keylapse.app.thumbs.resolvedSettings
+import io.github.brianm998.keylapse.core.FrameInfo
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import io.github.brianm998.keylapse.app.ui.strip.FrameAxis
+import io.github.brianm998.keylapse.app.ui.strip.stripPitch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+
+private val palette = listOf(
+    Color(0xFFFFCA60), Color(0xFF85D6FF), Color(0xFFCDACFF), Color(0xFF8EE08E), Color(0xFFFF9D7A), Color(0xFFE6E6E6),
+)
+private val dashes = Dash.entries
+
+internal fun Dash.effect(): PathEffect? = when (this) {
+    Dash.SOLID -> null
+    Dash.DASHED -> PathEffect.dashPathEffect(floatArrayOf(14f, 7f))
+    Dash.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(2f, 5f))
+    Dash.DASH_DOT -> PathEffect.dashPathEffect(floatArrayOf(14f, 5f, 2f, 5f))
+}
+
+/** Curves over the frame axis of the thumbnail strip. [strip] is that strip's list state and [stripHeight] its height. */
+@Composable
+internal fun CurvesStrip(
+    app: AppState,
+    strip: LazyListState,
+    stripHeight: Dp,
+    height: Dp,
+    metadata: Map<String, FrameInfo>,
+    queue: PreviewQueue?,
+    controls: List<ControlSpec>,
+    meter: LuminanceMeter = MeanLuminance,
+) {
+    val sequence = app.sequence.collectAsState().value ?: return
+    val current = app.currentFrame.collectAsState().value
+    val project = sequence.project
+    val count = sequence.frameCount
+    val luminance = rememberLuminance(queue, meter)
+    val series = remember(project, controls, metadata, luminance, count) {
+        val keyed = controls.filter { project.keyframes.byControl[it.cliName]?.frames?.isNotEmpty() == true }
+        curveSeries(
+            count,
+            project.frames.map { metadata[it.name] },
+            luminance,
+            project.resolvedSettings(keyed),
+            keyed.associate { it.cliName to it.label },
+            keyed.associate { c -> c.cliName to project.keyframes.byControl.getValue(c.cliName).frames.map { it.frame }.toSet() },
+        )
+    }
+    var off by remember { mutableStateOf(setOf<String>()) }
+    val pitch = with(LocalDensity.current) { stripPitch(stripHeight).roundToPx() }
+    Column(Modifier.fillMaxWidth().height(height).background(KeylapseColors.Graph)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            series.forEachIndexed { i, s ->
+                val on = s.id !in off
+                Row(
+                    Modifier.clickable { off = if (on) off + s.id else off - s.id },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Canvas(Modifier.size(22.dp, 10.dp)) {
+                        if (on) drawLine(palette[i % palette.size], Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                            2f, pathEffect = dashes[i % dashes.size].effect())
+                        else drawRect(KeylapseColors.TextDim, style = Stroke(1f))
+                    }
+                    Text("${s.label} ${s.scaleText()}", fontSize = 11.sp, maxLines = 1,
+                        color = if (on && s.hasData) KeylapseColors.Text else KeylapseColors.TextDim)
+                }
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(app, pitch, count) {
+            fun axis() = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
+            awaitEachGesture {
+                val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                down.consume()
+                app.setCurrentFrame(axis().frameAt(down.position.x))
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (change.pressed) app.setCurrentFrame(axis().frameAt(change.position.x))
+                } while (change.pressed)
+            }
+        }) {
+            val axis = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
+            drawCurves(series.filter { it.id !in off }, series, axis, current)
+        }
+    }
+}
+
+private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: FrameAxis, current: Int) {
+    val pad = 6f
+    val h = size.height - 2 * pad
+    for (g in 0..2) {
+        val y = pad + h * g / 2f
+        drawLine(Color(0x22FFFFFF), Offset(0f, y), Offset(size.width, y), 1f)
+    }
+    val x = axis.center(current)
+    drawLine(KeylapseColors.Text, Offset(x, 0f), Offset(x, size.height), 1f)
+    for (s in shown) {
+        val i = all.indexOf(s)
+        val color = palette[i % palette.size]
+        fun y(v: Float) = pad + h * (1f - v)
+        for (run in s.runs(axis, size.width)) {
+            if (run.size == 1) drawCircle(color, 1.5f, Offset(run[0].x, y(run[0].y)))
+            else drawPath(Path().apply {
+                moveTo(run[0].x, y(run[0].y))
+                for (p in run.drop(1)) lineTo(p.x, y(p.y))
+            }, color, style = Stroke(2f, pathEffect = dashes[i % dashes.size].effect()))
+        }
+        for (frame in s.keyframes) {
+            val v = s.unit(frame)
+            if (!v.isNaN()) {
+                val c = Offset(axis.center(frame), y(v.toFloat()))
+                drawCircle(KeylapseColors.Graph, 4.5f, c)
+                drawCircle(color, 4.5f, c, style = Stroke(2f))
+            }
+        }
+    }
+}
+
+/** Frame to log2 luminance for every frame whose preview is ready; computed off the UI thread. */
+@Composable
+private fun rememberLuminance(queue: PreviewQueue?, meter: LuminanceMeter): Map<Int, Double> {
+    val state = remember(queue, meter) { mutableStateOf(emptyMap<Int, Double>()) }
+    LaunchedEffect(queue, meter) {
+        val known = HashMap<java.nio.file.Path, Double?>()
+        queue?.statuses?.collectLatest { statuses ->
+            val next = withContext(Dispatchers.IO) {
+                val out = HashMap<Int, Double>()
+                for ((frame, status) in statuses) {
+                    val file = (status as? PreviewStatus.Ready)?.file ?: continue
+                    val v = known.getOrPut(file) { meter.measure(file) } ?: continue
+                    out[frame] = v
+                }
+                out
+            }
+            if (next != state.value) state.value = next
+        }
+    }
+    return state.value
+}
