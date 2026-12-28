@@ -56,7 +56,7 @@ val checkModuleRules = tasks.register("checkModuleRules") {
     doLast {
         val permitted = allowed[moduleName]
             ?: throw GradleException("Module '$moduleName' is not in the dependency table (build-logic keylapse.kotlin-module).")
-        val extra = projectDeps.get() - permitted
+        val extra = projectDeps.get() - permitted - moduleName  // test fixtures add a dependency on the module itself
         if (extra.isNotEmpty()) {
             throw GradleException("Module '$moduleName' may not depend on $extra. Allowed: ${permitted.sorted()}.")
         }
