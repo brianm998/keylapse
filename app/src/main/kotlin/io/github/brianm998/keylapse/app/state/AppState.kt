@@ -1,0 +1,130 @@
+package io.github.brianm998.keylapse.app.state
+
+import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.project.ProjectFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.nio.file.Path
+import java.time.Clock
+import kotlin.coroutines.CoroutineContext
+
+enum class ViewMode { FRAME, GRID, COMPARE }
+
+enum class PlaybackState { STOPPED, PLAYING }
+
+/** The sequence that is open: the project file and its current content. */
+data class OpenSequence(val file: Path, val project: Project) {
+    val frameCount: Int get() = project.frames.size
+}
+
+/** Frames chosen by the user, 1-based. Shared by every view, the strip, the curves and the keyframe list. */
+data class Selection(val frames: Set<Int> = emptySet())
+
+sealed interface EditResult {
+    data object Applied : EditResult
+
+    /** The command left the project as it was; nothing was recorded. */
+    data object NoChange : EditResult
+
+    data class Rejected(val reason: String) : EditResult
+}
+
+/**
+ * The one holder of app state. Everything is exposed as [StateFlow]; the views read these and
+ * call the methods. Plain Kotlin: the scope and clock are injected and no Compose is involved.
+ */
+class AppState(
+    scope: CoroutineScope,
+    private val clock: Clock = Clock.systemUTC(),
+    private val mergeWindowMillis: Long = 1_000,
+    autosaveDelayMillis: Long = 1_000,
+    ioContext: CoroutineContext = Dispatchers.IO,
+    saveFile: (Path, Project) -> Unit = { file, project -> ProjectFile.save(file, project) },
+) {
+    private val lock = Any()
+
+    private val _sequence = MutableStateFlow<OpenSequence?>(null)
+    private val _currentFrame = MutableStateFlow(1)
+    private val _selection = MutableStateFlow(Selection())
+    private val _viewMode = MutableStateFlow(ViewMode.FRAME)
+    private val _playback = MutableStateFlow(PlaybackState.STOPPED)
+    private val _history = MutableStateFlow<History?>(null)
+
+    val sequence: StateFlow<OpenSequence?> = _sequence
+    val currentFrame: StateFlow<Int> = _currentFrame
+    val selection: StateFlow<Selection> = _selection
+    val viewMode: StateFlow<ViewMode> = _viewMode
+    val playback: StateFlow<PlaybackState> = _playback
+    val history: StateFlow<History?> = _history
+
+    private val saver = Autosave(scope, clock, { _sequence.value }, autosaveDelayMillis, ioContext, saveFile)
+    val saveStatus: StateFlow<SaveStatus> get() = saver.status
+
+    /** Opens [project], saved at [file]. Anything unsaved in the previous sequence is saved first. */
+    fun open(file: Path, project: Project) = synchronized(lock) {
+        saver.flush()
+        saver.reset()
+        _history.value = History(project)
+        _sequence.value = OpenSequence(file, project)
+        _currentFrame.value = 1
+        _selection.value = Selection()
+        _playback.value = PlaybackState.STOPPED
+    }
+
+    /** Saves unsaved edits. Call on closing. */
+    fun close() = synchronized(lock) { saver.flush() }
+
+    fun execute(command: EditCommand): EditResult = synchronized(lock) {
+        val h = _history.value ?: return EditResult.Rejected("no sequence is open")
+        val result = try {
+            command.apply(h.project)
+        } catch (e: IllegalArgumentException) {
+            return EditResult.Rejected(e.message ?: "invalid edit")
+        } catch (e: IllegalStateException) {
+            return EditResult.Rejected(e.message ?: "invalid edit")
+        }
+        if (result === h.project) return EditResult.NoChange
+        publish(h.record(command, result, clock.millis(), mergeWindowMillis))
+        EditResult.Applied
+    }
+
+    fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) publish(it.undo()) } }
+
+    fun redo() = synchronized(lock) { _history.value?.let { if (it.canRedo) publish(it.redo()) } }
+
+    /** Jumps to an entry of [History.labels]; 0 is the opened state. */
+    fun jumpToHistory(index: Int) = synchronized(lock) {
+        _history.value?.let { if (index != it.position) publish(it.jumpTo(index)) }
+    }
+
+    /** Makes [frame] current and the only selected frame. */
+    fun chooseFrame(frame: Int) = synchronized(lock) {
+        val n = clampFrame(frame)
+        _currentFrame.value = n
+        _selection.value = Selection(setOf(n))
+    }
+
+    /** Moves the current frame (playback, scrubbing) without touching the selection. */
+    fun setCurrentFrame(frame: Int) = synchronized(lock) { _currentFrame.value = clampFrame(frame) }
+
+    fun setSelection(frames: Set<Int>) = synchronized(lock) {
+        val max = _sequence.value?.frameCount ?: 0
+        _selection.value = Selection(frames.filter { it in 1..max }.toSet())
+    }
+
+    /** Changing the view never changes the current frame or the selection. */
+    fun setViewMode(mode: ViewMode) { _viewMode.value = mode }
+
+    fun setPlayback(state: PlaybackState) { _playback.value = state }
+
+    private fun clampFrame(frame: Int): Int = frame.coerceIn(1, maxOf(1, _sequence.value?.frameCount ?: 1))
+
+    private fun publish(h: History) {
+        _history.value = h
+        val seq = _sequence.value!!
+        _sequence.value = seq.copy(project = h.project)
+        saver.markChanged()
+    }
+}
