@@ -1,0 +1,167 @@
+"""Release-only native build. Requires Python 3.12+ (tarfile data filter)."""
+import hashlib
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+MANIFEST = tomllib.loads((HERE / "tools.toml").read_text())
+BUILD = HERE.parent / "build"
+
+
+def host():
+    cpu = platform.machine().lower()
+    return {("Darwin", "arm64"): "macos-arm64", ("Linux", "x86_64"): "linux-x64",
+            ("Windows", "amd64"): "windows-x64"}[platform.system(), cpu]
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def acquire(pin, cache, offline=False):
+    archive = cache / Path(pin["url"]).name
+    if not archive.exists():
+        if offline:
+            raise FileNotFoundError(archive)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            part = Path(tmp) / "download"
+            with urlopen(pin["url"], timeout=120) as response, part.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            if digest(part) != pin["sha256"]:
+                raise ValueError(f"SHA-256 mismatch downloading {archive.name}")
+            part.replace(archive)
+    if digest(archive) != pin["sha256"]:
+        raise ValueError(f"SHA-256 mismatch in cache: {archive}")
+    return archive
+
+
+def unpack(archive, destination):
+    with tarfile.open(archive) as tar:
+        tar.extractall(destination, filter="data")
+    root, = destination.iterdir()
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError(f"Expected one source directory in {archive}")
+    return root
+
+
+def build_exif(sources, tools, target):
+    files = tools / "exiftool_files"
+    shutil.copytree(sources["exiftool"] / "lib", files / "lib")
+    shutil.copyfile(sources["exiftool"] / "exiftool", files / "exiftool")
+    if target == "windows-x64":
+        win = sources["perl"] / "win32"
+        prefix = win.parent.parent / "runtime"
+        for goal in ("all", "install"):
+            subprocess.run(["mingw32-make", "-f", "GNUmakefile", "WIN64=define",
+                            f"CCHOME={Path(shutil.which('gcc')).parent.parent}",
+                            f"INST_TOP={prefix}", goal], cwd=win, check=True,
+                           env={**os.environ, "PATH": os.pathsep.join([
+                               str(Path(shutil.which("gcc")).parent),
+                               str(Path(os.environ["SystemRoot"]) / "System32")])})
+        shutil.copytree(prefix, files / "perl")
+        subprocess.run(["g++", "-municode", "-static", HERE / "exiftool.cpp",
+                        "-o", tools / "exiftool.exe"], check=True)
+        return
+    interpreter = "/usr/bin/perl"
+    if target == "macos-arm64":
+        perl = sources["perl"]
+        prefix = perl.parent / "runtime"
+        subprocess.run(["sh", "Configure", "-des", "-Duserelocatableinc",
+                        "-Uinstallusrbinperl", "-Dman1dir=none", "-Dman3dir=none",
+                        f"-Dprefix={prefix}"], cwd=perl, check=True)
+        subprocess.run(["make", "-j4"], cwd=perl, check=True)
+        subprocess.run(["make", "install"], cwd=perl, check=True)
+        shutil.copytree(prefix, files / "perl")
+        interpreter = '"$dir/perl/bin/perl"'
+    launcher = tools / "exiftool"
+    launcher.write_text('#!/bin/sh\ndir="${0%/*}/exiftool_files"\n'
+                        f'exec {interpreter} "$dir/exiftool" "$@"\n')
+    launcher.chmod(0o755)
+
+
+def documents(root, sources, assets, jdk):
+    licenses = root / "licenses"
+    licenses.mkdir()
+    shutil.copytree(jdk / "legal", licenses / "jdk")
+    shutil.copyfile(HERE.parent / "LICENSE", licenses / "Keylapse-GPL-3.0")
+    for name, file in [("ffmpeg", "COPYING.GPLv3"), ("x265", "COPYING"),
+                       ("exiftool", "README"), ("perl", "Copying"), ("perl", "Artistic")]:
+        if name in sources:
+            shutil.copyfile(sources[name] / file, licenses / f"{name}-{file}")
+    with (root / "LICENCES.txt").open("w", encoding="utf-8") as out:
+        seen = set()
+        for path in sorted(licenses.rglob("*")):
+            if path.is_file() and digest(path) not in seen:
+                seen.add(digest(path))
+                print(path.relative_to(licenses), path.read_text(encoding="utf-8", errors="replace"),
+                      sep="\n\n", file=out)
+    notices = (BUILD / "notices" / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
+    terms = {"ffmpeg": "FFmpeg and ffprobe, GPL-3.0-or-later",
+             "x265": "x265, GPL-2.0-or-later", "exiftool": "ExifTool by Phil Harvey, Perl terms (GPL)",
+             "perl": "Perl, GPL-1.0-or-later or Artistic"}
+    for name in sources:
+        notices += f"\n{terms[name]}, version {MANIFEST['sources'][name]['version']}\n"
+    notices += "\nOpenJDK, GPL-2.0 with Classpath Exception. See licenses/jdk and SOURCES.txt.\n"
+    (root / "THIRD-PARTY-NOTICES.md").write_text(notices, encoding="utf-8")
+    for file in ("bundle.py", "tools.toml", "ffmpeg.sh", "exiftool.cpp", "smoke.py"):
+        shutil.copyfile(HERE / file, assets / file)
+    # A release builder supplies the vendor's full corresponding source, including patches.
+    if "KEYLAPSE_JDK_SOURCE" in os.environ:
+        source = Path(os.environ["KEYLAPSE_JDK_SOURCE"])
+        if digest(source) != os.environ["KEYLAPSE_JDK_SOURCE_SHA256"]:
+            raise ValueError("JDK source SHA-256 mismatch")
+        shutil.copyfile(source, assets / ("jdk-" + source.name))
+    release = (jdk / "release").read_text().splitlines()
+    with (assets / "SOURCES.txt").open("w", encoding="utf-8") as out:
+        if "KEYLAPSE_JDK_SOURCE" not in os.environ:
+            print("Verification image only. JDK source has not been staged for publication.", file=out)
+        print("Corresponding source and build recipes for public releases are available at",
+              "https://github.com/brianm998/keylapse/releases for as long as it is distributed.",
+              "Java runtime (see the matching JDK source asset):", sep="\n", file=out)
+        for line in release:
+            if line.startswith(("JAVA_RUNTIME_VERSION=", "IMPLEMENTOR=", "OS_ARCH=")):
+                print(line, file=out)
+        for path in sorted(assets.iterdir()):
+            if path.name != "SOURCES.txt":
+                print(digest(path), path.name, file=out)
+    shutil.copyfile(assets / "SOURCES.txt", root / "SOURCES.txt")
+
+
+def main(jdk, offline):
+    target = host()
+    cache = BUILD / "tool-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    output = BUILD / "native-tools"
+    if output.exists():
+        shutil.rmtree(output)
+    root = output / "resources" / target
+    tools = root / "tools"
+    tools.mkdir(parents=True)
+    assets = output / "sources"
+    assets.mkdir()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        sources = {}
+        for name in MANIFEST["targets"][target]:
+            archive = acquire(MANIFEST["sources"][name], cache, offline)
+            sources[name] = unpack(archive, work / name)
+            shutil.copyfile(archive, assets / archive.name)
+        subprocess.run(["bash", (HERE / "ffmpeg.sh").as_posix(), sources["x265"].as_posix(),
+                        sources["ffmpeg"].as_posix(), tools.as_posix(), target], cwd=work, check=True)
+        build_exif(sources, tools, target)
+        documents(root, sources, assets, jdk)
+        from smoke import verify
+        verify(root, target)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), "--offline" in sys.argv)

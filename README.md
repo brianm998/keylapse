@@ -8,7 +8,10 @@ Keylapse keyframes raw development settings across a timelapse sequence and rend
 
 - macOS 14 or later on Apple silicon, Linux, or Windows (Intel Macs are not supported)
 - JDK 21 (on a Mac, an Apple silicon build)
-- RawTherapee, ExifTool and FFmpeg, to render real frames
+- RawTherapee or a supported Adobe engine to render real frames
+- ExifTool and FFmpeg for development runs. Native packages include both and ffprobe. Linux packages require system Perl.
+
+**Help → About Keylapse** and `keylapse doctor` show the selected programs. Set `KEYLAPSE_FFMPEG`, `KEYLAPSE_FFPROBE` or `KEYLAPSE_EXIFTOOL` to an executable or its directory to override the bundled copy. See [native packaging](docs/decisions/4160-bundled-tools.md) for build prerequisites.
 
 On a Mac:
 
