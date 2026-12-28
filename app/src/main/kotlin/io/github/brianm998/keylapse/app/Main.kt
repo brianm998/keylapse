@@ -14,6 +14,9 @@ import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.ui.start.NativeFolderChooser
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.app.ui.firstrun.*
+import io.github.brianm998.keylapse.verify.VerificationStore
+import kotlinx.coroutines.launch
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
@@ -36,6 +39,15 @@ fun ApplicationScope.KeylapseWindow() {
     val app = remember { AppState(scope).apply { saved?.let { setViewMode(it.view) } } }
     val wiring = remember { realWiring() }
     val engines = remember { EngineController(scope, wiring, app) }
+    val guide = remember { GuidePreference(Platform.current().appDirs.dataDir) }
+    var showGuide by remember { mutableStateOf(guide.firstStart()) }
+    val entries = remember { guideEntries(wiring.facts(VerificationStore(wiring.verificationFolder))) }
+    var checking by remember { mutableStateOf<GuideEntry?>(null) }
+    val results = remember { mutableStateMapOf<GuideEntry, String>() }
+    fun dismissGuide() {
+        showGuide = false
+        guide.dismiss()
+    }
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
     LaunchedEffect(Unit) { engines.refresh() }
@@ -100,6 +112,31 @@ fun ApplicationScope.KeylapseWindow() {
                 Menu(name) {
                     items.forEach { Item(it.label, shortcut = it.keys, onClick = it.invoke) }
                 }
+            }
+            Menu(guideText("help")) {
+                Item(guideText("menu"), onClick = { showGuide = true })
+            }
+        }
+        if (showGuide) {
+            DialogWindow(
+                onCloseRequest = ::dismissGuide,
+                title = guideText("menu"),
+                state = rememberDialogState(width = 570.dp, height = 660.dp),
+            ) {
+                FirstRunGuide(entries, checking, results, check = { entry ->
+                    chooseSample(window)?.let { sample ->
+                        checking = entry
+                        results.remove(entry)
+                        scope.launch {
+                            try {
+                                results[entry] = checkSample(wiring, entry, sample)
+                                engines.refresh()
+                            } finally {
+                                checking = null
+                            }
+                        }
+                    }
+                }, dismiss = ::dismissGuide)
             }
         }
         val mode by app.viewMode.collectAsState()
