@@ -1,0 +1,118 @@
+package io.github.brianm998.keylapse.app
+
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EngineController
+import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.TiffWriter
+import io.github.brianm998.keylapse.metadata.ExifRecord
+import io.github.brianm998.keylapse.metadata.MetadataSource
+import io.github.brianm998.keylapse.metadata.Shutter
+import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.verify.EngineVerifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.writeText
+
+/** Invented metadata: [ExifRecord]s for made-up cameras. No real photo and no ExifTool is involved. */
+fun invented(name: String, n: Int, camera: String = "One", width: Int = 6000, height: Int = 4000) = ExifRecord(
+    fileName = name,
+    dateTime = "2024:05:01 20:%02d:00".format(n),
+    make = "Acme",
+    model = "Cam $camera",
+    width = width,
+    height = height,
+    iso = 100 * (n + 1),
+    shutter = Shutter(1, 100),
+    aperture = 2.8,
+)
+
+/** The fake engine, whose first four finals are gradients with enough levels for the 16-bit check. */
+class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : RawEngine by fake {
+    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+        if (jobs.first().index != 0) return fake.renderFinals(jobs)
+        Files.createDirectories(dir)
+        return flowOf(
+            *jobs.map { job ->
+                val ev = (job.settings[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value
+                val k = (job.settings[FakeEngine.TEMPERATURE_KEY] as SettingValue.Numeric).value
+                val gain = Math.pow(2.0, ev)
+                val warm = Math.sqrt(k / 5500.0)
+                val g = doubleArrayOf(gain * warm, gain, gain / warm)
+                val w = 2000
+                val h = 100
+                val s = IntArray(w * h * 3)
+                for (y in 0 until h) for (x in 0 until w) for (c in 0..2) {
+                    s[(y * w + x) * 3 + c] = ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
+                }
+                val f = dir.resolve("check${job.index}.tif")
+                TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
+                FrameResult.Ok(job.index, f, true) as FrameResult
+            }.toTypedArray(),
+        )
+    }
+}
+
+/** A whole app wired to the fake engine and invented metadata, in temporary folders. */
+class TestRig(
+    var facts: EngineFacts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false),
+    var version: String = "1.0",
+    val batchSize: Int = 50,
+    /** Called for every batch the metadata reader is asked for. */
+    var onRead: suspend (List<Path>) -> Unit = {},
+    var records: (Path, Int) -> ExifRecord? = { f, i -> invented(f.fileName.toString(), i) },
+) {
+    val root: Path = createTempDirectory("keylapse-app-test")
+    val source: Path = Files.createDirectories(root.resolve("photos"))
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    val reads = ArrayList<Int>()
+
+    val wiring = Wiring(
+        metadata = {
+            MetadataSource { files ->
+                reads += files.size
+                onRead(files)
+                files.mapIndexedNotNull { i, f -> records(f, i) }
+            }
+        },
+        facts = { facts },
+        engineFor = { option, dir ->
+            CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))))
+        },
+        verificationFolder = root.resolve("verification"),
+        workBase = root.resolve("work"),
+        recentFile = root.resolve("recent.txt"),
+        toolProblems = listOf(ToolProblem("RawTherapee", "RawTherapee was not found. It develops the raw photos.", "download it from rawtherapee.com")),
+        verifier = { EngineVerifier(it, bitDepthBorder = 2) },
+    )
+    val app = AppState(scope, saveFile = { file, p -> io.github.brianm998.keylapse.project.ProjectFile.save(file, p) })
+    val engines = EngineController(scope, wiring, app)
+    val session = Session(scope, wiring, app, engines, batchSize = batchSize)
+
+    fun photos(vararg names: String) {
+        for (n in names) source.resolve(n).writeText("raw $n")
+    }
+
+    /** A snapshot of names, sizes and times of the source folder, to prove nothing in it changed. */
+    fun sourceSnapshot(): List<String> = Files.list(source).use { s ->
+        s.map { "${it.fileName} ${Files.size(it)} ${Files.getLastModifiedTime(it).toMillis()} ${Files.isDirectory(it)}" }.sorted().toList()
+    }
+
+    fun close() {
+        scope.cancel()
+        root.toFile().deleteRecursively()
+    }
+}
