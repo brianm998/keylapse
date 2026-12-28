@@ -43,7 +43,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 | | macOS 14 or later, Apple silicon | Linux, x86_64 | Windows, x86_64 |
 | --- | --- | --- | --- |
 | Command line and desktop app | Yes | Yes | Yes |
-| RawTherapee | Yes **[UNTESTED on a Mac]** | Yes **[TESTED: 5.10 on Ubuntu 24.04]** | Yes **[UNTESTED]** |
+| RawTherapee | Yes **[TESTED: 5.13, Apple M5 Ultra, macOS 27.2]**, needs macOS 26 or later for that build | Yes **[TESTED: 5.10 on Ubuntu 24.04]** | Yes **[UNTESTED]** |
 | DNG Converter previews | Yes **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike **[UNTESTED]** |
 | Photoshop finals | Yes, through AppleScript **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike; needs a different bridge from AppleScript **[UNTESTED]** |
 
@@ -182,7 +182,7 @@ None
 
 Backlog: `FND-1` to `FND-4`, `CORE-1` to `CORE-3`, `ENG-1`, the RawTherapee part of `ENG-3`, `RT-1` to `RT-3`, `VID-1` (ProRes 422 HQ only), and a minimal chunked render.
 
-`RT-1` comes early: the RawTherapee results were obtained with 5.10 on Linux, and running it on a Mac is **[UNTESTED]**.
+`RT-1` comes early: the RawTherapee results were obtained with 5.10 on Linux, and running it on a Mac was **[TESTED]** by `RT-1` with 5.13 (docs/spikes/rawtherapee-mac.md).
 
 Commands:
 
