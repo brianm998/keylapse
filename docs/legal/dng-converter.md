@@ -97,6 +97,6 @@ Question for the owner: **Do you allow Keylapse to start Adobe DNG Converter, wh
 - **Allow:** `ADOBE-3` may start. Keylapse never bundles or ships DNG Converter. Section 1 of "What stays unclear" is accepted as a risk, or checked with Adobe or a lawyer first.
 - **Drop:** the Adobe preview path is removed and RawTherapee remains the preview engine.
 
-Decision: pending
-Decided by: pending
-Date: pending
+Decision: allow
+Decided by: the owner. Keylapse never bundles DNG Converter; the user installs it.
+Date: 2026-12-28

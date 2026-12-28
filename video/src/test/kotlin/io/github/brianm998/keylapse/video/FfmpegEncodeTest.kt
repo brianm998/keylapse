@@ -98,6 +98,19 @@ class FfmpegEncodeTest {
     }
 
     @Test
+    fun `8-bit TIFFs are accepted only when the engine declares 8-bit finals`() = runBlocking {
+        need()
+        val eight = makeTiffs("e8", 2, "rgb24")
+        log("e8").use { l ->
+            assertIs<VideoOutcome.Failed>(encoder().encode(eight, rate, w, h, dir.resolve("e8a.mov"), l))
+            assertIs<VideoOutcome.Done>(encoder().encode(eight, rate, w, h, dir.resolve("e8b.mov"), l, eightBitFinals = true))
+            // 16-bit still passes with the flag; anything else is still refused.
+            val sixteen = makeTiffs("e16", 2, "rgb48le")
+            assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, eightBitFinals = true))
+        }
+    }
+
+    @Test
     fun `8-bit TIFFs are refused by name and an existing file is kept`() = runBlocking {
         need()
         val eight = makeTiffs("c", 2, "rgb24")

@@ -1,0 +1,120 @@
+package io.github.brianm998.keylapse.engine.adobe
+
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+class DngConverterTest {
+    @TempDir lateinit var dir: Path
+    private val java = ProcessHandle.current().info().command().orElseThrow()
+    private val classpath = System.getProperty("keylapse.test.classpath")
+
+    private fun main(cls: Class<*>) = listOf(java, "-cp", classpath, cls.name)
+
+    private fun converter(batch: Int = 2) =
+        DngConverter(main(FakeDngConverter::class.java), main(FakeExifTool::class.java), batchSize = batch, stallTimeout = 2.seconds)
+
+    private fun frames(vararg modes: String): List<DngFrame> {
+        val scratch = Files.createDirectories(dir.resolve("scratch"))
+        return modes.mapIndexed { i, mode -> DngFrame(i, Files.writeString(scratch.resolve("frame-$i.ARW"), mode)) }
+    }
+
+    private fun run(vararg modes: String, output: DngOutput = DngOutput.Preview(100)): List<FrameResult> = runBlocking {
+        val f = frames(*modes)
+        converter().render(f, output, dir.resolve("scratch"), dir.resolve("results"))
+    }
+
+    @Test fun `previews succeed in chunks and are shrunk, and the intermediate DNG goes`() {
+        val results = run("ok", "ok", "ok")
+        val oks = results.map { assertIs<FrameResult.Ok>(it) }
+        for (ok in oks) {
+            val image = ImageIO.read(ok.file.toFile())
+            assertEquals(100, maxOf(image.width, image.height))
+            assertEquals(null, ok.label)
+        }
+        assertEquals(2, Files.list(dir.resolve("scratch")).use { s -> s.filter { Regex("attempt1-batch\\d\\.log").matches(it.fileName.toString()) }.count() }.toInt())
+        assertFalse(Files.list(dir.resolve("scratch/dng")).use { it.findAny().isPresent })
+    }
+
+    @Test fun `an error line fails the frame despite exit code 0, and others still succeed`() {
+        val results = run("ok", "fail", "ok")
+        assertIs<FrameResult.Ok>(results[0])
+        val failed = assertIs<FrameResult.Failed>(results[1])
+        assertTrue("Failed to convert" in failed.reason)
+        assertIs<FrameResult.Ok>(results[2])
+    }
+
+    @Test fun `missing, empty and previewless outputs fail the frame`() {
+        val results = run("empty", "nopreview")
+        assertTrue(results.all { it is FrameResult.Failed })
+    }
+
+    @Test fun `a stalled converter is ended and the unfinished frame is retried once`() {
+        val started = System.nanoTime()
+        val results = run("ok", "hang")
+        assertIs<FrameResult.Ok>(results[0])
+        assertIs<FrameResult.Ok>(results[1])
+        assertTrue((System.nanoTime() - started) / 1e9 < 60)
+    }
+
+    @Test fun `a frame that hangs again fails after one retry`() {
+        val results = run("hangalways")
+        assertIs<FrameResult.Failed>(results[0])
+    }
+
+    @Test fun `the 8-bit final is a full-size TIFF with its label`() {
+        val ok = assertIs<FrameResult.Ok>(run("ok", output = DngOutput.EightBitFinal)[0])
+        assertEquals("8-bit final", ok.label)
+        assertTrue(ok.file.toString().endsWith(".tif"))
+        val image = ImageIO.read(ok.file.toFile())
+        assertEquals(400, image.width)
+        assertFalse(ok.bitsVerified)
+    }
+
+    @Test fun `the engine never gives 16-bit finals and never reuses previews for 8-bit finals`() = runBlocking {
+        val app = dir.resolve("Adobe DNG Converter.app")
+        val exe = Files.createDirectories(app.resolve("Contents/MacOS")).resolve("Adobe DNG Converter")
+        Files.writeString(exe, "")
+        val install = AdobeInstall(io.github.brianm998.keylapse.engine.AdobeProgram.DNG_CONVERTER, app, "16.0", null, AdobeSource.USER_PATH)
+        val engine = AdobeEngine(install, dir.resolve("work"), converterFactory = { converter() })
+        assertEquals(Detection.Installed("16.0", exe), engine.detect())
+        val source = Files.createDirectories(dir.resolve("photos"))
+        val job = FrameJob(Files.writeString(source.resolve("a.ARW"), "ok"), 7, emptyMap())
+        assertIs<FrameResult.Failed>(engine.renderFinals(listOf(job)).toList().single())
+        val preview = assertIs<FrameResult.Ok>(engine.renderPreviews(listOf(job), 100).toList().single())
+        val final = assertIs<FrameResult.Ok>(engine.renderEightBitFinals(listOf(job)).toList().single())
+        assertEquals(7, final.index)
+        assertEquals("8-bit final", final.label)
+        assertTrue(preview.file != final.file)
+        assertEquals(400, ImageIO.read(final.file.toFile()).width)
+        assertEquals(listOf("a.ARW"), Files.list(source).use { s -> s.map { it.fileName.toString() }.toList() })
+    }
+
+    /** Needs the real program, ExifTool and a sequence folder; skipped otherwise. */
+    @Test fun `real converter renders 500 previews`() = runBlocking {
+        val folder = System.getenv("KEYLAPSE_TEST_SEQUENCE")
+        val app = Path.of("/Applications/Adobe DNG Converter.app")
+        val exe = app.resolve("Contents/MacOS/Adobe DNG Converter")
+        assumeTrue(folder != null && Files.isRegularFile(exe), "needs KEYLAPSE_TEST_SEQUENCE and Adobe DNG Converter")
+        val raws = Files.list(Path.of(folder!!)).use { s -> s.filter { Files.isRegularFile(it) }.sorted().toList() }
+        assumeTrue(raws.isNotEmpty(), "no files in KEYLAPSE_TEST_SEQUENCE")
+        val jobs = (0 until 500).map { FrameJob(raws[it % raws.size], it, emptyMap()) }
+        val install = AdobeInstall(io.github.brianm998.keylapse.engine.AdobeProgram.DNG_CONVERTER, app, "unknown", null, AdobeSource.APPLICATIONS_FOLDER)
+        val results = AdobeEngine(install, dir.resolve("real")).renderPreviews(jobs, 1600).toList()
+        assertEquals(500, results.size)
+        assertEquals(emptyList(), results.filterIsInstance<FrameResult.Failed>().map { it.reason }.take(5))
+    }
+}
