@@ -17,7 +17,7 @@ const val VERSION = "0.1.0-SNAPSHOT"
 /** Exit code for unknown commands and options. */
 const val EXIT_USAGE = 2
 
-/** The root command. Subcommands (`doctor`, later `render`) are added in [buildCli]. */
+/** The root command. Subcommands (`doctor`, `render`) are added in [buildCli]. */
 class KeylapseCommand : CliktCommand(name = "keylapse") {
     private val showVersion by option("--version", help = "Print the version and exit").flag()
 
@@ -31,8 +31,8 @@ class KeylapseCommand : CliktCommand(name = "keylapse") {
     }
 }
 
-fun buildCli(doctor: DoctorCommand = DoctorCommand()): KeylapseCommand =
-    KeylapseCommand().subcommands(doctor)
+fun buildCli(doctor: DoctorCommand = DoctorCommand(), render: RenderCommand = RenderCommand()): KeylapseCommand =
+    KeylapseCommand().subcommands(doctor, render)
 
 /** Runs the command line and returns the exit code, writing to [out] and [err]. */
 fun runCli(
