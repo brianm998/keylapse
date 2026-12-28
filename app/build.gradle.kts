@@ -1,3 +1,6 @@
+import java.nio.file.Files
+import java.nio.file.Path
+
 plugins {
     id("keylapse.kotlin-module")
     alias(libs.plugins.kotlin.compose)
@@ -39,6 +42,14 @@ compose.desktop {
 }
 
 tasks.withType<Test>().configureEach {
+    if (System.getenv("KEYLAPSE_TEST_SEQUENCE").isNullOrBlank()) {
+        val config = Path.of(System.getProperty("user.home"), ".config", "keylapse", "test-sequence")
+        if (Files.isRegularFile(config)) {
+            Files.readAllLines(config).firstOrNull()?.takeIf { it.isNotBlank() }?.let {
+                environment("KEYLAPSE_TEST_SEQUENCE", it)
+            }
+        }
+    }
     // Interface tests must never open a window: any AWT window then throws HeadlessException.
     systemProperty("java.awt.headless", "true")
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
