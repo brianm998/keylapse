@@ -20,7 +20,12 @@ data class VerificationRecord(
     val settings: SettingsVerdict,
     val bitDepthMessage: String,
     val settingsMessage: String,
+    val previewMatch: PreviewVerdict = PreviewVerdict.INCONCLUSIVE,
+    val previewMatchMessage: String = "Preview match not checked.",
 ) {
+    /** True when the previews matched the finals at every exposure tried (docs/technical-guide.md 8.3). */
+    val previewMatched: Boolean get() = previewMatch == PreviewVerdict.PASS
+
     /** Only a record where both checks passed allows the engine to be described as 16-bit. */
     val passed: Boolean get() = bitDepth == BitDepthVerdict.PASS && settings == SettingsVerdict.PASS
 }
@@ -53,10 +58,12 @@ class VerificationStore(private val folder: Path, private val clock: Clock = Clo
         version: String,
         bitDepth: BitDepthReport,
         settings: SettingsReport,
+        preview: PreviewMatchSummary = PreviewMatchSummary(PreviewVerdict.INCONCLUSIVE, "Preview match not checked."),
     ): VerificationRecord = synchronized(lock) {
         val machine = readMachineId() ?: createMachineId()
         val record = VerificationRecord(
             engineId, version, machine, clock.instant(), bitDepth.verdict, settings.verdict, bitDepth.message, settings.message,
+            preview.verdict, preview.message,
         )
         val kept = load().filterNot { it.engineId == engineId && it.version == version && it.machineId == machine }
         write(kept + record)
@@ -93,6 +100,7 @@ class VerificationStore(private val folder: Path, private val clock: Clock = Clo
                         f("engine"), f("version"), f("machine"), Instant.parse(f("date")),
                         BitDepthVerdict.valueOf(f("bitDepth")), SettingsVerdict.valueOf(f("settings")),
                         f("bitDepthMessage"), f("settingsMessage"),
+                        PreviewVerdict.valueOf(f("previewMatch")), f("previewMatchMessage"),
                     ).also { require(it.engineId.isNotBlank() && it.version.isNotBlank()) }
                 }
             }
@@ -114,6 +122,8 @@ class VerificationStore(private val folder: Path, private val clock: Clock = Clo
             p.setProperty("r$i.settings", r.settings.name)
             p.setProperty("r$i.bitDepthMessage", r.bitDepthMessage)
             p.setProperty("r$i.settingsMessage", r.settingsMessage)
+            p.setProperty("r$i.previewMatch", r.previewMatch.name)
+            p.setProperty("r$i.previewMatchMessage", r.previewMatchMessage)
         }
         atomicWrite(resultsFile) { tmp -> Files.newBufferedWriter(tmp).use { p.store(it, "Keylapse engine verification results") } }
     }
@@ -136,7 +146,10 @@ class VerificationStore(private val folder: Path, private val clock: Clock = Clo
     companion object {
         const val RESULTS = "engine-verification.properties"
         const val MACHINE = "machine-id"
-        private const val FORMAT = "keylapse-verification-1"
-        private val FIELDS = listOf("engine", "version", "machine", "date", "bitDepth", "settings", "bitDepthMessage", "settingsMessage")
+        private const val FORMAT = "keylapse-verification-2"
+        private val FIELDS = listOf("engine", "version", "machine", "date", "bitDepth", "settings", "bitDepthMessage", "settingsMessage", "previewMatch", "previewMatchMessage")
     }
 }
+
+/** The outcome of the preview-match check over all exposures tried. */
+data class PreviewMatchSummary(val verdict: PreviewVerdict, val message: String)
