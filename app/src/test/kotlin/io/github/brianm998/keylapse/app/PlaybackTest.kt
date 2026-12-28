@@ -1,0 +1,220 @@
+package io.github.brianm998.keylapse.app
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Density
+import io.github.brianm998.keylapse.app.playback.*
+import io.github.brianm998.keylapse.app.state.*
+import io.github.brianm998.keylapse.app.ui.frame.*
+import io.github.brianm998.keylapse.app.ui.compare.CompareView
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.project.*
+import io.github.brianm998.keylapse.render.preview.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.junit.jupiter.api.io.TempDir
+import org.jetbrains.skia.Bitmap
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.test.*
+
+class PlaybackTest {
+    private fun project(dir: Path, count: Int) = Project(
+        dir.toString(), (1..count).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", "1.0"),
+        base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25))),
+        deflicker = DeflickerLayer(mapOf(1 to 1.0)), preview = PreviewSettings(64, 48),
+    )
+
+    @Test
+    fun clockSkipsLateAndMissingFramesWithoutMovingSelection() = runBlocking {
+        val app = AppState(this)
+        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.chooseFrame(2)
+        val player = Player(app, 10)
+        player.play()
+        player.tick(0) { true }
+        player.tick(41_666_666) { true }
+        assertEquals(2, app.currentFrame.value)
+        player.tick(125_000_000) { false }
+        assertEquals(5, app.currentFrame.value)
+        assertEquals(3L, player.dropped)
+        player.tick(500_000_000) { true }
+        assertEquals(10, app.currentFrame.value)
+        assertEquals(PlaybackState.STOPPED, app.playback.value)
+        player.step(-1)
+        player.rate(30)
+        player.loop = true
+        player.play()
+        player.tick(0) { true }
+        player.tick(100_000_000) { true }
+        assertEquals(2, app.currentFrame.value)
+        player.step(1)
+        player.tick(200_000_000) { true }
+        assertEquals(3, app.currentFrame.value)
+        assertEquals(setOf(2), app.selection.value.frames)
+    }
+
+    @Test
+    fun baseAndResolvedPreviewsUseSeparateQueueKeys(@TempDir dir: Path) = runBlocking {
+        val src = Files.createDirectory(dir.resolve("src"))
+        Files.write(src.resolve("1.raw"), byteArrayOf(1))
+        val p = project(src, 1)
+        val engine = FakeEngine(dir.resolve("out"))
+        val jobs = PreviewJobs(p, engine.controls("1.0"))
+        assertEquals(SettingValue.Numeric(0.25), jobs.job(1, true).settings["exposure"])
+        assertEquals(SettingValue.Numeric(1.25), jobs.job(1).settings["exposure"])
+        val cache = PreviewCache(dir.resolve("cache"), 100_000)
+        val viewport = MutableStateFlow(Viewport(1, null, emptyList()))
+        val statuses = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
+        val worker = launch(Dispatchers.IO) {
+            watchPreviews(MutableStateFlow(p), viewport, { engine to cache }) { statuses.value = it }
+        }
+        try {
+            withTimeout(10_000) {
+                statuses.first { it[1] is PreviewStatus.Ready }
+                viewport.value = Viewport(1, -1, emptyList())
+                val result = statuses.first { it[-1] is PreviewStatus.Ready }
+                assertNotEquals(result[-1], result[1])
+                assertEquals(2, cache.count)
+            }
+        } finally { worker.cancelAndJoin() }
+    }
+
+    private fun jpeg(dir: Path, width: Int, height: Int, bright: Boolean = true): PreviewStatus.Ready {
+        val file = dir.resolve("preview-$bright.jpg")
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until height) for (x in 0 until width) image.setRGB(x, y, (x * 171 + y * 597) and 0xffff or (if (bright) 0xe00000 else 0))
+        check(ImageIO.write(image, "jpg", file.toFile()))
+        return PreviewStatus.Ready(file)
+    }
+
+    private suspend fun ImageRing.await(slot: Int, ready: PreviewStatus.Ready): Picture {
+        while (picture(slot, ready).mark == "Loading…") yield()
+        return picture(slot, ready).also { assertNull(it.mark) }
+    }
+
+    @Test
+    fun twoThousandFramesStayBoundedAndRenderingKeepsOnlyItsOwnPicture(@TempDir dir: Path) = runBlocking {
+        val ready = jpeg(dir, 32, 24)
+        val limit = 32L * 24 * 4 * 4
+        val ring = ImageRing(limit)
+        val app = AppState(this)
+        app.open(dir.resolve("test"), project(dir, 2000))
+        val player = Player(app, 2000)
+        player.play()
+        val worker = launch { ring.run(32) }
+        try {
+            withTimeout(30_000) {
+                for (n in 1..2000) {
+                    ring.request(mapOf(n to ready))
+                    ring.await(n, ready)
+                    player.tick(((n - 1) * 1_000_000_000L + 23) / 24) { ring.picture(it, ready).mark == null }
+                    assertEquals(n, app.currentFrame.value)
+                    assertTrue(ring.bytes in 1..limit)
+                }
+            }
+            assertEquals(0L, player.dropped)
+            assertNull(ring.picture(1, PreviewStatus.Rendering).bitmap)
+            ring.request(mapOf(1 to PreviewStatus.Rendering))
+            withTimeout(5000) { ring.await(1, ready) }
+            assertNotNull(ring.picture(1, PreviewStatus.Rendering).bitmap)
+            val stale = ring.picture(2000, PreviewStatus.Rendering)
+            assertNotNull(stale.bitmap)
+            assertEquals("Rendering…", stale.mark)
+            assertEquals("bad raw", ring.picture(2000, PreviewStatus.Failed("bad raw")).mark)
+        } finally { worker.cancelAndJoin() }
+    }
+
+    @Test
+    fun linkedPanesRetainMagnificationWhenStepping(@TempDir dir: Path) = runBlocking {
+        val app = AppState(this)
+        app.open(dir.resolve("test"), project(dir, 2))
+        val viewer = Viewer(app, 2)
+        val ready = jpeg(dir, 64, 48)
+        viewer.statuses = mapOf(1 to ready, 2 to ready)
+        val worker = launch { viewer.ring.run(64) }
+        try {
+            viewer.ring.request(viewer.statuses)
+            withTimeout(5000) { viewer.ring.await(2, ready) }
+            viewer.zoom.set(2f)
+            viewer.zoom.pan(Offset(0.2f, 0.1f))
+            viewer.player.step(1)
+            val scene = OffscreenRenderer.render("linked", 808, 330) { CompareView(viewer) }
+            assertEquals(2f, viewer.zoom.scale)
+            assertEquals(Offset(0.2f, 0.1f), viewer.zoom.offset)
+            assertEquals(scene.pixel(200, 150), scene.pixel(608, 150))
+            assertTrue(scene.pixel(200, 150) ushr 16 and 255 > 80)
+            viewer.zoom.set(1f)
+            assertEquals(Offset.Zero, viewer.zoom.offset)
+        } finally { worker.cancelAndJoin() }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun decodeAndPresent1920Offscreen(@TempDir dir: Path) = runBlocking {
+        val light = jpeg(dir, 1920, 1080)
+        val dark = jpeg(dir, 1920, 1080, false)
+        fun ready(n: Int) = if (n % 2 == 0) dark else light
+        val ring = ImageRing()
+        val worker = launch { ring.run(1920) }
+        val zoom = Zoom()
+        var picture by mutableStateOf(Picture(null, null))
+        val scene = ImageComposeScene(1920, 1080, Density(1f)) {
+            Preview(picture, zoom, Modifier.fillMaxSize())
+        }
+        try {
+            suspend fun present(n: Int) {
+                ring.request((n..n + 5).associateWith(::ready))
+                picture = ring.await(n, ready(n))
+                assertEquals(1920, picture.bitmap?.width)
+                // An offscreen scene can deliver recomposition on the next draw.
+                // Charge every draw to the benchmark; count only the expected pixels.
+                do {
+                    val shown = scene.render().use { image ->
+                        assertEquals(1920, image.width)
+                        Bitmap.makeFromImage(image).use { pixels ->
+                            val red = pixels.getColor(960, 540) ushr 16 and 255
+                            (n % 2 == 1) == (red > 100)
+                        }
+                    }
+                    if (!shown) yield()
+                } while (!shown)
+            }
+            withTimeout(30_000) {
+                present(1)
+                val start = System.nanoTime()
+                for (n in 2..49) present(n)
+                val fps = 48e9 / (System.nanoTime() - start)
+                val app = AppState(this)
+                app.open(dir.resolve("benchmark"), project(dir, 25))
+                val player = Player(app, 25)
+                player.play()
+                val epoch = System.nanoTime()
+                player.tick(epoch) { true }
+                while (app.playback.value == PlaybackState.PLAYING) {
+                    delay(4)
+                    val last = app.currentFrame.value
+                    player.tick(System.nanoTime()) { ring.picture(it + 48, ready(it + 48)).mark == null }
+                    if (last != app.currentFrame.value) present(app.currentFrame.value + 48)
+                }
+                val report = "1920×1080 JPEG decode and offscreen presentation: $fps fps, " +
+                    "reaches 24 fps: ${fps >= 24}, dropped during 24 fps playback: ${player.dropped}"
+                println(report)
+                val output = Path.of(System.getProperty("keylapse.test.outputDir"))
+                Files.createDirectories(output)
+                Files.writeString(output.resolve("playback.txt"), report)
+            }
+        } finally {
+            scene.close()
+            worker.cancelAndJoin()
+        }
+        Unit
+    }
+}

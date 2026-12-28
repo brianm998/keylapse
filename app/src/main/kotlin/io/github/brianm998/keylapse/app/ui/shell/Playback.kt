@@ -2,16 +2,46 @@ package io.github.brianm998.keylapse.app.ui.shell
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.Modifier
-import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.PlaybackState
+import io.github.brianm998.keylapse.app.theme.KeylapseColors
+import io.github.brianm998.keylapse.app.ui.frame.Action
+import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 @Composable
-internal fun Playback() {
-    Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Label("Play      |‹      ›|        Frame  – / –")
+internal fun Playback(viewer: Viewer?) {
+    Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp)
+        .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        if (viewer == null) {
+            Label("Play      |‹      ›|        Frame  – / –")
+            return@Row
+        }
+        val player = viewer.player
+        val current by viewer.app.currentFrame.collectAsState()
+        val state by viewer.app.playback.collectAsState()
+        val playing = state == PlaybackState.PLAYING
+        Action(if (playing) "Pause" else "Play") { if (playing) player.pause() else player.play() }
+        Action("Previous") { player.step(-1) }
+        Action("Next") { player.step(1) }
+        Label("   Frame $current / ${viewer.count}   ", false)
+        Box {
+            var expanded by remember { mutableStateOf(false) }
+            Action("${player.fps} fps ▾") { expanded = true }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                for (rate in listOf(12, 24, 25, 30, 48, 60)) {
+                    DropdownMenuItem(text = { Label("$rate fps", rate != player.fps) }, onClick = {
+                        player.rate(rate)
+                        expanded = false
+                    })
+                }
+            }
+        }
+        Action("Loop", player.loop) { player.loop = !player.loop }
+        if (player.dropped > 0) Label("   ${player.dropped} dropped")
     }
 }

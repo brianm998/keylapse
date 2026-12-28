@@ -88,7 +88,7 @@ data class SourceReport(
  */
 class Session(
     private val scope: CoroutineScope,
-    private val wiring: Wiring,
+    internal val wiring: Wiring,
     val app: AppState,
     val engines: EngineController,
     val recents: RecentProjects = RecentProjects(wiring.recentFile),
