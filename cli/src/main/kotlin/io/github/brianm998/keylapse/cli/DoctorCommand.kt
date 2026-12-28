@@ -35,8 +35,10 @@ class DoctorCommand(
     }
 }
 
-// Gradle installs the CLI jar under lib/. Never look in the working directory.
+// The installed packages start the CLI with the app's resources folder in compose.application.resources.dir.
+// Otherwise Gradle installs the CLI jar under lib/. Never look in the working directory.
 internal fun cliResources(): java.nio.file.Path? {
+    io.github.brianm998.keylapse.platform.appResources()?.let { return it }
     val jar = java.nio.file.Path.of(DoctorCommand::class.java.protectionDomain.codeSource.location.toURI())
     return jar.parent?.takeIf { it.fileName.toString() == "lib" }?.resolveSibling("resources")
 }

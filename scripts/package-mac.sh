@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || { echo "Needs an Apple silicon Mac." >&2; exit 1; }
 source scripts/find-jdk.sh
 ENT=packaging/macos/entitlements.plist
-VERSION=$(sed -n 's/.*packageVersion = "\(.*\)".*/\1/p' app/build.gradle.kts)
+VERSION=$(sed -n 's/.*getOrElse("\(.*\)").*/\1/p' app/build.gradle.kts | head -1)
 IDENTITY="${KEYLAPSE_SIGN_IDENTITY:-}"
 if [ -n "$IDENTITY" ]; then NAME="Keylapse-$VERSION-arm64.dmg"; else NAME="Keylapse-$VERSION-arm64-UNSIGNED-test.dmg"; fi
 if [ -z "$IDENTITY" ] && [ "${KEYLAPSE_NOTARIZE:-}" = 1 ]; then
