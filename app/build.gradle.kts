@@ -1,3 +1,7 @@
+import java.nio.file.Files
+import java.nio.file.Path
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
 plugins {
     id("keylapse.kotlin-module")
     alias(libs.plugins.kotlin.compose)
@@ -26,13 +30,115 @@ dependencies {
     implementation(compose.material3)
 }
 
+evaluationDependsOn(":cli")
+
+// Installers take their version from -Pkeylapse.version=X.Y.Z (the release workflow passes the tag). MSI needs three numbers.
+val packageVersionNumber = providers.gradleProperty("keylapse.version").getOrElse("1.0.0")
+check(Regex("""[1-9]\d*\.\d+\.\d+""").matches(packageVersionNumber)) {
+    "keylapse.version must be MAJOR.MINOR.PATCH with a major version of 1 or more: $packageVersionNumber"
+}
+
+// The packages hold the desktop app and the `keylapse` command. The command's jars and launchers go into the
+// app's resources as common/cli, beside the tools, and run on the package's own runtime (packaging/launchers).
+val stagedResources = layout.buildDirectory.dir("package-resources")
+val stageAppResources = tasks.register<Sync>("stageAppResources") {
+    group = "distribution"
+    dependsOn(":bundleTools", project(":cli").tasks.named("jar"))
+    from(rootProject.layout.buildDirectory.dir("native-tools/resources"))
+    from(project(":cli").tasks.named("jar")) { into("common/cli/lib") }
+    from(project(":cli").configurations.named("runtimeClasspath")) { into("common/cli/lib") }
+    from(rootProject.layout.projectDirectory.dir("packaging/launchers")) { into("common/cli") }
+    into(stagedResources)
+}
+
+// The Windows installer shows the licence, which jpackage wants as RTF.
+val licenceRtf = tasks.register("licenceRtf") {
+    val source = rootProject.layout.projectDirectory.file("LICENSE")
+    val target = layout.buildDirectory.file("package-licence/LICENSE.rtf")
+    inputs.file(source)
+    outputs.file(target)
+    doLast {
+        val body = source.asFile.readLines().joinToString("\\par\n") { line ->
+            line.map { ch ->
+                when {
+                    ch == '\\' || ch == '{' || ch == '}' -> "\\$ch"
+                    ch.code > 126 -> "\\u${ch.code}?"
+                    else -> ch.toString()
+                }
+            }.joinToString("")
+        }
+        target.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Courier New;}}\\f0\\fs18 $body\\par}")
+        }
+    }
+}
+
 compose.desktop {
     application {
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb, TargetFormat.Msi)
+            packageName = "Keylapse"
+            packageVersion = packageVersionNumber
+            description = "Raw-photo timelapse editor with keyframed exposure and white balance"
+            vendor = "Keylapse contributors"
+            copyright = "Copyright (c) Keylapse contributors. GPL-3.0-or-later."
+            licenseFile.set(licenceRtf.map { layout.buildDirectory.file("package-licence/LICENSE.rtf").get() })
+            // The JRE inside a package is only what these modules provide, so name everything the app and CLI use.
+            modules(
+                "java.sql", "jdk.unsupported", "java.management", "java.desktop", "java.logging",
+                "java.prefs", "java.xml", "jdk.crypto.ec",
+            )
+            appResourcesRootDir.set(stagedResources)
+            linux {
+                packageName = "keylapse"
+                iconFile.set(rootProject.layout.projectDirectory.file("packaging/icons/keylapse.png"))
+                debMaintainer = "Keylapse contributors <noreply@users.noreply.github.com>"
+                menuGroup = "Graphics"
+                appCategory = "Graphics"
+                shortcut = true
+            }
+            windows {
+                iconFile.set(rootProject.layout.projectDirectory.file("packaging/icons/keylapse.ico"))
+                menuGroup = "Keylapse"
+                shortcut = true
+                dirChooser = true
+                // Keep this value for every release so an upgrade replaces the old install.
+                upgradeUuid = "6e0a4f4a-3c53-4a0d-9d52-1f6a7c1e6b41"
+            }
+            macOS {
+                bundleID = "io.github.brianm998.keylapse"
+                minimumSystemVersion = "14.0"
+                iconFile.set(rootProject.layout.projectDirectory.file("packaging/macos/keylapse.icns"))
+                entitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                infoPlist {
+                    extraKeysRawXml = rootProject.layout.projectDirectory.file("packaging/macos/Info-extra.xml").asFile.readText()
+                }
+                // Credentials come from the environment and the keychain only. Without an identity the build stays unsigned.
+                val identity = System.getenv("KEYLAPSE_SIGN_IDENTITY")
+                if (!identity.isNullOrBlank()) {
+                    signing {
+                        sign.set(true)
+                        this.identity.set(identity)
+                        System.getenv("KEYLAPSE_SIGN_KEYCHAIN")?.takeIf { it.isNotBlank() }?.let { keychain.set(it) }
+                    }
+                }
+            }
+        }
         mainClass = "io.github.brianm998.keylapse.app.MainKt"
     }
 }
 
 tasks.withType<Test>().configureEach {
+    if (System.getenv("KEYLAPSE_TEST_SEQUENCE").isNullOrBlank()) {
+        val config = Path.of(System.getProperty("user.home"), ".config", "keylapse", "test-sequence")
+        if (Files.isRegularFile(config)) {
+            Files.readAllLines(config).firstOrNull()?.takeIf { it.isNotBlank() }?.let {
+                environment("KEYLAPSE_TEST_SEQUENCE", it)
+            }
+        }
+    }
     // Interface tests must never open a window: any AWT window then throws HeadlessException.
     systemProperty("java.awt.headless", "true")
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
@@ -46,4 +152,30 @@ tasks.register<Test>("renderMockups") {
     filter.includeTestsMatching("*MockupRenderTest")
     systemProperty("keylapse.mockups.outputDir", rootProject.layout.projectDirectory.dir("docs/design").asFile.absolutePath)
     outputs.upToDateWhen { false }
+}
+
+// Compose shares resource preparation with :app:run. Only packaging requests acquisition.
+tasks.configureEach {
+    if (name == "prepareAppResources") mustRunAfter(":bundleTools", stageAppResources)
+    if (Regex("package(Release)?(Deb|Msi)").matches(name)) dependsOn(stageAppResources)
+    if (name == "createDistributable" || name == "createReleaseDistributable") {
+        dependsOn(":bundleTools", stageAppResources)
+        // Compose 1.8.2 uses File.copyTo for resources, dropping POSIX execute bits.
+        // Repair the image before it goes to an installer or release signing.
+        doLast {
+            val tools = outputs.files.asFileTree.matching {
+                include("**/resources/tools/ffmpeg", "**/resources/tools/ffmpeg.exe")
+            }.singleFile.parentFile
+            if (tools.resolve("ffmpeg").isFile) {
+                val programs = listOf("ffmpeg", "ffprobe", "exiftool").map { tools.resolve(it) }
+                val perl = tools.resolve("exiftool_files/perl/bin/perl")
+                val command = tools.parentFile.resolve("cli/keylapse")
+                for (program in programs + listOfNotNull(perl.takeIf { it.exists() }, command.takeIf { it.exists() })) {
+                    check(program.setExecutable(true, false) && program.canExecute()) {
+                        "Cannot make $program executable"
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,15 @@
+#!/bin/sh
+# The `keylapse` command inside an installed Linux package or portable archive. It uses the package's own Java
+# runtime and the tools in the package's resources folder. It lives in <resources>/cli.
+self=$0
+while [ -h "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+        /*) self=$target ;;
+        *) self=$(dirname "$self")/$target ;;
+    esac
+done
+here=$(cd "$(dirname "$self")" && pwd -P) || exit 1
+resources=$(dirname "$here")
+exec "$here/../../../runtime/bin/java" -Dcompose.application.resources.dir="$resources" \
+    -cp "$here/lib/*" io.github.brianm998.keylapse.cli.MainKt "$@"

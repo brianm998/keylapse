@@ -31,6 +31,12 @@ class DoctorTest {
         return code to out.toString()
     }
 
+    @Test fun reportsBundledProgram() {
+        val (_, text) = run(listOf(found(Tool.FFMPEG).copy(source = ToolSource.BUNDLED)))
+        assertTrue(text.contains("~/bin/ffmpeg"))
+        assertTrue(text.contains("version 1.2.3, arm64, BUNDLED"))
+    }
+
     @Test fun allFound() {
         val (code, text) = run(all())
         assertEquals(0, code)

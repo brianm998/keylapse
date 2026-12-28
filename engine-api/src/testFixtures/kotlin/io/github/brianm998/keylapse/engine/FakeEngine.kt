@@ -37,6 +37,9 @@ class FakeEngine(
 
         /** Never produces a result for the frame; waits until cancelled. */
         STALL,
+
+        /** Renders normally but ignores the exposure setting, like a clipped raw whose preview does not respond. */
+        UNRESPONSIVE,
     }
 
     private val faults = ConcurrentHashMap<Int, Fault>()
@@ -77,6 +80,7 @@ class FakeEngine(
                     Fault.FAIL_ALWAYS -> FrameResult.Failed(job.index, "injected permanent failure", retryable = true)
                     Fault.NO_FILE -> FrameResult.Ok(job.index, outputDir.resolve(name(job.index, preview)), bitsVerified = true)
                     Fault.PADDED_8BIT -> draw(job, preview, longEdge, padded = true)
+                    Fault.UNRESPONSIVE -> draw(job, preview, longEdge, false)
                     Fault.STALL -> { delay(Long.MAX_VALUE); error("unreachable") }
                     null -> draw(job, preview, longEdge, false)
                 },
@@ -87,7 +91,7 @@ class FakeEngine(
     private fun name(index: Int, preview: Boolean) = "frame-%05d.%s".format(index, if (preview) "jpg" else "tif")
 
     private fun draw(job: FrameJob, preview: Boolean, longEdge: Int, padded: Boolean): FrameResult {
-        val ev = (job.settings[EXPOSURE_KEY] as? SettingValue.Numeric)?.value ?: 0.0
+        val ev = if (faults[job.index] == Fault.UNRESPONSIVE) 0.0 else (job.settings[EXPOSURE_KEY] as? SettingValue.Numeric)?.value ?: 0.0
         val kelvin = (job.settings[TEMPERATURE_KEY] as? SettingValue.Numeric)?.value ?: 5500.0
         val gain = 2.0.pow(ev)
         // Warmer (higher kelvin setting) lifts red and lowers blue, as a white balance control does.

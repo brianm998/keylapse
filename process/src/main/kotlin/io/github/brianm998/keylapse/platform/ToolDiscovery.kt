@@ -41,7 +41,7 @@ object RealToolEnvironment : ToolEnvironment {
     }
 }
 
-enum class ToolSource { USER_PATH, PATH, USUAL_PLACE }
+enum class ToolSource { USER_PATH, BUNDLED, PATH, USUAL_PLACE }
 
 sealed interface ToolResult {
     val tool: Tool
@@ -64,9 +64,10 @@ class ToolDiscovery(
     private val os: OperatingSystem,
     private val locator: ToolLocator,
     private val env: ToolEnvironment = RealToolEnvironment,
+    private val bundled: Path? = null,
 ) {
     /**
-     * Looks in [userPath] (a program file, or a folder holding it), then in the folders of
+     * Looks in [userPath] (a program file, or a folder holding it), then the bundle, the folders of
      * [pathVariable], then the usual places. A user-set program that exists but does not work
      * is reported as broken rather than silently replaced.
      */
@@ -79,6 +80,9 @@ class ToolDiscovery(
         val stages = buildList {
             if (userPath != null) {
                 add(ToolSource.USER_PATH to (listOf(userPath) + candidates(listOf(userPath))))
+            }
+            if (bundled != null && tool != Tool.RAWTHERAPEE) {
+                add(ToolSource.BUNDLED to candidates(listOf(bundled)))
             }
             val pathDirs = pathVariable.orEmpty().split(locator.pathSeparator)
                 .filter { it.isNotBlank() }.map { Path.of(it.trim().trim('"')) }
