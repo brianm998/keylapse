@@ -1,6 +1,8 @@
 package io.github.brianm998.keylapse.app
 
 import androidx.compose.ui.graphics.toArgb
+import io.github.brianm998.keylapse.app.state.ViewMode
+import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import java.awt.GraphicsEnvironment
 import java.awt.HeadlessException
@@ -23,12 +25,32 @@ class OffscreenRenderTest {
     }
 
     @Test
-    fun workspaceRendersToPngWithDarkBackground() {
-        val result = OffscreenRenderer.render("workspace", 400, 300) { Workspace() }
-        assertTrue(Files.size(result.file) > 0)
-        assertEquals(400, result.image.width)
-        assertEquals(300, result.image.height)
-        // Corner is background, away from the centred text.
-        assertEquals(KeylapseColors.Background.toArgb(), result.pixel(5, 5))
+    fun workspaceRendersEachViewBetweenPanelsAndAboveBothStrips() {
+        for ((mode, color) in mapOf(
+            ViewMode.FRAME to KeylapseColors.Canvas,
+            ViewMode.GRID to KeylapseColors.Graph,
+            ViewMode.COMPARE to KeylapseColors.Background,
+        )) {
+            val result = OffscreenRenderer.render("workspace-$mode", 1200, 800) { Workspace(mode) }
+            assertTrue(Files.size(result.file) > 0)
+            assertEquals(color.toArgb(), result.pixel(300, 90))
+            assertEquals(KeylapseColors.Panel.toArgb(), result.pixel(4, 80))
+            assertEquals(KeylapseColors.Panel.toArgb(), result.pixel(1196, 80))
+            assertEquals(KeylapseColors.Panel.toArgb(), result.pixel(600, 620))
+            assertEquals(KeylapseColors.Graph.toArgb(), result.pixel(600, 680))
+            assertEquals(KeylapseColors.Panel.toArgb(), result.pixel(600, 780))
+        }
+    }
+
+    @Test
+    fun hiddenPanelsReleaseSpaceAndSmallWindowsKeepThePhoto() {
+        val hidden = PanelLayout(hidden = Area.entries.toSet())
+        val full = OffscreenRenderer.render("hidden", 1000, 700) { Workspace(layout = hidden) }
+        assertEquals(KeylapseColors.Canvas.toArgb(), full.pixel(4, 650))
+        assertEquals(KeylapseColors.Canvas.toArgb(), full.pixel(996, 650))
+        val small = OffscreenRenderer.render("small", 400, 300) { Workspace() }
+        assertEquals(KeylapseColors.Canvas.toArgb(), small.pixel(40, 50))
+        assertEquals(KeylapseColors.Canvas.toArgb(), small.pixel(360, 250))
+        assertEquals(KeylapseColors.Panel.toArgb(), small.pixel(360, 290))
     }
 }
