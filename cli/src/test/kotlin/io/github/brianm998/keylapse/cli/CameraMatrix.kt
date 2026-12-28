@@ -119,7 +119,7 @@ object CameraMatrix {
                     r == null -> return row(CellVerdict.FAIL, "No final for $label.")
                     r is FrameResult.Failed -> return row(CellVerdict.FAIL, "Final with $label failed: ${r.reason}")
                     r is FrameResult.Ok && !Files.isRegularFile(r.file) -> return row(CellVerdict.FAIL, "Final with $label: no file was written.")
-                    r is FrameResult.Ok -> files += r.file
+                    r is FrameResult.Ok -> files.add(r.file)
                 }
             }
             val shot = TiffReader.readInfo(files[0])
