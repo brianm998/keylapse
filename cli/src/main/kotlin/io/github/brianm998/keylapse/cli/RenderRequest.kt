@@ -1,6 +1,8 @@
 package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.FrameRange
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.render.deflicker.DeflickerOptions
 import io.github.brianm998.keylapse.video.ExportSettings
 import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.VideoProfile
@@ -18,6 +20,7 @@ data class RenderRequest(
     val engine: io.github.brianm998.keylapse.verify.EngineKind? = null,
     /** `--restart`: discard an interrupted render of this folder instead of continuing it. */
     val restart: Boolean = false,
+    val deflicker: DeflickerOptions? = null,
     val export: ExportSettings = ExportSettings(),
 ) {
     companion object {
@@ -30,6 +33,10 @@ data class RenderRequest(
             workDir: String?,
             engine: String? = null,
             restart: Boolean = false,
+            deflicker: Boolean = false,
+            window: String? = null,
+            area: String? = null,
+            tolerance: String? = null,
             format: String = VideoProfile.PRORES_422_HQ.id,
             width: String? = null,
         ): RenderRequest = RenderRequest(
@@ -41,6 +48,7 @@ data class RenderRequest(
             workDir?.let { java.nio.file.Path.of(it) },
             engine?.let(::parseEngine),
             restart,
+            parseDeflicker(deflicker, window, area, tolerance),
             ExportSettings(
                 VideoProfile.exports.find { it.id == format }
                     ?: throw InputError("--format must be one of ${VideoProfile.exports.joinToString { it.id }}"),
@@ -50,6 +58,27 @@ data class RenderRequest(
                 },
             ),
         )
+
+        private fun parseDeflicker(enabled: Boolean, window: String?, area: String?, tolerance: String?): DeflickerOptions? {
+            if (!enabled) {
+                if (window != null || area != null || tolerance != null) throw InputError("Deflicker options require --deflicker")
+                return null
+            }
+            val defaults = DeflickerOptions()
+            val size = (window ?: defaults.window.toString()).toIntOrNull()?.takeIf { it > 0 }
+                ?: throw InputError("--deflicker-window needs a positive frame count")
+            val limit = (tolerance ?: defaults.tolerance.toString()).toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+                ?: throw InputError("--deflicker-tolerance needs a positive finite EV value")
+            val rectangle = area?.let {
+                val error = InputError("--deflicker-area needs x,y,width,height with nonnegative coordinates and positive dimensions")
+                val parts = it.split(',').map { n -> n.trim().toIntOrNull() ?: throw error }
+                if (parts.size != 4) throw error
+                val (x, y, w, h) = parts
+                if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > Int.MAX_VALUE - w || y > Int.MAX_VALUE - h) throw error
+                Area(x, y, w, h)
+            }
+            return DeflickerOptions(size, rectangle, limit)
+        }
     }
 }
 

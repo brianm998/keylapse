@@ -1,0 +1,67 @@
+package io.github.brianm998.keylapse.render.deflicker
+
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.Luminance
+import io.github.brianm998.keylapse.core.deflicker.measureLuminance
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import java.io.IOException
+import java.nio.file.Path
+import javax.imageio.ImageIO
+
+/** Only engine JPEGs from the queue are eligible. Pin a bounded batch until decoded. */
+internal class PreviewMeasure(private val queue: PreviewQueue, private val edge: Int, private val area: Area?) {
+    suspend fun read(jobs: List<FrameJob>, failures: MutableMap<Int, String>): Map<Int, Double> {
+        val values = mutableMapOf<Int, Double>()
+        for (batch in jobs.chunked(12)) {
+            currentCoroutineContext().ensureActive()
+            queue.setViewport(null, batch.map { it.index }.toSet())
+            try {
+                queue.setFrames(batch)
+                val statuses = queue.statuses.first { all ->
+                    all.values.all { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
+                }
+                for ((index, status) in statuses) {
+                    currentCoroutineContext().ensureActive()
+                    when (status) {
+                        is PreviewStatus.Failed -> failures[index] = status.reason
+                        is PreviewStatus.Ready -> try {
+                            when (val value = decode(status.file)) {
+                                is Luminance.Value -> values[index] = value.ev
+                                is Luminance.Insufficient -> failures[index] = "too few usable pixels (" + value.usablePixels + ")"
+                            }
+                        } catch (e: IOException) {
+                            failures[index] = "cannot read preview: " + e.message
+                        }
+                        else -> error("unfinished preview")
+                    }
+                }
+            } finally {
+                queue.setFrames(emptyList())
+            }
+        }
+        return values
+    }
+
+    private fun decode(file: Path): Luminance {
+        val image = ImageIO.read(file.toFile()) ?: throw IOException("invalid JPEG")
+        val w = image.width
+        val h = image.height
+        if (maxOf(w, h) > edge || image.colorModel.componentSize.any { it != 8 }) {
+            throw IOException("unexpected preview format or size ($w x $h)")
+        }
+        val samples = FloatArray(w * h * 3)
+        var i = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            val rgb = image.getRGB(x, y)
+            samples[i++] = ((rgb shr 16) and 255) / 255f
+            samples[i++] = ((rgb shr 8) and 255) / 255f
+            samples[i++] = (rgb and 255) / 255f
+        }
+        return measureLuminance(samples, w, h, area)
+    }
+}

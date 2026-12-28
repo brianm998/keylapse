@@ -8,6 +8,9 @@ import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -77,6 +80,25 @@ class ProjectTest {
     }
 
     @Test
+    fun deflickerAnalysisSurvivesSaveAndBecomesStaleAfterEditing() {
+        val analysis = DeflickerAnalysis(mapOf(1 to -2.5, 2 to -2.3), 9, Area(1, 2, 8, 9), DeflickerState.CONVERGED)
+        val saved = ProjectFile.decode(ProjectFile.encode(sample().copy(analysis = analysis)))
+        assertEquals(analysis, saved.analysis)
+        val edited = saved.withKeyframes(layer(1 to 0.2))
+        assertEquals(analysis.copy(state = DeflickerState.STALE), edited.analysis)
+        assertEquals(saved.deflicker.offsets, edited.deflicker.offsets)
+    }
+
+    @Test
+    fun versionTwoKeepsOffsetsWithoutClaimingTheyAreCurrent() {
+        val v2 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 3", "\"schemaVersion\": 2")
+            .replace(",\n    \"analysis\": null", "")
+        val migrated = ProjectFile.decode(v2)
+        assertEquals(sample().deflicker.offsets, migrated.deflicker.offsets)
+        assertEquals(DeflickerState.STALE, migrated.analysis?.state)
+    }
+
+    @Test
     fun switchingEngineKeepsOldKeyframes() {
         val p = sample().withEngine(EngineRef("other", "1.0"))
         assertTrue(p.keyframes.byControl.isEmpty())
@@ -110,7 +132,7 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 2", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 3", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
     }
@@ -148,7 +170,7 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 2" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 3" in ProjectFile.encode(p))
     }
 
     @Test

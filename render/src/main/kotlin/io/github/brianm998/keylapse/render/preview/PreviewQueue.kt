@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.RawEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.file.Path
 import kotlin.math.abs
@@ -78,10 +80,11 @@ class PreviewQueue(
         require(maxParallel >= 1) { "maxParallel must be at least 1" }
         scope.launch {
             for (ignored in wake) {
-                while (true) {
+                while (isActive) {
                     // Publish the job together with its members. A concurrent edit can
                     // otherwise cancel an uninitialised job or substitute newer inputs.
-                    synchronized(lock) { nextBatch()?.also { launchBatch(it) } } ?: break
+                    val batch = synchronized(lock) { nextBatch()?.also { prepareBatch(it) } } ?: break
+                    batch.job.start()
                 }
             }
         }
@@ -171,9 +174,9 @@ class PreviewQueue(
         return batch
     }
 
-    private fun launchBatch(batch: Batch) {
+    private fun prepareBatch(batch: Batch) {
         val jobs = batch.members.keys.sorted().map { entries.getValue(it).job }
-        batch.job = scope.launch {
+        batch.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val seen = HashSet<Int>()
                 engine.renderPreviews(jobs, previewSize).collect { result ->
@@ -187,16 +190,17 @@ class PreviewQueue(
                 throw e
             } catch (e: Exception) {
                 for (i in batch.members.keys) apply(batch, FrameResult.Failed(i, "engine failed: ${e.message}", retryable = true))
-            } finally {
-                synchronized(lock) {
-                    running.remove(batch)
-                    // Frames of a cancelled batch that are still current go back to waiting.
-                    for ((i, k) in batch.members) {
-                        val e = entries[i] ?: continue
-                        if (e.key == k && e.status == PreviewStatus.Rendering) e.status = PreviewStatus.Waiting
-                    }
-                    changed()
+            }
+        }
+        batch.job.invokeOnCompletion {
+            synchronized(lock) {
+                running.remove(batch)
+                // Frames of a cancelled batch that are still current go back to waiting.
+                for ((i, k) in batch.members) {
+                    val e = entries[i] ?: continue
+                    if (e.key == k && e.status == PreviewStatus.Rendering) e.status = PreviewStatus.Waiting
                 }
+                changed()
             }
         }
     }
