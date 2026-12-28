@@ -12,6 +12,8 @@ data class RenderRequest(
     val rate: FrameRate,
     val keyframes: List<KeyframeArgument>,
     val workBase: java.nio.file.Path?,
+    /** `--engine`; null means the default for this machine. */
+    val engine: io.github.brianm998.keylapse.verify.EngineKind? = null,
 ) {
     companion object {
         fun parse(
@@ -21,6 +23,7 @@ data class RenderRequest(
             fps: String,
             keyframes: List<String>,
             workDir: String?,
+            engine: String? = null,
         ): RenderRequest = RenderRequest(
             java.nio.file.Path.of(folder),
             java.nio.file.Path.of(out),
@@ -28,6 +31,7 @@ data class RenderRequest(
             parseFrameRate(fps),
             KeyframeParser.parseAll(keyframes),
             workDir?.let { java.nio.file.Path.of(it) },
+            engine?.let(::parseEngine),
         )
     }
 }
@@ -82,3 +86,8 @@ fun parseFrameRate(text: String): FrameRate {
 }
 
 private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
+
+/** `--engine rawtherapee|adobe`. */
+fun parseEngine(text: String): io.github.brianm998.keylapse.verify.EngineKind =
+    io.github.brianm998.keylapse.verify.EngineKind.parse(text)
+        ?: throw InputError("--engine '$text' is not an engine; use rawtherapee or adobe")

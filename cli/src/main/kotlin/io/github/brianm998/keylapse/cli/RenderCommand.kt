@@ -37,9 +37,11 @@ class RenderCommand(
     ).multiple()
     private val workDir by option("--work-dir", help = "Folder for working files. Default: the cache folder. Must be outside the source folder.")
 
+    private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
+
     override fun run() {
         val request = try {
-            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir)
+            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine)
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)

@@ -45,6 +45,20 @@ class ProjectTest {
     private fun tmp(): Path = Files.createTempDirectory("keylapse-project-test")
 
     @Test
+    fun engineLockNoticesAChangedVersionOrEngine() {
+        val project = sample()
+        val locked = project.engine
+        assertEquals(EngineLockStatus.Same, project.checkEngine(locked))
+        val newer = EngineRef(locked.id, locked.version + ".1")
+        val changed = project.checkEngine(newer)
+        assertTrue(changed is EngineLockStatus.VersionChanged)
+        assertTrue("every frame again" in changed.warning, changed.warning)
+        assertTrue(project.checkEngine(EngineRef("other", "1")) is EngineLockStatus.OtherEngine)
+        assertEquals(newer, project.relockedTo(newer).engine)
+        assertEquals(EngineLockStatus.Same, project.relockedTo(newer).checkEngine(newer))
+    }
+
+    @Test
     fun roundTripKeepsEverything() {
         val p = sample()
         val back = ProjectFile.decode(ProjectFile.encode(p))

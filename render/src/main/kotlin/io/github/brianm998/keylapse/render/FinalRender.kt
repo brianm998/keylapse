@@ -21,7 +21,15 @@ class FinalRender(
     private val engineFor: (Path) -> RawEngine,
     private val encoder: RenderEncoder,
     private val disk: DiskSpace = DiskSpace.SYSTEM,
+    /** The engine version the render started with. When set, it is checked before every chunk. */
+    private val lockedVersion: String? = null,
+    /** 16 normally; 8 only for an engine whose output is labelled "8-bit final". */
+    private val finalBits: Int = 16,
 ) {
+    init {
+        require(finalBits == 16 || finalBits == 8) { "finalBits must be 16 or 8" }
+    }
+
     fun render(plan: ChunkPlan, rate: FrameRate, output: Path): Flow<RenderEvent> = flow {
         val parent = output.toAbsolutePath().parent.toRealPath()
         val target = parent.resolve(output.fileName)
@@ -43,6 +51,7 @@ class FinalRender(
         val segments = mutableListOf<Segment>()
         var reference: ImageInfo? = null
         for ((number, jobs) in plan.chunks.withIndex()) {
+            lockedVersion?.let { checkVersion(engine, it) }
             val name = "segment" + number.toString().padStart(4, '0')
             val directory = Files.createDirectory(run.resolve(name))
             val batch = attempt(engine, jobs)
@@ -98,6 +107,19 @@ class FinalRender(
         emit(RenderEvent.Failed(error.message ?: error.javaClass.simpleName))
     }
 
+    /** Stops the render when the installed engine is no longer the version it started with. */
+    private suspend fun checkVersion(engine: RawEngine, locked: String) {
+        val now = when (val d = engine.detect()) {
+            is Detection.Installed -> d.version
+            Detection.NotInstalled -> "not installed"
+            is Detection.Broken -> "not working (${d.reason})"
+        }
+        check(now == locked) {
+            "The ${engine.id} engine changed from version $locked to $now during the render. " +
+                "Frames from two versions are never mixed, so the render was stopped. Render again from the start."
+        }
+    }
+
     private fun ImageInfo.video(rate: FrameRate, count: Int) =
         ExpectedVideo(VideoProfile.PRORES_422_HQ, width, height, rate, count)
 
@@ -146,8 +168,8 @@ class FinalRender(
         val probe = OutputProbe.probe(real)
         if (probe is ProbeResult.Invalid) return Rejected(probe.reason)
         val info = (probe as ProbeResult.Ok).info
-        if (info.format != ImageFormat.TIFF || info.channels != 3 || info.bitsPerSample != 16) {
-            return Rejected("Expected a 16-bit RGB TIFF, got $info")
+        if (info.format != ImageFormat.TIFF || info.channels != 3 || info.bitsPerSample != finalBits) {
+            return Rejected("Expected a $finalBits-bit RGB TIFF, got $info")
         }
         if (reference != null && info != reference) {
             return Rejected("Size ${info.width}x${info.height}, expected ${reference.width}x${reference.height}")

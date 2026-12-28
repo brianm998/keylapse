@@ -42,9 +42,37 @@ data class Project(
     /** Switches engine. The old engine's keyframes stay stored under its id. */
     fun withEngine(newEngine: EngineRef): Project = copy(engine = newEngine)
 
+    /** Compares the engine locked in this project with the one installed now. */
+    fun checkEngine(installed: EngineRef): EngineLockStatus = when {
+        installed.id != engine.id -> EngineLockStatus.OtherEngine(engine, installed)
+        installed.version != engine.version -> EngineLockStatus.VersionChanged(engine, installed)
+        else -> EngineLockStatus.Same
+    }
+
+    /**
+     * Locks the project to [installed] after the user chose to continue past a [EngineLockStatus.VersionChanged].
+     * Frames made by the old version are not reused, so the caller renders every frame again.
+     */
+    fun relockedTo(installed: EngineRef): Project = withEngine(installed)
+
     /** Replaces the current engine's keyframes only. */
     fun withKeyframes(layer: KeyframeLayer): Project =
         copy(keyframesByEngine = keyframesByEngine + (engine.id to layer))
+}
+
+/** How the installed engine compares with the one a project is locked to. */
+sealed interface EngineLockStatus {
+    data object Same : EngineLockStatus
+
+    /** The same engine at another version. Continuing means rendering every frame again. */
+    data class VersionChanged(val locked: EngineRef, val installed: EngineRef) : EngineLockStatus {
+        val warning: String
+            get() = "This project is locked to ${locked.id} ${locked.version}, but ${installed.id} ${installed.version} is installed. " +
+                "Continuing renders every frame again with ${installed.version}, because frames from two versions are never mixed."
+    }
+
+    /** Another engine than the locked one; that is a switch, not an update. */
+    data class OtherEngine(val locked: EngineRef, val installed: EngineRef) : EngineLockStatus
 }
 
 /** Thrown when a project file cannot be loaded. The message is meant for the user. */
