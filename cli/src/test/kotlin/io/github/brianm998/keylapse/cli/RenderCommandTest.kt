@@ -12,10 +12,10 @@ import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.render.DiskSpace
 import io.github.brianm998.keylapse.render.RenderEncoder
 import io.github.brianm998.keylapse.video.*
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -168,6 +168,7 @@ class RenderCommandTest {
         assertEquals(6, saved.analysis?.target?.size)
         assertTrue(saved.keyframes.byControl.isEmpty())
         assertTrue("window 9" in text && "tolerance 0.02" in text, text)
+        assertTrue("Final render budget: 36864 bytes, 25 frames per chunk" in text, text)
         assertTrue(text.indexOf("Deflicker after") in 0 until text.indexOf("Frames 6 of 6"), text)
         assertEquals(before, snapshot())
     }
@@ -261,12 +262,12 @@ class RenderCommandTest {
         val request = RenderRequest.parse(source.toString(), movie().toString(), null, "24", listOf("1:exposure=0"), null)
         val text = StringBuilder()
         val runner = RenderRunner(::wiring, { text.appendLine(it) }, { text.appendLine(it) })
-        var code = -1
-        lateinit var job: Job
+        lateinit var job: Deferred<Int>
         onEncode = { job.cancel() }
-        job = launch { code = runner.run(request) }
-        job.join()
-        assertEquals(EXIT_CANCELLED, code, text.toString())
+        var runnerCode = -1
+        job = async { runner.run(request).also { runnerCode = it } }
+        assertEquals(EXIT_CANCELLED, job.awaitRenderExit(), text.toString())
+        assertEquals(EXIT_CANCELLED, runnerCode, text.toString())
         assertTrue("Cancelled" in text)
         assertFalse(Files.exists(movie()))
         assertEquals(emptyList(), leftovers())

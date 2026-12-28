@@ -9,7 +9,9 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -71,7 +73,7 @@ class RenderCommand(
             Runtime.getRuntime().addShutdownHook(hook)
             try {
                 job.start()
-                job.await()
+                job.awaitRenderExit()
             } finally {
                 try {
                     Runtime.getRuntime().removeShutdownHook(hook)
@@ -81,4 +83,11 @@ class RenderCommand(
         }
         if (code != EXIT_OK) throw ProgramResult(code)
     }
+}
+
+// A cancelled Deferred still throws from await even when RenderRunner handled cancellation and cleaned up.
+internal suspend fun Deferred<Int>.awaitRenderExit(): Int = try {
+    await()
+} catch (_: CancellationException) {
+    EXIT_CANCELLED
 }
