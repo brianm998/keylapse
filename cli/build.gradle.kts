@@ -27,7 +27,7 @@ application {
 
 tasks.test {
     systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
-    useJUnitPlatform { excludeTags("photoshop-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -35,4 +35,17 @@ tasks.register<Test>("photoshopReal") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("photoshop-real") }
+}
+
+// Deliberately outside check: real DNG Converter, RawTherapee and Photoshop runs on the coordinator Mac.
+// Use scripts/real-checks.sh, which sets the environment and copies the report into docs/results.
+tasks.register<Test>("milestone2Real") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("milestone2-real") }
+    outputs.upToDateWhen { false }
+    val state = layout.buildDirectory.dir("milestone2").get().asFile
+    systemProperty("keylapse.real.state", state.resolve("state.tsv").path)
+    systemProperty("keylapse.real.report", state.resolve("milestone-2.md").path)
+    testLogging { showStandardStreams = true }
 }

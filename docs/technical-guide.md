@@ -354,6 +354,8 @@ ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
 
 **8.5 Test files.** The synthetic DNGs worked in RawTherapee, darktable and LibRaw, but DNG Converter, Photoshop and Core Image rejected them, for unknown reasons. Converting a real raw with `-u` and replacing its pixels with a gradient is **[UNTESTED]**.
 
+**8.6 Milestone 2 real runs.** `./scripts/real-checks.sh` (add `--photoshop` when Photoshop may appear on the screen, or `--refused` for the permission check after revoking Automation by hand) runs the real DNG Converter, RawTherapee and Photoshop checks, and writes `docs/results/milestone-2.md`. A label in this guide changes only when that report records a pass, with its versions and machine. Until then the real-run rows stay **[UNTESTED]**.
+
 ## 9. Process handling
 
 - Never trust exit codes; check that the expected file exists, opens and has the right size.
