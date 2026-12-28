@@ -17,7 +17,7 @@ enum class Area(val initial: Int, val range: IntRange) {
     STRIP(86, 54..240),
 }
 
-enum class Group { Sequence, Engine, Keyframes, History, Histogram, Basic, Deflicker }
+enum class Group { Sequence, Engine, Keyframes, History, Metadata, Histogram, Basic, Deflicker }
 
 @Serializable
 data class PanelLayout(

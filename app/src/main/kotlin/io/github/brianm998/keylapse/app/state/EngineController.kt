@@ -1,0 +1,216 @@
+package io.github.brianm998.keylapse.app.state
+
+import io.github.brianm998.keylapse.app.Wiring
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.project.EngineLockStatus
+import io.github.brianm998.keylapse.project.EngineRef
+import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.verify.EngineChoice
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.EngineOption
+import io.github.brianm998.keylapse.verify.EngineSelection
+import io.github.brianm998.keylapse.verify.VerificationStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
+
+/** What the panel says about the final bit depth. Only [Verified16] may be shown as "16-bit". */
+sealed interface BitDepth {
+    val text: String
+
+    /** A stored check passed for this engine version on this machine. */
+    data object Verified16 : BitDepth { override val text = "16-bit" }
+
+    data object NotChecked : BitDepth { override val text = "not checked yet" }
+
+    data object Checking : BitDepth { override val text = "checking…" }
+
+    /** A stored check did not pass. The message is the check's own. */
+    data class CheckFailed(val message: String) : BitDepth { override val text get() = "not 16-bit: $message" }
+
+    /** The explicit route without Photoshop. */
+    data object EightBit : BitDepth { override val text = EngineChoice.EIGHT_BIT_LABEL }
+}
+
+/** One line of the engine choice: available or not, and why. */
+data class EngineRow(
+    val kind: EngineKind,
+    val name: String,
+    val available: Boolean,
+    val isDefault: Boolean,
+    val selected: Boolean,
+    /** How it works when available, or why it is not. */
+    val note: String,
+)
+
+data class EngineStatus(
+    val rows: List<EngineRow> = emptyList(),
+    val option: EngineOption? = null,
+    /** The installed engine and version the sequence would use. Null when none can be used. */
+    val installed: EngineRef? = null,
+    val bitDepth: BitDepth? = null,
+    /** Why no engine is in use, in words for the user. */
+    val problem: String? = null,
+    /** The project is locked to another version than the installed one. */
+    val versionChange: EngineLockStatus.VersionChanged? = null,
+    /** Words about a run of the bit-depth check that could not finish. */
+    val checkError: String? = null,
+)
+
+/**
+ * The engine choice of the left panel. It applies the default-engine table to this machine through
+ * [EngineChoice], finds the installed version, and reads the stored check result. It never says 16-bit
+ * without a stored pass for exactly this version on this machine.
+ */
+class EngineController(
+    private val scope: CoroutineScope,
+    private val wiring: Wiring,
+    private val app: AppState,
+    private val ioContext: CoroutineContext = Dispatchers.IO,
+) {
+    private val _status = MutableStateFlow(EngineStatus())
+    val status: StateFlow<EngineStatus> = _status
+
+    @Volatile
+    private var requested: EngineKind? = null
+
+    @Volatile
+    private var checking: Job? = null
+
+    @Volatile
+    private var checkError: String? = null
+
+    private val probeFolder: Path get() = wiring.workBase.resolve("engine-probe")
+
+    /**
+     * Works out the status again. With [followProject] the engine of the open project is the one wanted, unless
+     * the user chose another. A new sequence is imported with [followProject] false.
+     */
+    suspend fun refresh(followProject: Boolean = true): EngineStatus = withContext(ioContext) {
+        val project = if (followProject) app.sequence.value?.project else null
+        val store = VerificationStore(wiring.verificationFolder)
+        val facts = wiring.facts(store)
+        val decision = EngineChoice.decide(facts)
+        val want = requested ?: project?.let { EngineKind.parse(it.engine.id) }
+        val selection = EngineChoice.select(facts, want)
+        val chosen = (selection as? EngineSelection.Chosen)?.option
+        val rows = EngineKind.entries.map { kind ->
+            val option = decision.options.firstOrNull { it.engine == kind }
+            EngineRow(
+                kind = kind,
+                name = displayName(kind),
+                available = option != null,
+                isDefault = option != null && option == decision.default,
+                selected = chosen?.engine == kind,
+                note = option?.let { "previews: ${it.previews}; finals: ${it.finals}" }
+                    ?: (EngineChoice.select(facts, kind) as? EngineSelection.Refused)?.reason.orEmpty(),
+            )
+        }
+        val next = if (chosen == null) {
+            EngineStatus(rows, problem = (selection as EngineSelection.Refused).reason)
+        } else {
+            val engine = wiring.engineFor(chosen, probeFolder)
+            when (val d = engine.detect()) {
+                Detection.NotInstalled -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine is not installed.")
+                is Detection.Broken -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine does not work: ${d.reason}.")
+                is Detection.Installed -> {
+                    val ref = EngineRef(engine.id, d.version)
+                    EngineStatus(rows, chosen, ref, bitDepth(chosen, ref, store), null, versionChange(project, ref), checkError)
+                }
+            }
+        }
+        _status.value = next
+        next
+    }
+
+    fun refreshInBackground(): Job = scope.launch { refresh() }
+
+    private fun bitDepth(option: EngineOption, ref: EngineRef, store: VerificationStore): BitDepth {
+        if (checking?.isActive == true) return BitDepth.Checking
+        if (option.isEightBitFinal) return BitDepth.EightBit
+        val record = store.lookup(ref.id, ref.version) ?: return BitDepth.NotChecked
+        return if (record.passed) BitDepth.Verified16 else BitDepth.CheckFailed(record.bitDepthMessage)
+    }
+
+    private fun versionChange(project: Project?, ref: EngineRef): EngineLockStatus.VersionChanged? =
+        project?.checkEngine(ref) as? EngineLockStatus.VersionChanged
+
+    /** Uses [kind] from now on: for the next import, and for the open project, which is then locked to it. */
+    suspend fun choose(kind: EngineKind) {
+        requested = kind
+        checkError = null
+        val after = refresh()
+        val ref = after.installed ?: return
+        val project = app.sequence.value?.project ?: return
+        if (project.engine.id != ref.id) {
+            app.execute(EditCommand.ChangeEngine(ref))
+            refresh()
+        }
+    }
+
+    fun chooseInBackground(kind: EngineKind): Job = scope.launch { choose(kind) }
+
+    /** The user accepted the new version: the project is locked to it, and every frame is rendered again. */
+    suspend fun acceptVersionChange() {
+        val ref = _status.value.versionChange?.installed ?: return
+        app.execute(EditCommand.ChangeEngine(ref))
+        refresh()
+    }
+
+    fun acceptVersionChangeInBackground(): Job = scope.launch { acceptVersionChange() }
+
+    /** The user declined the new version: the project is closed, unchanged. */
+    fun declineVersionChange() {
+        app.closeSequence()
+        _status.value = _status.value.copy(versionChange = null)
+    }
+
+    /**
+     * Runs the bit-depth and settings checks for the installed version on [sample] and stores the result.
+     * The engine writes only into [workFolder]. The check can be cancelled with [cancelCheck].
+     */
+    fun runCheck(sample: Path, workFolder: Path): Job {
+        checking?.takeIf { it.isActive }?.let { return it }
+        val current = _status.value
+        val option = current.option
+        val ref = current.installed
+        val job = scope.launch(ioContext) {
+            if (option == null || ref == null || option.isEightBitFinal) return@launch
+            checkError = null
+            try {
+                val store = VerificationStore(wiring.verificationFolder)
+                wiring.verifier(store).verify(wiring.engineFor(option, workFolder), ref.version, sample)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                checkError = "The check could not run: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        checking = job
+        _status.value = current.copy(bitDepth = BitDepth.Checking, checkError = null)
+        job.invokeOnCompletion { scope.launch { refresh() } }
+        return job
+    }
+
+    /** Tells the user why the check cannot start. */
+    fun reportCheckProblem(message: String) {
+        checkError = message
+        _status.value = _status.value.copy(checkError = message)
+    }
+
+    fun cancelCheck() {
+        checking?.cancel()
+    }
+
+    private fun displayName(kind: EngineKind) = when (kind) {
+        EngineKind.ADOBE -> "Adobe (DNG Converter, Photoshop)"
+        EngineKind.RAWTHERAPEE -> "RawTherapee"
+    }
+}
