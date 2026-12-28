@@ -1,16 +1,13 @@
 package io.github.brianm998.keylapse.engine.rawtherapee
 
-import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ControlSpec
-import io.github.brianm998.keylapse.engine.SharedControl
 import kotlin.math.roundToInt
 
 internal object Pp3Writer {
-    private val exposure = ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR)
-    private val temperature = ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED)
-    private val tint = ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR)
-    val controls = listOf(exposure, temperature, tint)
+    private val exposure = RawTherapeeControls.shared[0].spec
+    private val temperature = RawTherapeeControls.shared[1].spec
+    private val tint = RawTherapeeControls.shared[2].spec
 
     fun write(version: String, settings: Map<String, SettingValue>, longEdge: Int?): String = buildString {
         fun value(control: ControlSpec): Double? {
@@ -29,6 +26,19 @@ internal object Pp3Writer {
         appendLine("[Exposure]")
         appendLine("Auto=false")
         appendLine("Compensation=${value(exposure) ?: exposure.default}")
+        // Every other control goes in from the data, section by section, in the order of the list.
+        val bySection = RawTherapeeControls.entries.map { it.spec }
+            .filter { it.key in RawTherapeeControls.fields && settings.containsKey(it.key) }
+            .groupBy { RawTherapeeControls.fields.getValue(it.key).section }
+        for ((section, specs) in bySection) {
+            if (section != "Exposure") {
+                appendLine("[$section]")
+                if (specs.any { RawTherapeeControls.fields.getValue(it.key).enabler }) appendLine("Enabled=true")
+            }
+            for (spec in specs) {
+                appendLine("${RawTherapeeControls.fields.getValue(spec.key).field}=${value(spec)!!.roundToInt()}")
+            }
+        }
         appendLine("[White Balance]")
         appendLine("Enabled=true")
         val kelvin = value(temperature)

@@ -17,6 +17,8 @@ data class ControlSpec(
     val default: Double,
     val step: Double,
     val interpolation: InterpolationKind,
+    /** The name used on the command line. Defaults to the shared control's name, else the label in lower case. */
+    val cliName: String = shared?.name?.lowercase() ?: label.lowercase().replace(' ', '-'),
 ) {
     init {
         require(key.isNotBlank()) { "control key must not be blank" }
@@ -25,3 +27,35 @@ data class ControlSpec(
         require(step > 0.0) { "control '$key' needs a positive step" }
     }
 }
+
+/** Engine versions a control is listed for: [from] up to but not including [until]; null means open. Dotted numbers compare by part. */
+data class VersionRange(val from: String? = null, val until: String? = null) {
+    operator fun contains(version: String): Boolean =
+        (from == null || compare(version, from) >= 0) && (until == null || compare(version, until) < 0)
+
+    companion object {
+        fun compare(a: String, b: String): Int {
+            val x = a.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+            val y = b.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+            for (i in 0 until maxOf(x.size, y.size)) {
+                val c = (x.getOrElse(i) { 0 }).compareTo(y.getOrElse(i) { 0 })
+                if (c != 0) return c
+            }
+            return 0
+        }
+    }
+}
+
+/** Whether a control has been shown to change the render (docs/results/controls.md). */
+enum class ControlProof { PASSED, UNTESTED }
+
+/** A control as data: the spec, the engine versions it is listed for, and its proof. Only [ControlProof.PASSED] ones are exposed. */
+data class ControlEntry(
+    val spec: ControlSpec,
+    val versions: VersionRange = VersionRange(),
+    val proof: ControlProof = ControlProof.UNTESTED,
+)
+
+/** Picks entries for one engine version. */
+fun List<ControlEntry>.forVersion(version: String, includeUntested: Boolean = false): List<ControlSpec> =
+    filter { version in it.versions && (includeUntested || it.proof == ControlProof.PASSED) }.map { it.spec }
