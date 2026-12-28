@@ -9,6 +9,14 @@ import io.github.brianm998.keylapse.metadata.IssueKind
 import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.app.thumbs.runPreviews
+import io.github.brianm998.keylapse.app.thumbs.ThumbnailCache
+import io.github.brianm998.keylapse.project.PreviewSettings
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -26,6 +34,31 @@ class SessionTest {
     private fun rig(block: TestRig.() -> Unit = {}) = TestRig().apply(block).also { rigs += it }
 
     @AfterTest fun clean() = rigs.forEach { it.close() }
+
+    @Test fun importedSequenceRendersIntoTheWorkingCache() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        val before = r.sourceSnapshot()
+        r.session.importFolder(r.source).join()
+        val opened = assertNotNull(r.app.sequence.value)
+        r.app.open(opened.file, opened.project.copy(preview = PreviewSettings(640, 480)))
+        val sequence = assertNotNull(r.app.sequence.value)
+        val ready = kotlinx.coroutines.CompletableDeferred<io.github.brianm998.keylapse.render.preview.PreviewQueue>()
+        val worker = launch {
+            r.session.runPreviews(sequence, assertNotNull(r.engines.status.value.option)) { ready.complete(it) }
+        }
+        try {
+            withTimeout(10000) {
+                val queue = ready.await()
+                val status = queue.status(2).first { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
+                val jpeg = assertIs<PreviewStatus.Ready>(status).file
+                assertTrue(jpeg.startsWith(r.wiring.workBase))
+                assertEquals(320, ThumbnailCache().load(jpeg)?.width)
+            }
+        } finally {
+            worker.cancelAndJoin()
+        }
+        assertEquals(before, r.sourceSnapshot())
+    }
 
     @Test fun importsAFolderAndOpensTheSequenceWithItsEngine() = runBlocking {
         val r = rig { photos("b.ARW", "a.ARW", "c.ARW") }
