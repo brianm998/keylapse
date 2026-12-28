@@ -13,11 +13,10 @@ import java.nio.file.Paths
 /** Renders composables to images without any window. Safe in headless mode. */
 object OffscreenRenderer {
     class Result(val image: Image, val file: Path) {
+        private val pixels by lazy { org.jetbrains.skia.Bitmap.makeFromImage(image) }
+
         /** ARGB colour of one pixel. */
-        fun pixel(x: Int, y: Int): Int {
-            val bmp = org.jetbrains.skia.Bitmap.makeFromImage(image)
-            return bmp.getColor(x, y)
-        }
+        fun pixel(x: Int, y: Int): Int = pixels.getColor(x, y)
     }
 
     private val outputDir: Path = Paths.get(
