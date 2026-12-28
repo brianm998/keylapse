@@ -35,6 +35,10 @@ val allowed: Map<String, Set<String>> = mapOf(
         "core", "process", "project", "metadata", "engine-api",
         "engine-rawtherapee", "verify", "video", "render",
     ),
+    "app" to setOf(
+        "core", "process", "project", "metadata", "engine-api",
+        "engine-rawtherapee", "verify", "video", "render",
+    ),
 )
 
 val checkModuleRules = tasks.register("checkModuleRules") {
