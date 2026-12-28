@@ -1,0 +1,68 @@
+package io.github.brianm998.keylapse.cli
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.multiple
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.required
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+
+/** `keylapse render <folder> --out <file.mov> ...`: the command line of the whole pipeline. */
+class RenderCommand(
+    private val wiring: () -> Wiring = ::realWiring,
+    private val print: (String) -> Unit = ::println,
+    private val printError: (String) -> Unit = { System.err.println(it) },
+) : CliktCommand(name = "render") {
+    override fun help(context: Context) =
+        "Render a folder of raw frames to a ProRes video, with keyframed exposure, temperature and tint."
+
+    override fun helpEpilog(context: Context) = """
+        Frame numbers start at 1, in the order of capture time, then file name.
+        Decimals use a dot. Exit codes: 0 done, 1 failed, 2 bad input, 3 incomplete (some frames missing), 130 cancelled.
+    """.trimIndent()
+
+    private val folder by argument(help = "Folder with the raw files. It is only read, never changed.")
+    private val out by option("--out", help = "The .mov file to write. It must not exist and must be outside the source folder.").required()
+    private val frames by option("--frames", help = "Frames to render, such as 1-100 or 5. Default: all.")
+    private val fps by option("--fps", help = "Frame rate, such as 24, 23.976 or 30000/1001.").default("24")
+    private val keyframe by option(
+        "--keyframe",
+        help = "FRAME:control=value[,control=value], for example \"1:exposure=0,temperature=5200\". Controls: exposure, temperature, tint. Repeatable.",
+    ).multiple()
+    private val workDir by option("--work-dir", help = "Folder for working files. Default: the cache folder. Must be outside the source folder.")
+
+    override fun run() {
+        val request = try {
+            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir)
+        } catch (e: InputError) {
+            printError("Error: ${e.message}")
+            throw ProgramResult(EXIT_USAGE)
+        }
+        val runner = RenderRunner(wiring, print, printError)
+        val code = runBlocking {
+            val job = async(Dispatchers.Default, start = CoroutineStart.LAZY) { runner.run(request) }
+            // Ctrl-C stops the JVM; the hook cancels the render and waits for it to clean up.
+            val hook = Thread {
+                job.cancel()
+                runBlocking { job.join() }
+            }
+            Runtime.getRuntime().addShutdownHook(hook)
+            try {
+                job.start()
+                job.await()
+            } finally {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(hook)
+                } catch (_: IllegalStateException) {
+                }
+            }
+        }
+        if (code != EXIT_OK) throw ProgramResult(code)
+    }
+}

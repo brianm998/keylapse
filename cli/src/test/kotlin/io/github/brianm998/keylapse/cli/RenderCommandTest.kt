@@ -1,0 +1,261 @@
+package io.github.brianm998.keylapse.cli
+
+import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.TiffWriter
+import io.github.brianm998.keylapse.metadata.ExifRecord
+import io.github.brianm998.keylapse.metadata.MetadataSource
+import io.github.brianm998.keylapse.render.DiskSpace
+import io.github.brianm998.keylapse.render.RenderEncoder
+import io.github.brianm998.keylapse.video.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.path.name
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Wraps the fake engine; a four-job check batch (indices from 0) gets 2000x100 gradients so the 16-bit check has levels to count. */
+private class CheckableEngine(
+    private val dir: Path,
+    private val fake: FakeEngine,
+    private val renders: AtomicInteger,
+    private val obeys: Boolean,
+) : RawEngine by fake {
+    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+        renders.incrementAndGet()
+        if (jobs.first().index != 0) return fake.renderFinals(jobs)
+        Files.createDirectories(dir)
+        return flowOf(
+            *jobs.map { job ->
+                val ev = (job.settings[FakeEngine.EXPOSURE_KEY] as io.github.brianm998.keylapse.core.SettingValue.Numeric).value
+                val k = (job.settings[FakeEngine.TEMPERATURE_KEY] as io.github.brianm998.keylapse.core.SettingValue.Numeric).value
+                val gain = if (obeys) Math.pow(2.0, ev) else 1.0
+                val warm = if (obeys) Math.sqrt(k / 5500.0) else 1.0
+                val g = doubleArrayOf(gain * warm, gain, gain / warm)
+                val w = 2000
+                val h = 100
+                val s = IntArray(w * h * 3)
+                for (y in 0 until h) for (x in 0 until w) for (c in 0..2) {
+                    s[(y * w + x) * 3 + c] = ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
+                }
+                val f = dir.resolve("check${job.index}.tif")
+                TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
+                FrameResult.Ok(job.index, f, true) as FrameResult
+            }.toTypedArray(),
+        )
+    }
+}
+
+class RenderCommandTest {
+    private val root = Files.createTempDirectory("keylapse render cli ")
+    private val source = Files.createDirectory(root.resolve("photos"))
+    private val outFolder = Files.createDirectory(root.resolve("movies"))
+    private val state = Files.createDirectory(root.resolve("state"))
+    private val renders = AtomicInteger()
+    private val faults = mutableMapOf<Int, FakeEngine.Fault>()
+    private var obeys = true
+    private var encoderFails = false
+    private var onEncode: () -> Unit = {}
+    private val log = StringBuilder()
+
+    init {
+        for (i in 1..6) Files.write(source.resolve("IMG_%03d.ARW".format(i)), ByteArray(64) { (it * i).toByte() })
+        Files.write(source.resolve("notes.txt"), "hello".toByteArray())
+    }
+
+    @AfterTest fun cleanup() { root.toFile().deleteRecursively() }
+
+    private val encoder = object : RenderEncoder {
+        private fun done(target: Path, frames: Int, rate: FrameRate): VideoOutcome {
+            onEncode()
+            if (encoderFails) return VideoOutcome.Failed("injected encoder failure")
+            return VideoOutcome.Done(
+                Files.writeString(target, "video"),
+                StreamInfo("prores", "yuv422p10le", 32, 24, rate, frames, "bt709", "bt709", "bt709", "tv"),
+            )
+        }
+
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = done(target, images.count, expected.rate)
+        override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, segments.sumOf { it.frames }, expected.rate)
+    }
+
+    private fun wiring() = Wiring(
+        engineFor = { dir ->
+            val fake = FakeEngine(dir)
+            faults.forEach { (i, f) -> fake.inject(i, f) }
+            CheckableEngine(dir, fake, renders, obeys)
+        },
+        encoder = encoder,
+        metadata = {
+            MetadataSource { files ->
+                files.filter { it.name.endsWith(".ARW") }.map {
+                    if (Files.size(it) < 16) return@map ExifRecord(it.name, error = "File format error")
+                    ExifRecord(it.name, dateTime = "2024:05:01 20:00:" + it.name.substring(4, 6), make = "Sony", model = "FX3", width = 32, height = 24)
+                }
+            }
+        },
+        verificationFolder = state.resolve("verification"),
+        defaultWorkBase = state.resolve("cache"),
+        disk = DiskSpace { Long.MAX_VALUE },
+    )
+
+    private fun cli(vararg args: String): Pair<Int, String> {
+        val text = StringBuilder()
+        val code = runCli(
+            listOf("render") + args, out = { text.appendLine(it) }, err = { text.appendLine(it) },
+            command = buildCli(render = RenderCommand(::wiring, { text.appendLine(it) }, { text.appendLine(it) })),
+        )
+        return code to text.toString()
+    }
+
+    private fun movie() = outFolder.resolve("out.mov")
+
+    private val base get() = arrayOf(source.toString(), "--out", movie().toString(), "--keyframe", "1:exposure=0,temperature=5200", "--keyframe", "6:exposure=1,temperature=4200")
+
+    /** Names, sizes, modification times and checksums of everything under the folder. */
+    private fun snapshot(): Map<String, List<Any>> = Files.walk(source).use { s ->
+        s.toList().associate { p ->
+            val relative = source.relativize(p).toString()
+            relative to if (Files.isRegularFile(p)) {
+                listOf(Files.size(p), Files.getLastModifiedTime(p).toMillis(), MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p)).toList())
+            } else {
+                listOf("folder", Files.getLastModifiedTime(p).toMillis())
+            }
+        }
+    }
+
+    private fun leftovers() = Files.list(outFolder).use { s -> s.map { it.name }.toList() }
+
+    @Test fun rendersAndLeavesTheSourceAlone() {
+        val before = snapshot()
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertTrue(Files.isRegularFile(movie()))
+        assertEquals(listOf("out.mov"), leftovers())
+        assertEquals(before, snapshot())
+        assertTrue("first time" in text)
+        assertTrue("Frames 6 of 6 (100%)" in text, text)
+        // The result is stored: the second render does not check again.
+        Files.delete(movie())
+        val (code2, text2) = cli(*base)
+        assertEquals(0, code2, text2)
+        assertFalse("first time" in text2)
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun rendersARange() {
+        val (code, text) = cli(*base, "--frames", "2-4", "--fps", "25")
+        assertEquals(0, code, text)
+        assertTrue("frames 2-4 (3)" in text)
+    }
+
+    @Test fun missingFramesGiveTheirOwnExitCode() {
+        faults[3] = FakeEngine.Fault.FAIL_ALWAYS
+        val before = snapshot()
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_INCOMPLETE, code, text)
+        assertTrue("frame 3 IMG_003.ARW" in text, text)
+        assertFalse(Files.exists(movie()))
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun anEncoderFailureStopsAndLeavesTheSourceAlone() {
+        encoderFails = true
+        val before = snapshot()
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_FAILED, code, text)
+        assertTrue("injected encoder failure" in text)
+        assertFalse(Files.exists(movie()))
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun cancellingCleansUpAndLeavesTheSourceAlone() = runBlocking {
+        val before = snapshot()
+        val request = RenderRequest.parse(source.toString(), movie().toString(), null, "24", listOf("1:exposure=0"), null)
+        val text = StringBuilder()
+        val runner = RenderRunner(::wiring, { text.appendLine(it) }, { text.appendLine(it) })
+        var code = -1
+        lateinit var job: Job
+        onEncode = { job.cancel() }
+        job = launch { code = runner.run(request) }
+        job.join()
+        assertEquals(EXIT_CANCELLED, code, text.toString())
+        assertTrue("Cancelled" in text)
+        assertFalse(Files.exists(movie()))
+        assertEquals(emptyList(), leftovers())
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun refusesOutputAndWorkFolderInsideTheSource() {
+        val before = snapshot()
+        val (code, text) = cli(source.toString(), "--out", source.resolve("out.mov").toString())
+        assertEquals(EXIT_USAGE, code)
+        assertTrue("inside the source folder" in text, text)
+        val link = Files.createSymbolicLink(root.resolve("link"), source)
+        val (code2, text2) = cli(source.toString(), "--out", link.resolve("out.mov").toString())
+        assertEquals(EXIT_USAGE, code2)
+        assertTrue("inside the source folder" in text2, text2)
+        val (code3, text3) = cli(*base, "--work-dir", source.resolve("work").toString())
+        assertEquals(EXIT_USAGE, code3)
+        assertTrue("inside the source folder" in text3, text3)
+        assertEquals(before, snapshot())
+        assertEquals(0, renders.get())
+    }
+
+    @Test fun badInputIsRefusedBeforeAnyRendering() {
+        val cases = mapOf(
+            listOf("--frames", "0-3") to "start at 1",
+            listOf("--frames", "5-2") to "before the start",
+            listOf("--frames", "1-99") to "outside the sequence of 6",
+            listOf("--keyframe", "2:contrast=1") to "unknown control",
+            listOf("--keyframe", "2:exposure=9") to "outside the range",
+            listOf("--keyframe", "2:temperature=500") to "outside the range",
+            listOf("--keyframe", "9:exposure=1") to "outside the sequence",
+            listOf("--keyframe", "1:exposure=1") to "more than one --keyframe",
+            listOf("--fps", "0") to "not a frame rate",
+        )
+        for ((extra, message) in cases) {
+            val (code, text) = cli(*base, *extra.toTypedArray())
+            assertEquals(EXIT_USAGE, code, text)
+            assertTrue(message in text, "$extra: $text")
+        }
+        assertEquals(0, renders.get())
+        assertEquals(emptyList(), leftovers())
+        val (code, text) = cli(*base.copyOfRange(0, 3), "--out", "no-such-folder/x.mov")
+        assertEquals(EXIT_USAGE, code, text)
+    }
+
+    @Test fun anEngineThatIgnoresSettingsIsStoppedWithAnExplanation() {
+        obeys = false
+        val before = snapshot()
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_FAILED, code, text)
+        assertTrue("did not pass its checks" in text, text)
+        assertFalse(Files.exists(movie()))
+        assertEquals(emptyList(), leftovers())
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun reportsUnreadableFilesAndFlaggedMetadata() {
+        Files.write(source.resolve("IMG_007.ARW"), ByteArray(8))
+        val before = snapshot()
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_INCOMPLETE, code, text)
+        assertTrue("could not be read" in text)
+        assertTrue("IMG_007.ARW" in text)
+        assertTrue(Files.isRegularFile(movie()))
+        assertEquals(before, snapshot())
+    }
+}

@@ -1,0 +1,324 @@
+package io.github.brianm998.keylapse.cli
+
+import io.github.brianm998.keylapse.core.Clamp
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.Keyframe
+import io.github.brianm998.keylapse.core.KeyframeLayer
+import io.github.brianm998.keylapse.core.Keyframes
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.SettingsLayers
+import io.github.brianm998.keylapse.core.resolveFrame
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.metadata.FolderImport
+import io.github.brianm998.keylapse.metadata.ImportIssue
+import io.github.brianm998.keylapse.metadata.IssueKind
+import io.github.brianm998.keylapse.project.WorkingFolder
+import io.github.brianm998.keylapse.project.WorkingFolderException
+import io.github.brianm998.keylapse.render.ChunkPlan
+import io.github.brianm998.keylapse.render.FinalRender
+import io.github.brianm998.keylapse.render.MissingFrame
+import io.github.brianm998.keylapse.render.RenderEvent
+import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.verify.VerificationStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+
+/** Exit codes of `keylapse render`. */
+const val EXIT_OK = 0
+const val EXIT_FAILED = 1
+const val EXIT_INCOMPLETE = 3
+const val EXIT_CANCELLED = 130
+
+/**
+ * Runs one render: checks everything it can before any rendering, checks the engine version on first
+ * use, renders, and reports. It never writes to the source folder; everything it makes is in the
+ * working folder or next to the output file.
+ */
+class RenderRunner(
+    private val wiring: () -> Wiring,
+    private val out: (String) -> Unit,
+    private val err: (String) -> Unit,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    /** Returns the exit code. Cancellation is cleaned up and reported as [EXIT_CANCELLED], not rethrown. */
+    suspend fun run(request: RenderRequest): Int {
+        var runDirectory: Path? = null
+        return try {
+            execute(request) { runDirectory = it }
+        } catch (e: InputError) {
+            err("Error: ${e.message}")
+            EXIT_USAGE
+        } catch (e: WiringException) {
+            err("Error: ${e.message}")
+            EXIT_FAILED
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { runDirectory?.let(::removeRunDirectory) }
+            err("Cancelled. Nothing was written to the source folder, and the unfinished files were removed.")
+            EXIT_CANCELLED
+        } catch (e: Exception) {
+            err("Error: ${e.message ?: e.javaClass.simpleName}")
+            EXIT_FAILED
+        }
+    }
+
+    private suspend fun execute(request: RenderRequest, onRunDirectory: (Path) -> Unit): Int {
+        val source = checkFolder(request.folder)
+        val target = checkOutput(request.out, source)
+        val wiring = wiring()
+        val work = try {
+            WorkingFolder.create(request.workBase ?: wiring.defaultWorkBase, "render", source)
+        } catch (e: WorkingFolderException) {
+            throw InputError(e.message.orEmpty())
+        } catch (e: IOException) {
+            throw WiringException("Cannot make the working folder: ${e.message}")
+        }
+
+        out("Reading metadata of the raw files in $source")
+        val imported = FolderImport.import(source, wiring.metadata(work.settings))
+        val sequence = imported.sequence
+        if (sequence.size == 0) {
+            val unreadable = imported.issuesOf(IssueKind.UNREADABLE).size
+            throw InputError(
+                if (unreadable > 0) "None of the $unreadable raw files in $source could be read."
+                else "No raw files were found directly in $source.",
+            )
+        }
+        val flagged = reportIssues(imported.issues)
+        val range = (request.frames ?: FrameRangeText(1, sequence.size)).toRange(sequence.size)
+
+        val verifyDirectory = work.finals.resolve("verify")
+        val probe = wiring.engineFor(verifyDirectory)
+        val installed = when (val d = probe.detect()) {
+            is Detection.Installed -> d
+            Detection.NotInstalled -> throw WiringException("The ${probe.id} engine is not installed. Run 'keylapse doctor'.")
+            is Detection.Broken -> throw WiringException("The ${probe.id} engine does not work: ${d.reason}. Run 'keylapse doctor'.")
+        }
+        val controls = probe.controls(installed.version)
+        val plan = planSettings(request, sequence.size, controls)
+
+        val jobs = range.first.rangeTo(range.last).map { n ->
+            val settings = LinkedHashMap<String, SettingValue>()
+            val resolved = resolveFrame(plan.layers, n, plan.keys, plan.ranges)
+            plan.clamps += resolved.clamps
+            for ((id, value) in resolved.values) settings[plan.engineKeys.getValue(id)] = value
+            FrameJob(source.resolve(sequence.frame(n).fileName), n, settings)
+        }
+        if (plan.clamps.isNotEmpty()) reportClamps(plan.clamps)
+
+        val first = sequence.frame(range.first)
+        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}")
+
+        if (!checkEngine(wiring, probe, installed.version, jobs.first().source, verifyDirectory)) return EXIT_FAILED
+
+        val chunks = ChunkPlan(jobs, first.width ?: FALLBACK_WIDTH, first.height ?: FALLBACK_HEIGHT)
+        val missing = ArrayList<MissingFrame>()
+        var exit = EXIT_OK
+        var done = 0
+        val started = nanoTime()
+        var runDirectory: Path? = null
+        val finalRender = FinalRender(wiring.engineFor, wiring.encoder, wiring.disk)
+        finalRender.render(chunks, request.rate, target).flowOn(Dispatchers.IO).collect { event ->
+            when (event) {
+                is RenderEvent.Started -> {
+                    runDirectory = event.directory
+                    onRunDirectory(event.directory)
+                }
+                is RenderEvent.Retrying -> out("Retrying ${event.source.fileName}: ${event.reason}")
+                is RenderEvent.Skipped -> {
+                    missing += event.frame
+                    done++
+                    out("Frame ${event.frame.index} (${event.frame.source.fileName}) failed: ${event.frame.reason}")
+                }
+                is RenderEvent.SegmentReady -> {
+                    done += event.frames
+                    out(progress(done, jobs.size, nanoTime() - started))
+                }
+                is RenderEvent.Complete -> {
+                    if (!Files.isRegularFile(event.file, NOFOLLOW_LINKS) || Files.size(event.file) == 0L) {
+                        err("Error: the render reported success but ${event.file} is missing or empty.")
+                        exit = EXIT_FAILED
+                    } else {
+                        out("Wrote ${event.file} (${jobs.size} frames, ${Files.size(event.file)} bytes)")
+                    }
+                    runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
+                }
+                is RenderEvent.Incomplete -> {
+                    exit = EXIT_INCOMPLETE
+                    err("Incomplete: ${event.missing.size} of ${jobs.size} frames could not be rendered.")
+                    for (m in event.missing) err("  frame ${m.index} ${m.source.fileName}: ${m.reason}")
+                    if (event.file != null) {
+                        err("The video without them, which is not the finished result, is at ${event.file}")
+                        err("Nothing was written to $target.")
+                    } else {
+                        err("No frame could be rendered, so there is no video.")
+                    }
+                }
+                is RenderEvent.Failed -> {
+                    exit = EXIT_FAILED
+                    err("Error: the render failed: ${event.reason}")
+                    runDirectory?.let { err("Files kept for inspection: $it") }
+                }
+            }
+        }
+        if (exit == EXIT_OK && flagged.unreadable > 0) {
+            err("Incomplete: ${flagged.unreadable} raw files could not be read and are not in the video.")
+            exit = EXIT_INCOMPLETE
+        }
+        return exit
+    }
+
+    private class Plan(
+        val layers: SettingsLayers,
+        val keys: List<ControlKey>,
+        val ranges: Map<String, ClosedFloatingPointRange<Double>>,
+        val engineKeys: Map<String, String>,
+        val clamps: MutableList<Clamp> = mutableListOf(),
+    )
+
+    private class Flagged(val unreadable: Int)
+
+    /** Checks the keyframes against the sequence and the engine's controls, before any rendering. */
+    private fun planSettings(request: RenderRequest, frames: Int, specs: List<ControlSpec>): Plan {
+        val byName = SharedControl.entries.associate { it.name.lowercase() to specs.firstOrNull { s -> s.shared == it } }
+        val perControl = LinkedHashMap<String, MutableList<Keyframe>>()
+        for (k in request.keyframes) {
+            if (k.frame > frames) throw InputError("--keyframe at frame ${k.frame} is outside the sequence of $frames frames")
+            for ((name, value) in k.values) {
+                val spec = byName[name]
+                    ?: throw InputError("This engine has no '$name' control; it offers ${specs.joinToString { it.label.lowercase() }}")
+                if (value < spec.min || value > spec.max) {
+                    throw InputError("--keyframe at frame ${k.frame}: $name=${plain(value)} is outside the range ${plain(spec.min)} to ${plain(spec.max)} this engine accepts")
+                }
+                perControl.getOrPut(name) { mutableListOf() } += Keyframe(k.frame, SettingValue.Numeric(value))
+            }
+        }
+        val keys = ArrayList<ControlKey>()
+        val lists = ArrayList<Keyframes>()
+        val ranges = LinkedHashMap<String, ClosedFloatingPointRange<Double>>()
+        val engineKeys = LinkedHashMap<String, String>()
+        for ((name, list) in perControl) {
+            val spec = byName.getValue(name)!!
+            val key = ControlKey(name, spec.interpolation, SettingValue.Numeric(spec.default))
+            keys += key
+            try {
+                lists += Keyframes(key, list)
+            } catch (e: IllegalArgumentException) {
+                throw InputError(e.message.orEmpty())
+            }
+            ranges[name] = spec.min..spec.max
+            engineKeys[name] = spec.key
+        }
+        return Plan(SettingsLayers(keyframes = KeyframeLayer(lists)), keys, ranges, engineKeys)
+    }
+
+    /**
+     * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
+     * checks and stores the result. Returns false, after explaining, when they do not pass.
+     */
+    private suspend fun checkEngine(wiring: Wiring, engine: RawEngine, version: String, sample: Path, directory: Path): Boolean {
+        val store = VerificationStore(wiring.verificationFolder)
+        val verifier: EngineVerifier = wiring.verifier(store)
+        var record = store.lookup(engine.id, version)
+        if (record == null || !record.passed) {
+            out("Checking ${engine.id} $version for the first time: 16-bit output and working settings (four test renders)")
+            try {
+                record = withContext(Dispatchers.IO) { verifier.verify(engine, version, sample) }
+            } finally {
+                withContext(NonCancellable) { removeRunDirectory(directory) }
+            }
+        }
+        if (record.passed) return true
+        err("Error: ${engine.id} $version did not pass its checks on this machine, so no render was started.")
+        err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
+        err("  Settings check: ${record.settings}. ${record.settingsMessage}")
+        err("The result is stored; the checks run again at the next render until they pass.")
+        return false
+    }
+
+    private fun reportIssues(issues: List<ImportIssue>): Flagged {
+        val byKind = issues.groupBy { it.kind }
+        for ((kind, list) in byKind) {
+            val title = when (kind) {
+                IssueKind.UNREADABLE -> "could not be read and are left out"
+                IssueKind.MIXED_CAMERA -> "come from a different camera than most frames"
+                IssueKind.MIXED_SIZE -> "have a different size than most frames"
+                IssueKind.NO_CAPTURE_TIME -> "have no capture time and are placed last, by name"
+            }
+            err("Warning: ${list.size} files $title:")
+            for (i in list.take(MAX_LISTED)) err("  ${i.fileName}: ${i.detail}")
+            if (list.size > MAX_LISTED) err("  and ${list.size - MAX_LISTED} more")
+        }
+        return Flagged(byKind[IssueKind.UNREADABLE]?.size ?: 0)
+    }
+
+    private fun reportClamps(clamps: List<Clamp>) {
+        err("Warning: ${clamps.size} values were outside the engine's range and were clamped:")
+        for (c in clamps.take(MAX_LISTED)) err("  frame ${c.frame} ${c.control}: ${plain(c.requested)} became ${plain(c.used)}")
+        if (clamps.size > MAX_LISTED) err("  and ${clamps.size - MAX_LISTED} more")
+    }
+
+    @OptIn(ExperimentalPathApi::class)
+    private fun removeRunDirectory(directory: Path) {
+        try {
+            directory.deleteRecursively()
+        } catch (_: IOException) {
+        }
+    }
+
+    companion object {
+        private const val MAX_LISTED = 10
+        private const val FALLBACK_WIDTH = 8000
+        private const val FALLBACK_HEIGHT = 6000
+
+        fun plain(v: Double): String = if (v == Math.rint(v) && Math.abs(v) < 1e9) v.toLong().toString() else "%.3f".format(java.util.Locale.ROOT, v).trimEnd('0')
+
+        fun progress(done: Int, total: Int, elapsedNanos: Long): String {
+            val percent = if (total == 0) 100 else done * 100 / total
+            val left = if (done <= 0 || done >= total) "" else {
+                val seconds = (elapsedNanos / 1e9 / done * (total - done)).toLong()
+                ", about ${duration(seconds)} left"
+            }
+            return "Frames $done of $total ($percent%)$left"
+        }
+
+        fun duration(seconds: Long): String = when {
+            seconds >= 3600 -> "${seconds / 3600} h ${seconds % 3600 / 60} min"
+            seconds >= 60 -> "${seconds / 60} min ${seconds % 60} s"
+            else -> "$seconds s"
+        }
+
+        /** The source folder as a real path, or an error. */
+        fun checkFolder(folder: Path): Path {
+            if (!Files.isDirectory(folder)) throw InputError("The source folder does not exist or is not a folder: $folder")
+            return folder.toRealPath()
+        }
+
+        /** Refuses an output that is in the source folder, already exists or has nowhere to go. */
+        fun checkOutput(out: Path, source: Path): Path {
+            val absolute = out.toAbsolutePath()
+            val name = absolute.fileName?.toString().orEmpty()
+            if (!name.endsWith(".mov", ignoreCase = true)) throw InputError("--out must be a .mov file: $out")
+            val parent = absolute.parent
+            if (parent == null || !Files.isDirectory(parent)) throw InputError("The folder for --out does not exist: $parent")
+            val realParent = parent.toRealPath()
+            if (realParent.startsWith(source)) {
+                throw InputError("--out $out is inside the source folder $source. Keylapse never writes there; choose another folder.")
+            }
+            if (Files.exists(absolute, NOFOLLOW_LINKS)) throw InputError("--out already exists and is not replaced: $out")
+            return realParent.resolve(name)
+        }
+    }
+}
