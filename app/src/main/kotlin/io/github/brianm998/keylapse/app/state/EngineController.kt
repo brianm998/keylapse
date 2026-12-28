@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.state
 
 import io.github.brianm998.keylapse.app.Wiring
+import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.project.EngineLockStatus
 import io.github.brianm998.keylapse.project.EngineRef
@@ -128,6 +129,14 @@ class EngineController(
         }
         _status.value = next
         next
+    }
+
+    /** The controls the engine in use publishes for the installed version; empty when no engine can be used. */
+    fun controls(): List<ControlSpec> {
+        val current = _status.value
+        val option = current.option ?: return emptyList()
+        val ref = current.installed ?: return emptyList()
+        return wiring.engineFor(option, probeFolder).controls(ref.version)
     }
 
     fun refreshInBackground(): Job = scope.launch { refresh() }
