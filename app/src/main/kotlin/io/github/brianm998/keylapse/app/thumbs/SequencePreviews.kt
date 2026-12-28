@@ -54,14 +54,18 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, option: EngineO
         }
     }
 
+/** The one place the project's layers are combined; the preview jobs and the curves strip both read it. */
+internal fun Project.resolvedSettings(controls: List<ControlSpec>): List<ResolvedFrame> {
+    val layers = SettingsLayers(base, keyframes, deflicker = deflicker)
+    val keys = controls.map { ControlKey(it.cliName, it.interpolation, SettingValue.Numeric(it.default)) }
+    val ranges = controls.associate { it.cliName to (it.min..it.max) }
+    return (1..frames.size).map { resolveFrame(layers, it, keys, ranges) }
+}
+
 internal fun Project.previewJobs(controls: List<ControlSpec>): List<FrameJob> {
     val source = Path.of(sourceFolder)
-    val layers = SettingsLayers(base, keyframes, deflicker = deflicker)
     val specs = controls.associateBy { it.cliName }
-    val keys = controls.map { ControlKey(it.cliName, it.interpolation, SettingValue.Numeric(it.default)) }
-    val ranges = specs.mapValues { (_, spec) -> spec.min..spec.max }
-    return frames.mapIndexed { index, record ->
-        val resolved = resolveFrame(layers, index + 1, keys, ranges)
-        FrameJob(source.resolve(record.name), index + 1, resolved.values.mapKeys { specs.getValue(it.key).key })
+    return resolvedSettings(controls).mapIndexed { index, resolved ->
+        FrameJob(source.resolve(frames[index].name), index + 1, resolved.values.mapKeys { specs.getValue(it.key).key })
     }
 }
