@@ -5,6 +5,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EngineController
+import io.github.brianm998.keylapse.app.state.ImportState
+import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.ui.start.NativeFolderChooser
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import java.awt.Dimension
@@ -27,6 +31,11 @@ fun ApplicationScope.KeylapseWindow() {
     )
     val scope = rememberCoroutineScope()
     val app = remember { AppState(scope).apply { saved?.let { setViewMode(it.view) } } }
+    val wiring = remember { realWiring() }
+    val engines = remember { EngineController(scope, wiring, app) }
+    val session = remember { Session(scope, wiring, app, engines) }
+    val shell = remember { ShellContext(session, NativeFolderChooser, wiring.toolProblems) }
+    LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val commands = remember {
         val meta = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK
@@ -64,7 +73,16 @@ fun ApplicationScope.KeylapseWindow() {
             }
         }
         MenuBar {
-            Menu("File") { Item("Quit", onClick = ::quit) }
+            val recent by session.recent.collectAsState()
+            val busy by session.importState.collectAsState()
+            Menu("File") {
+                Item("Open Folder…", onClick = { NativeFolderChooser.choose()?.let { session.importFolder(it) } })
+                Menu("Open Recent", enabled = recent.isNotEmpty()) {
+                    recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
+                }
+                Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
+                Item("Quit", onClick = ::quit)
+            }
             commands.groupBy { it.menu }.forEach { (name, items) ->
                 Menu(name) {
                     items.forEach { Item(it.label, shortcut = it.keys, onClick = it.invoke) }
@@ -72,7 +90,7 @@ fun ApplicationScope.KeylapseWindow() {
             }
         }
         val mode by app.viewMode.collectAsState()
-        Workspace(mode, layout, app::setViewMode) { layout = it }
+        Workspace(mode, layout, app::setViewMode, { layout = it }, shell)
     }
 }
 
