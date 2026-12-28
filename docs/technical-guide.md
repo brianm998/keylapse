@@ -301,7 +301,7 @@ repeat up to 5 times:
     deflicker[i] += error[i] / gain[i]
 ```
 
-`gain` is EV of picture change per EV of slider: about 1.0 for RawTherapee and darktable, roughly 1.3 averaged over +2 EV for Adobe. Estimate it per sequence from a few frames with a small offset, clamped to 0.5 to 2. Deflicker never edits user keyframes.
+`gain` is EV of picture change per EV of slider: about 1.0 for RawTherapee and darktable, roughly 1.3 averaged over +2 EV for Adobe. **[TESTED: RawTherapee 5.13 gain 0.996 to 1.001; Adobe DNG Converter 19.1 gain 1.2 to 1.4 depending on brightness, 0.3 to 0.6 on near-clipped frames; Apple M5 Ultra, macOS 27.2; docs/results/milestone-4.md]** The tolerance of 0.01 EV RMS is kept **[TESTED: same runs; 0.0023 EV on RawTherapee in 1 pass, 0.0056 to 0.0080 EV on Adobe in 2 to 4 passes; 0.005 would have failed Adobe]**. On the first bright frames of the test sequence the RawTherapee preview does not respond steadily to exposure (exposure -0.1 brightens by 1.6 EV, +0.1 does not), so a run over them does not converge; the same run over frames 21 to 100 does in 1 pass **[TESTED: RawTherapee 5.13]**. Run `./gradlew :cli:milestone4Real` to repeat it (opt-in, needs the sequence). Estimate it per sequence from a few frames with a small offset, clamped to 0.5 to 2. Deflicker never edits user keyframes.
 
 **Holy grail.** `c[i] = log2(t[i]) + log2(ISO[i] / 100) - 2 * log2(N[i])`; `holyGrail[i] = S(c)[i] - c[i]`, where `S` smooths. Use true exposure values ("1/60" is really 1/64). Detect steps over about 0.1 EV. Treat a missing aperture as constant. Warn beyond about 2 EV.
 
