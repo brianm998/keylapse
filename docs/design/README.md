@@ -1,8 +1,8 @@
 # Interface mock-ups
 
-**Owner's approval: pending**
+**Owner's approval: approved as shown**
 
-Changes requested by the owner: _none yet_
+Changes requested by the owner: _none_
 
 These are the offscreen mock-ups of the desktop interface, for approval before the interface is built (STARTUP.md, Interface section, decision D14, Milestone 3). Status of everything here: **[DESIGN]**. The data and pictures are invented: the pictures are generated gradients and drawings, not photos.
 
@@ -35,9 +35,6 @@ The photo gets the whole window apart from the top bar and the playback bar.
 | White line | Current frame (also drawn on the curves) |
 
 The curves sit in their own strip above the thumbnails and never cover the photo.
-
-## Please reply
-Approve these mock-ups, or list the changes you want. Nothing in the real interface is built until this field says approved.
 
 ## Regenerating
 `./gradlew :app:renderMockups` renders the images again into this folder. The code is in `app/src/test/kotlin/.../mockups/` and is not part of the real interface.

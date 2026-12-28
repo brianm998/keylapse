@@ -1,0 +1,76 @@
+package io.github.brianm998.keylapse.app.ui.shell
+
+import io.github.brianm998.keylapse.app.state.ViewMode
+import io.github.brianm998.keylapse.platform.AppDirs
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.awt.Rectangle
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+enum class Area(val initial: Int, val range: IntRange) {
+    LEFT(250, 150..480),
+    RIGHT(250, 150..480),
+    CURVES(80, 48..320),
+    STRIP(86, 54..240),
+}
+
+enum class Group { Sequence, Engine, Keyframes, History, Histogram, Basic, Deflicker }
+
+@Serializable
+data class PanelLayout(
+    val sizes: Map<Area, Int> = Area.entries.associateWith { it.initial },
+    val hidden: Set<Area> = emptySet(),
+    val collapsed: Set<Group> = emptySet(),
+) {
+    init {
+        require(Area.entries.all { sizes[it] in it.range })
+    }
+
+    fun toggle(area: Area) = copy(hidden = hidden.toggle(area))
+    fun toggle(group: Group) = copy(collapsed = collapsed.toggle(group))
+    fun resize(area: Area, size: Int) = copy(sizes = sizes + (area to size.coerceIn(area.range)))
+}
+
+private fun <T> Set<T>.toggle(item: T) = if (item in this) this - item else this + item
+
+@Serializable
+data class WindowLayout(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val arrangement: PanelLayout,
+    val view: ViewMode,
+    val maximized: Boolean,
+)
+
+class LayoutStore(dirs: AppDirs) {
+    private val path = dirs.dataDir.resolve("layout.json")
+    private val json = Json { encodeDefaults = true }
+
+    /** Null requests the centred default on the current display. */
+    fun load(screens: List<Rectangle>): WindowLayout? = try {
+        json.decodeFromString<WindowLayout>(Files.readString(path)).takeIf { layout ->
+            layout.width >= 640 && layout.height >= 480 &&
+                screens.any { it.contains(layout.x, layout.y, layout.width, layout.height) }
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    fun save(layout: WindowLayout) {
+        Files.createDirectories(path.parent)
+        val temp = Files.createTempFile(path.parent, "layout-", ".tmp")
+        try {
+            Files.writeString(temp, json.encodeToString(layout))
+            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+}

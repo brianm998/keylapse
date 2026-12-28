@@ -12,6 +12,9 @@ object KeylapseColors {
     val Border = Color(0xFF1E1E1E)
     val Text = Color(0xFFD8D8D8)
     val TextDim = Color(0xFF9A9A9A)
+    val Canvas = Color(0xFF1A1A1A)
+    val Selected = Color(0xFF4A4A4A)
+    val Graph = Color(0xFF242424)
 }
 
 val KeylapseColorScheme = darkColorScheme(
