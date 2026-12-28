@@ -55,17 +55,19 @@ If you need to quit, choose **Stop and quit**. Keylapse keeps finished chunks. R
 
 ## Find your files and manage disk space
 
-Edits are saved automatically in `sequence.keylapse.json` inside the sequence’s working folder. Reopen that file by dropping it on Keylapse or use **Open Recent**. Back up the project file with your originals before clearing system caches. Importing the folder again can replace the project.
+Edits are saved automatically in `sequence.keylapse.json`, in a folder for each sequence under **Projects** below. Open the photo folder again, or use **Open Recent**, to continue where you left off. Clearing system caches doesn’t remove your edits. Projects saved in the cache by earlier versions move here when you open them. When you back up the project file, keep the copy outside the photo folder.
 
-| System | Working folders | Preferences, recent projects and checks |
-| --- | --- | --- |
-| macOS | `~/Library/Caches/Keylapse` | `~/Library/Application Support/Keylapse` |
-| Linux | `~/.cache/keylapse` | `~/.local/share/keylapse` |
-| Windows | `%LOCALAPPDATA%\Keylapse\Cache` | `%APPDATA%\Keylapse` |
+Photos added to the folder later are reported but don’t join the saved project. To start over with every photo, quit Keylapse, move that sequence’s project file somewhere else, then open the folder again. This starts without your edits.
+
+| System | Working folders | Projects | Preferences, recent projects and checks |
+| --- | --- | --- | --- |
+| macOS | `~/Library/Caches/Keylapse` | `~/Library/Application Support/Keylapse/projects` | `~/Library/Application Support/Keylapse` |
+| Linux | `~/.cache/keylapse` | `~/.local/share/keylapse/projects` | `~/.local/share/keylapse` |
+| Windows | `%LOCALAPPDATA%\Keylapse\Cache` | `%APPDATA%\Keylapse\projects` | `%APPDATA%\Keylapse` |
 
 Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has separate preview storage targets of 8 GiB for playback, 4 GiB for browsing and 256 MiB for thumbnails. Older previews are removed as space is needed. Files in use may take the cache over its target. Temporary finals and saved video segments need extra space.
 
-To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports and keep the project file for your edits. Your finished movie goes to the destination you chose.
+To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports. Your finished movie goes to the destination you chose.
 
 ## Common problems
 

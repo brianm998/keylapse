@@ -70,6 +70,7 @@ sealed interface FrameResult {
 - Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
 - Implemented in the `project` module: `ProjectFile` (schema version 4, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 4), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
+- Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
 ## 3. RawTherapee

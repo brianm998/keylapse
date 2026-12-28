@@ -118,7 +118,9 @@ class Session(
     }
 
     /** The folder for the engine's test renders of the open project. */
-    fun checkFolder(): Path? = app.sequence.value?.file?.toAbsolutePath()?.parent?.resolve("finals")?.resolve("verify")
+    fun checkFolder(): Path? = app.sequence.value?.project?.let {
+        wiring.workBase.toAbsolutePath().resolve(workName(Path.of(it.sourceFolder))).resolve("finals").resolve("verify")
+    }
 
     /** Runs the engine's bit-depth check on the first frame of the open sequence, in the background. */
     fun runEngineCheck(): Job? {
@@ -146,6 +148,7 @@ class Session(
         if (_importState.value is ImportState.Failed || _importState.value is ImportState.Cancelled) _importState.value = ImportState.Idle
     }
 
+    /** Opens [folder]. If it has a saved project, that project is opened with its edits; otherwise a new one is made. */
     fun importFolder(folder: Path): Job = start { importNow(folder) }
 
     fun openProject(file: Path): Job = start { openNow(file) }
@@ -176,6 +179,9 @@ class Session(
 
     private suspend fun importNow(folder: Path) {
         if (!Files.isDirectory(folder)) throw Failure("$folder is not a folder.")
+        val file = projectFile(wiring.projectBase, workName(folder))
+        // Anything at either place may hold the user's edits, so it is opened or refused, never replaced.
+        listOf(file, projectFile(wiring.workBase, workName(folder))).firstOrNull { Files.exists(it) }?.let { return openNow(it) }
         val files = try {
             FolderImport.listRaws(folder)
         } catch (e: IOException) {
@@ -190,6 +196,7 @@ class Session(
             (engine.problem ?: "No engine is available.") + " See the list of missing programs for where to get them.",
         )
         val work = try {
+            WorkingFolder.requireOutside(file.parent, folder)
             WorkingFolder.create(wiring.workBase, workName(folder), folder)
         } catch (e: WorkingFolderException) {
             throw Failure(e.message.orEmpty())
@@ -207,11 +214,10 @@ class Session(
         val onDisk = FrameDiff.scan(folder) { FolderImport.isSupportedRaw(it.fileName.toString()) }.associateBy { it.name }
         val frames = sequence.frames.mapNotNull { onDisk[it.fileName] }
         val project = Project(sourceFolder = folder.toAbsolutePath().toString(), frames = frames, engine = ref)
-        val file = work.root.resolve(PROJECT_FILE)
         try {
             ProjectFile.save(file, project)
         } catch (e: IOException) {
-            throw Failure("The project could not be saved in ${work.root}: ${e.message}")
+            throw Failure("The project could not be saved in ${file.parent}: ${e.message}")
         }
         currentCoroutineContext().ensureActive()
         _sourceReport.value = null
@@ -222,14 +228,14 @@ class Session(
         _importState.value = ImportState.Finished(frames.size)
     }
 
-    private suspend fun openNow(file: Path) {
-        val project = try {
-            ProjectFile.load(file)
-        } catch (e: ProjectFormatException) {
-            throw Failure("${file.fileName} cannot be opened: ${e.message}")
-        } catch (e: IOException) {
-            throw Failure("${file.fileName} cannot be read: ${e.message}")
+    private suspend fun openNow(chosen: Path) {
+        // The chosen project may be the open one, so its latest edits must be on disk before it is read.
+        app.save()
+        (app.saveStatus.value as? SaveStatus.Failed)?.let {
+            throw Failure("The open project has edits that could not be saved, so nothing else was opened: ${it.message}")
         }
+        val file = outOfCache(chosen)
+        val project = load(file)
         val folder = Path.of(project.sourceFolder)
         val folderThere = Files.isDirectory(folder)
         _details.value = null
@@ -245,8 +251,14 @@ class Session(
         }
         val diff = FrameDiff.compare(project, folder) { FolderImport.isSupportedRaw(it.fileName.toString()) }
         val wanted = FolderImport.listRaws(folder)
-        val work = file.toAbsolutePath().parent
-        val source = wiring.metadata(work.resolve("settings"))
+        val work = try {
+            WorkingFolder.create(wiring.workBase, workName(folder), folder)
+        } catch (e: WorkingFolderException) {
+            throw Failure(e.message.orEmpty())
+        } catch (e: IOException) {
+            throw Failure("The working folder cannot be made: ${e.message}")
+        }
+        val source = wiring.metadata(work.settings)
         val records = readAll(wanted, source, "Reading photo information")
         val imported = FolderImport.assemble(wanted.map { it.fileName.toString() }, records)
         val unreadable = imported.issuesOf(IssueKind.UNREADABLE).map { it.fileName }.toSet()
@@ -258,6 +270,44 @@ class Session(
             added = diff.added.map { it.name }.filter { it !in unreadable },
         )
         _importState.value = ImportState.Finished(project.frames.size)
+    }
+
+    private fun load(file: Path): Project = try {
+        ProjectFile.load(file)
+    } catch (e: ProjectFormatException) {
+        throw Failure("The project $file cannot be opened: ${e.message}")
+    } catch (e: IOException) {
+        throw Failure("The project $file cannot be read: ${e.message}")
+    }
+
+    /**
+     * Projects used to be saved in the cache. Moves such a [file] to the projects folder and returns its new place;
+     * any other file is returned as it is. The old file goes only once the new one has been read back.
+     */
+    private fun outOfCache(file: Path): Path {
+        val old = file.toAbsolutePath().normalize()
+        val name = old.parent?.fileName?.toString() ?: return file
+        if (old != projectFile(wiring.workBase, name)) return file
+        val target = projectFile(wiring.projectBase, name)
+        if (Files.exists(target)) return target
+        val project = load(old)
+        try {
+            val source = Path.of(project.sourceFolder)
+            if (Files.isDirectory(source)) WorkingFolder.requireOutside(target.parent, source)
+            ProjectFile.save(target, project)
+        } catch (e: WorkingFolderException) {
+            throw Failure(e.message.orEmpty())
+        } catch (e: IOException) {
+            throw Failure("The project could not be moved to ${target.parent}: ${e.message}")
+        }
+        if (ProjectFile.encode(load(target)) == ProjectFile.encode(project)) {
+            try {
+                Files.deleteIfExists(old)
+            } catch (_: IOException) {
+                // The new copy is used from now on; a leftover does no harm.
+            }
+        }
+        return target
     }
 
     private suspend fun readAll(files: List<Path>, source: MetadataSource, what: String): List<ExifRecord> {
@@ -283,6 +333,8 @@ class Session(
 
     companion object {
         const val PROJECT_FILE = "sequence.keylapse.json"
+
+        private fun projectFile(base: Path, name: String): Path = base.toAbsolutePath().normalize().resolve(name).resolve(PROJECT_FILE)
 
         /** A folder name for the working folder: the source folder's name and a short code of its full path. */
         fun workName(folder: Path): String {

@@ -88,6 +88,9 @@ class AppState(
         _playback.value = PlaybackState.STOPPED
     }
 
+    /** Saves unsaved edits now and leaves the sequence open. */
+    fun save() = synchronized(lock) { saver.flush() }
+
     /** Saves unsaved edits. Call on closing. */
     fun close() = synchronized(lock) { deflicker.cancel(); saver.flush() }
 
