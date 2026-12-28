@@ -69,6 +69,7 @@ sealed interface FrameResult {
 - Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, engine ID and version, layers, preview and export settings. Save atomically.
 - Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
+- Implemented in the `project` module: `ProjectFile` (schema version 2, atomic save via temp file and rename, newer versions refused), `Migration` (version 1 to 2), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
 ## 3. RawTherapee
