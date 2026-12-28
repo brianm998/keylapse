@@ -31,22 +31,25 @@ class FakeAppLookup(
     }
 }
 
+/** An absolute path on every system. On Windows a path with no drive letter is not absolute, and [AdobeApps] looks up absolute ones. */
+private fun abs(path: String): Path = Path.of(path).toAbsolutePath()
+
 class AdobeAppsTest {
-    private val dng1 = Path.of("/Applications/Adobe DNG Converter.app")
-    private val dng2 = Path.of("/Other/Adobe DNG Converter.app")
-    private val ps = Path.of("/Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app")
-    private val psPlugin = Path.of("/Applications/Adobe Photoshop 2025/Plug-ins/File Formats/Camera Raw.plugin/Contents/Info.plist")
+    private val dng1 = abs("/Applications/Adobe DNG Converter.app")
+    private val dng2 = abs("/Other/Adobe DNG Converter.app")
+    private val ps = abs("/Applications/Adobe Photoshop 2025/Adobe Photoshop 2025.app")
+    private val psPlugin = abs("/Applications/Adobe Photoshop 2025/Plug-ins/File Formats/Camera Raw.plugin/Contents/Info.plist")
 
     private fun app(id: String, v: String) = mapOf("CFBundleIdentifier" to id, "CFBundleShortVersionString" to v)
     private fun i(p: Path) = FakeAppLookup.info(p)
 
     @Test fun spotlightThenApplicationsThenUserPathAllReturnedNewestFirst() {
-        val user = Path.of("/Users/x/Adobe")
+        val user = abs("/Users/x/Adobe")
         val lookup = FakeAppLookup(
             plists = mapOf(i(dng1) to app("com.adobe.DNGConverter", "16.4"), i(dng2) to app("com.adobe.DNGConverter", "9.0"),
-                i(Path.of("/Users/x/Adobe/D.app")) to app("com.adobe.DNGConverter", "17.1")),
+                i(abs("/Users/x/Adobe/D.app")) to app("com.adobe.DNGConverter", "17.1")),
             spotlight = listOf(dng2), usual = listOf(dng1, dng2),
-            folders = mapOf(user to listOf(Path.of("/Users/x/Adobe/D.app"))),
+            folders = mapOf(user to listOf(abs("/Users/x/Adobe/D.app"))),
         )
         val r = assertIs<AdobeLookupResult.Found>(AdobeApps.find(AdobeProgram.DNG_CONVERTER, lookup, userPath = user))
         assertEquals(listOf("17.1", "16.4", "9.0"), r.installs.map { it.version })
