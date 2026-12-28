@@ -36,6 +36,25 @@ compose.desktop {
             packageVersion = "1.0.0"
             modules("java.sql", "jdk.unsupported", "java.management")
             appResourcesRootDir.set(rootProject.layout.buildDirectory.dir("native-tools/resources"))
+            macOS {
+                bundleID = "io.github.brianm998.keylapse"
+                minimumSystemVersion = "14.0"
+                iconFile.set(rootProject.layout.projectDirectory.file("packaging/macos/keylapse.icns"))
+                entitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                infoPlist {
+                    extraKeysRawXml = rootProject.layout.projectDirectory.file("packaging/macos/Info-extra.xml").asFile.readText()
+                }
+                // Credentials come from the environment and the keychain only. Without an identity the build stays unsigned.
+                val identity = System.getenv("KEYLAPSE_SIGN_IDENTITY")
+                if (!identity.isNullOrBlank()) {
+                    signing {
+                        sign.set(true)
+                        this.identity.set(identity)
+                        System.getenv("KEYLAPSE_SIGN_KEYCHAIN")?.takeIf { it.isNotBlank() }?.let { keychain.set(it) }
+                    }
+                }
+            }
         }
         mainClass = "io.github.brianm998.keylapse.app.MainKt"
     }
