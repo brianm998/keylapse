@@ -33,7 +33,7 @@ private class StepClock(var millis: Long = 0) : Clock() {
 @OptIn(ExperimentalCoroutinesApi::class)
 class RightPanelTest {
     // An engine that does not exist, with controls no real engine has.
-    private val glow = ControlSpec("Glo", null, "Glow", 0.0, 10.0, 2.0, 0.5, InterpolationKind.LINEAR, group = "Light")
+    private val glow = ControlSpec("glow", null, "Glow", 0.0, 10.0, 2.0, 0.5, InterpolationKind.LINEAR, group = "Light")
     private val haze = ControlSpec("Haz", null, "Haze", -1.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR, group = "Light")
     private val warmth = ControlSpec("War", null, "Warmth", 1000.0, 9000.0, 5000.0, 100.0, InterpolationKind.MIRED, group = "Colour")
     private val plain = ControlSpec("Pla", null, "Plain", 0.0, 1.0, 0.5, 0.1, InterpolationKind.LINEAR)
@@ -76,7 +76,7 @@ class RightPanelTest {
         assertTrue(s.isKeyframe)
         assertEquals(4.0, s.value)
         app.execute(app.model(5).setValue(glow, 6.0))
-        assertEquals(listOf(5), app.sequence.value!!.project.keyframes.byControl["Glo"]!!.frames.map { it.frame })
+        assertEquals(listOf(5), app.sequence.value!!.project.keyframes.byControl["glow"]!!.frames.map { it.frame })
         assertEquals(6.0, app.model(5).state(glow).value)
         app.execute(app.model(15).setValue(glow, 2.0))
         assertTrue(app.model(15).state(glow).isKeyframe)
@@ -90,7 +90,7 @@ class RightPanelTest {
         app.execute(app.model(15).toggleKeyframe(glow))
         assertFalse(app.model(15).state(glow).isKeyframe)
         app.execute(app.model(5).toggleKeyframe(glow))
-        assertNull(app.sequence.value!!.project.keyframes.byControl["Glo"])
+        assertNull(app.sequence.value!!.project.keyframes.byControl["glow"])
         assertEquals(2.0, app.model(5).state(glow).value)
     }
 
