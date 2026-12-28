@@ -5,3 +5,7 @@ plugins {
 dependencies {
     implementation(project(":engine-api"))
 }
+
+dependencies {
+    testImplementation(testFixtures(project(":engine-api")))
+}
