@@ -40,11 +40,4 @@ fi
 
 export JAVA_HOME="$found"
 echo "Using JDK: $JAVA_HOME"
-# The wrapper is added with the first module; until then use the installed Gradle.
-if [ -x ./gradlew ]; then
-    exec ./gradlew check "$@"
-elif command -v gradle >/dev/null; then
-    exec gradle check "$@"
-fi
-echo "No Gradle wrapper and no installed Gradle found. Install Gradle first." >&2
-exit 1
+exec ./gradlew check "$@"

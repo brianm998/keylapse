@@ -24,7 +24,7 @@ Install RawTherapee from [rawtherapee.com](https://www.rawtherapee.com/downloads
 ./scripts/test.sh
 ```
 
-On Windows, run it from Git Bash. The script finds a JDK 21, then runs Gradle's `check` task. Until the Gradle wrapper is added with the first module, it needs Gradle installed. Set `KEYLAPSE_JAVA_HOME` to choose a specific JDK.
+On Windows, run it from Git Bash. The script finds a JDK 21, then runs Gradle's `check` task. It uses the committed Gradle wrapper, so no Gradle install is needed. Set `KEYLAPSE_JAVA_HOME` to choose a specific JDK.
 
 Tests on real raws need `KEYLAPSE_TEST_SEQUENCE` set to a folder of raw frames. Don't commit raw photos: their metadata can reveal locations and serial numbers.
 
