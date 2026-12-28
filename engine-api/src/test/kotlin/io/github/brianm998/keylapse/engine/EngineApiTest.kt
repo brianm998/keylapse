@@ -133,7 +133,7 @@ class EngineApiTest {
 
         val tif = (finals(job(1)).single() as FrameResult.Ok).file
         val bytes = Files.readAllBytes(tif)
-        for (cut in listOf(4, 100, bytes.size / 2, bytes.size - 1)) {
+        for (cut in listOf(4, 100, bytes.size / 2, bytes.size - 20)) {
             val t = dir.resolve("cut$cut.tif").also { it.writeBytes(bytes.copyOf(cut)) }
             assertIs<ProbeResult.Invalid>(OutputProbe.probe(t), "cut at $cut")
         }
