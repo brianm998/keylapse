@@ -81,6 +81,8 @@ class PreviewQueue(
         scope.launch {
             for (ignored in wake) {
                 while (isActive) {
+                    // Publish the job together with its members. A concurrent edit can
+                    // otherwise cancel an uninitialised job or substitute newer inputs.
                     val batch = synchronized(lock) { nextBatch()?.also { prepareBatch(it) } } ?: break
                     batch.job.start()
                 }
@@ -173,7 +175,7 @@ class PreviewQueue(
     }
 
     private fun prepareBatch(batch: Batch) {
-        val jobs = batch.members.keys.sorted().mapNotNull { entries[it]?.job }
+        val jobs = batch.members.keys.sorted().map { entries.getValue(it).job }
         batch.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val seen = HashSet<Int>()
