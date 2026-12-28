@@ -244,7 +244,7 @@ app.displayDialogs = old;
 
 Photoshop follows settings embedded in a DNG **[TESTED]**. Whether DNG Converter rebuilds the preview after embedded XMP changes, and whether a sidecar beside a DNG is used, are **[UNTESTED]**. Likely approach: copy the DNG, embed XMP with ExifTool, then render.
 
-The DNG Converter licence has **not** been read (`LEGAL-1`). Until then: don't bundle it, link to Adobe's download page, and don't imply endorsement.
+The DNG Converter licence has been read and summarised in [docs/legal/dng-converter.md](legal/dng-converter.md) (`LEGAL-1`). The owner's decision on it is **pending**. Until it is made: don't bundle it, link to Adobe's download page, and don't imply endorsement.
 
 ## 5. Later engines
 
