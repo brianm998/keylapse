@@ -1,0 +1,141 @@
+package io.github.brianm998.keylapse.engine.rawtherapee
+
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.SettingValue.Numeric
+import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.platform.*
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
+import kotlin.io.path.extension
+import kotlin.test.*
+
+class RawTherapeeEngineTest {
+    @TempDir lateinit var dir: Path
+    private val source get() = dir.resolve("original photos")
+    private val work get() = dir.resolve("work space")
+    private val java = Path.of(ProcessHandle.current().info().command().orElseThrow())
+
+    private fun engine(
+        banner: String = "RawTherapee, version 5.13",
+        root: Path = work,
+        installed: Boolean = true,
+    ): RawTherapeeEngine {
+        val host = Platform.current()
+        val locator = object : ToolLocator by host.tools {
+            override fun executableNames(tool: Tool) = emptyList<String>()
+        }
+        val platform = Platform(host.os, locator, host.appDirs, host.cloner, host.diskSpace)
+        val command = listOf(java.toString(), "-cp", System.getProperty("keylapse.test.classpath"), FakeRawTherapee::class.java.name, banner)
+        return RawTherapeeEngine(root, if (installed) java else null, platform, { command }, 2)
+    }
+
+    private fun jobs(vararg modes: String): List<FrameJob> {
+        Files.createDirectories(source)
+        return modes.mapIndexed { i, mode ->
+            val raw = Files.writeString(source.resolve("input $i.ARW"), mode)
+            val settings = if (mode == "warm") mapOf("Temperature" to Numeric(8000.0)) else emptyMap()
+            FrameJob(raw, i + 10, settings)
+        }
+    }
+
+    @Test fun detection() = runBlocking {
+        assertEquals(Detection.NotInstalled, engine(installed = false).detect())
+        assertTrue(assertIs<Detection.Broken>(engine("unrelated 2.0").detect()).reason.isNotBlank())
+        assertEquals(Detection.Installed("5.13", java), engine().detect())
+    }
+
+    @Test fun controlsAndProfiles() {
+        val controls = engine().controls("5.13").associateBy { it.key }
+        assertEquals(InterpolationKind.LINEAR, controls.getValue("Compensation").interpolation)
+        assertEquals(InterpolationKind.MIRED, controls.getValue("Temperature").interpolation)
+        assertEquals(1.0, controls.getValue("Green").default)
+        val camera = Pp3Writer.write("5.10", emptyMap(), null)
+        assertContains(camera, "Version=349")
+        assertContains(camera, "Setting=Camera")
+        assertFalse("Temperature=" in camera || "[Resize]" in camera)
+        val old = Locale.getDefault(Locale.Category.FORMAT)
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY)
+            val values = mapOf("Compensation" to Numeric(-0.75), "Temperature" to Numeric(4000.6), "Green" to Numeric(1.05))
+            val profile = Pp3Writer.write("5.13.1", values, 640)
+            for (line in listOf("Version=353", "Compensation=-0.75", "Temperature=4001", "Green=1.05",
+                "Setting=Custom", "OutputProfile=RTv4_sRGB", "Width=640", "Height=640")) {
+                assertContains(profile.lines(), line)
+            }
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, old)
+        }
+    }
+
+    @Test fun batchesAndPartialFailures() = runBlocking {
+        val jobs = jobs("normal", "warm", "different", "missing", "garbage", "jpeg", "normal", "short")
+        val original = Files.writeString(source.resolve("input 0.ARW.pp3"), "keep")
+        val results = engine().renderFinals(jobs).toList()
+        assertEquals(jobs.map { it.index }, results.map { it.index })
+        assertEquals(listOf(10, 11, 16), results.filterIsInstance<FrameResult.Ok>().map { it.index }, results.toString())
+        for (ok in results.filterIsInstance<FrameResult.Ok>()) {
+            assertFalse(ok.bitsVerified)
+            assertEquals(16, TiffReader.readInfo(ok.file).bitsPerSample)
+        }
+        assertEquals("keep", Files.readString(original))
+        assertEquals("normal", Files.readString(jobs.first().source))
+        Files.list(source).use { assertEquals(9L, it.count()) }
+        Files.walk(work).use { assertFalse(it.anyMatch { path -> path.extension in setOf("ARW", "pp3") }) }
+    }
+
+    @Test fun previewLimitAndOpenProbe() = runBlocking {
+        val jobs = jobs("normal", "oversized", "missing")
+        val engine = engine()
+        val results = engine.renderPreviews(jobs, 100).toList()
+        val ok = assertIs<FrameResult.Ok>(results.first())
+        assertEquals(ProbeResult.Ok(ImageInfo(ImageFormat.JPEG, 50, 100, 8, 3)), OutputProbe.probe(ok.file))
+        assertTrue(results.drop(1).all { it is FrameResult.Failed })
+        assertEquals(OpenResult.Ok, engine.canOpen(jobs.first().source))
+        assertTrue(engine.canOpen(jobs.last().source) is OpenResult.Unsupported)
+    }
+
+    @Test fun refusesWorkUnderSourceBeforeCreatingAnything() = runBlocking {
+        val jobs = jobs("normal")
+        val unsafe = source.resolve("new")
+        assertTrue(engine(root = unsafe).renderFinals(jobs).toList().single() is FrameResult.Failed)
+        assertFalse(Files.exists(unsafe))
+    }
+
+    @Test fun refusesWorkThroughSourceAlias() = runBlocking {
+        val jobs = jobs("normal")
+        val alias = dir.resolve("alias")
+        try {
+            Files.createSymbolicLink(alias, source)
+        } catch (e: java.io.IOException) {
+            assumeTrue(false, "Cannot create symlinks on this host")
+        }
+        assertTrue(engine(root = alias.resolve("new")).renderFinals(jobs).toList().single() is FrameResult.Failed)
+        assertFalse(Files.exists(source.resolve("new")))
+    }
+
+    @Test fun realRawTherapee() = runBlocking {
+        val folder = System.getenv("KEYLAPSE_TEST_SEQUENCE")
+        assumeTrue(!folder.isNullOrBlank(), "KEYLAPSE_TEST_SEQUENCE is not set")
+        val engine = RawTherapeeEngine(work)
+        val detection = engine.detect()
+        assumeTrue(detection !is Detection.NotInstalled, "RawTherapee is not installed")
+        assertIs<Detection.Installed>(detection)
+        val raw = Files.list(Path.of(folder)).use { files ->
+            files.filter { it.extension.lowercase() in setOf("arw", "nef", "cr2", "cr3", "raf", "dng", "rw2", "orf") }
+                .findFirst().orElseThrow()
+        }
+        val jobs = listOf(FrameJob(raw, 0, emptyMap()))
+        val preview = assertIs<FrameResult.Ok>(engine.renderPreviews(jobs, 640).toList().single())
+        val final = assertIs<FrameResult.Ok>(engine.renderFinals(jobs).toList().single())
+        val small = assertIs<ProbeResult.Ok>(OutputProbe.probe(preview.file)).info
+        val large = TiffReader.readInfo(final.file)
+        assertTrue(maxOf(small.width, small.height) <= 640)
+        assertTrue(large.width > small.width && large.height > small.height)
+        assertFalse(final.bitsVerified)
+    }
+}
