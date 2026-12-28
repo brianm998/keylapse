@@ -1,0 +1,339 @@
+name: Package
+
+# Builds the Linux (.deb and portable archive) and Windows (.msi) packages, installs each on a clean runner and tries
+# it. Runs on version tags and by hand, never on an ordinary push. Nothing here publishes anything: the packages and
+# their SHA-256 checksums are kept as workflow artifacts. They are verification builds, not releases: see
+# docs/decisions/4160-bundled-tools.md for what a public release needs besides these jobs.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version, MAJOR.MINOR.PATCH (tag runs use the tag without its v)'
+        default: '1.0.0'
+
+permissions:
+  contents: read
+
+env:
+  KEYLAPSE_PYTHON: python
+
+jobs:
+  linux-package:
+    name: Build Linux packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Pinned to commit SHAs (checkout v4.2.2, setup-java v4.7.1, setup-python v5.6.0, upload-artifact v4.6.2).
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Work out the version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; else version="$INPUT_VERSION"; fi
+          if ! printf '%s' "$version" | grep -Eq '^[1-9][0-9]*\.[0-9]+\.[0-9]+$'; then
+            echo "The version must be MAJOR.MINOR.PATCH (for example 1.2.0), not '$version'." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install build tools
+        run: sudo apt-get install -y ninja-build pkg-config perl fakeroot dpkg-dev
+      - name: Build the app image and the deb
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -B packaging/test_bundle.py
+          ./gradlew -Pkeylapse.version="$VERSION" :app:createDistributable :app:packageDeb
+      - name: Add the keylapse command, fix modes, make the portable archive and checksums
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          deb=$(ls app/build/compose/binaries/main/deb/*.deb)
+          python -B packaging/finish_linux.py "$deb" app/build/compose/binaries/main/app/Keylapse dist "$VERSION"
+          python -B packaging/checksums.py write dist
+          dpkg-deb --info dist/*.deb
+      - name: Build the test-only fake RawTherapee
+        run: |
+          mkdir -p test-only
+          gcc -O2 -Wall -o test-only/rawtherapee-cli packaging/test-support/fake-rawtherapee.c -lm
+      - name: Keep the packages and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keylapse-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep the test-only fake engine apart from the packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: test-only-fake-engine-linux
+          path: test-only/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain native sources and build recipes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-sources-linux
+          path: build/native-tools/sources
+          if-no-files-found: error
+          retention-days: 30
+
+  linux-install:
+    name: Install and try on a clean Linux runner
+    needs: linux-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Fetch the packages and the fake engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n keylapse-linux-x86_64 -D "$RUNNER_TEMP/dist"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n test-only-fake-engine-linux -D "$RUNNER_TEMP/fake"
+          chmod +x "$RUNNER_TEMP/fake/rawtherapee-cli"
+          python -B packaging/checksums.py check "$RUNNER_TEMP/dist"
+      - name: Install the deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+          test -x /usr/bin/keylapse
+          test -x /opt/keylapse/bin/Keylapse
+          test -f /opt/keylapse/lib/app/resources/THIRD-PARTY-NOTICES.md
+          # The fake engine is not part of the package.
+          test -z "$(find /opt/keylapse -name 'rawtherapee-cli*')"
+      - name: Doctor and render with the installed deb
+        run: python -B packaging/package_check.py /usr/bin/keylapse --fake-dir "$RUNNER_TEMP/fake" --work "$RUNNER_TEMP/report-deb"
+      - name: Uninstall the deb and check user files stay
+        run: |
+          sudo apt-get remove -y keylapse
+          test ! -e /usr/bin/keylapse
+          test ! -e /opt/keylapse/bin/Keylapse
+          test -f "$(cat "$RUNNER_TEMP/report-deb/kept-file.txt")"
+      - name: Doctor and render with the portable archive
+        run: |
+          mkdir "$RUNNER_TEMP/portable"
+          tar -xzf "$RUNNER_TEMP"/dist/*.tar.gz -C "$RUNNER_TEMP/portable"
+          command=$(ls "$RUNNER_TEMP"/portable/*/bin/keylapse)
+          test -x "$RUNNER_TEMP"/portable/*/bin/Keylapse
+          python -B packaging/package_check.py "$command" --fake-dir "$RUNNER_TEMP/fake" --work "$RUNNER_TEMP/report-portable"
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-install-reports
+          path: |
+            ${{ runner.temp }}/report-deb/*.txt
+            ${{ runner.temp }}/report-portable/*.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+  linux-rawtherapee:
+    name: RawTherapee renders a synthetic DNG (not blocking)
+    needs: linux-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install RawTherapee from the distribution
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rawtherapee
+          apt-cache policy rawtherapee | head -3
+      - name: Render one synthetic DNG and record the result
+        run: |
+          set +e
+          python -B packaging/rawtherapee_dng.py "$RUNNER_TEMP/rt" "$RUNNER_TEMP/rawtherapee-dng.md"
+          status=$?
+          cat "$RUNNER_TEMP/rawtherapee-dng.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rawtherapee-dng-result
+          path: ${{ runner.temp }}/rawtherapee-dng.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+  windows-package:
+    name: Build Windows package
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Work out the version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; else version="$INPUT_VERSION"; fi
+          if ! printf '%s' "$version" | grep -Eq '^[1-9][0-9]*\.[0-9]+\.[0-9]+$'; then
+            echo "The version must be MAJOR.MINOR.PATCH (for example 1.2.0), not '$version'." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install MinGW-w64 build tools
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make diffutils mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
+          "C:\msys64\usr\bin" >> $env:GITHUB_PATH
+          "MSYSTEM=MINGW64" >> $env:GITHUB_ENV
+          # jpackage looks for the WiX 3 tools that the runner image carries.
+          if ($env:WIX) { Join-Path $env:WIX "bin" >> $env:GITHUB_PATH }
+      - name: Build the app image and the msi
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -B packaging/test_bundle.py
+          ./gradlew -Pkeylapse.version="$VERSION" :app:packageMsi
+      - name: Collect the msi and write checksums
+        run: |
+          mkdir dist
+          cp app/build/compose/binaries/main/msi/*.msi dist/
+          python -B packaging/checksums.py write dist
+      - name: Build the test-only fake RawTherapee
+        run: |
+          mkdir test-only
+          gcc -O2 -Wall -static -o test-only/rawtherapee-cli.exe packaging/test-support/fake-rawtherapee.c -lm
+      - name: Keep the package and checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: keylapse-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep the test-only fake engine apart from the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: test-only-fake-engine-windows
+          path: test-only/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain native sources and build recipes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-sources-windows
+          path: build/native-tools/sources
+          if-no-files-found: error
+          retention-days: 30
+
+  windows-install:
+    name: Install and try on a clean Windows runner
+    needs: windows-package
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Fetch the package and the fake engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY -n keylapse-windows-x86_64 -D "$env:RUNNER_TEMP\dist"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY -n test-only-fake-engine-windows -D "$env:RUNNER_TEMP\fake"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B packaging/checksums.py check "$env:RUNNER_TEMP\dist"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install the msi
+        run: |
+          $msi = (Get-ChildItem "$env:RUNNER_TEMP\dist\*.msi").FullName
+          $run = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart /l*v `"$env:RUNNER_TEMP\install.log`"" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; exit $run.ExitCode }
+          $app = "C:\Program Files\Keylapse"
+          foreach ($file in "Keylapse.exe", "app\resources\cli\keylapse.cmd", "app\resources\THIRD-PARTY-NOTICES.md", "runtime\bin\java.exe") {
+            if (-not (Test-Path "$app\$file")) { throw "Missing after install: $file" }
+          }
+          # The fake engine is not part of the package.
+          if (Get-ChildItem $app -Recurse -Filter "rawtherapee-cli*") { throw "The fake engine is inside the package" }
+      - name: Doctor and render with the installed package
+        run: |
+          python -B packaging/package_check.py "C:\Program Files\Keylapse\app\resources\cli\keylapse.cmd" --fake-dir "$env:RUNNER_TEMP\fake" --work "$env:RUNNER_TEMP\report"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Uninstall the msi and check user files stay
+        run: |
+          $msi = (Get-ChildItem "$env:RUNNER_TEMP\dist\*.msi").FullName
+          $run = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart /l*v `"$env:RUNNER_TEMP\uninstall.log`"" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\uninstall.log" -Tail 60; exit $run.ExitCode }
+          if (Test-Path "C:\Program Files\Keylapse\Keylapse.exe") { throw "The app is still installed" }
+          $kept = (Get-Content "$env:RUNNER_TEMP\report\kept-file.txt").Trim()
+          if (-not (Test-Path -LiteralPath $kept)) { throw "Uninstalling removed a user file: $kept" }
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-install-reports
+          path: |
+            ${{ runner.temp }}/report/*.txt
+            ${{ runner.temp }}/install.log
+            ${{ runner.temp }}/uninstall.log
+          if-no-files-found: ignore
+          retention-days: 30

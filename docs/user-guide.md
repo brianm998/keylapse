@@ -2,12 +2,24 @@
 
 Start with a folder of raw photos in capture order. **Keylapse never changes the source folder.** Keep the originals available even after importing. Keylapse reads them again to make the video.
 
+## Install Keylapse
+
+[DESIGN] Installers are built by the **Package** workflow in GitHub Actions and kept as workflow artifacts with a `SHA256SUMS` file. Nothing is published automatically. Each package carries its own Java runtime, FFmpeg, ffprobe and ExifTool, so you install no Java. RawTherapee stays separate: see the next section. Check a download with `sha256sum -c SHA256SUMS` (Linux) or `Get-FileHash` (Windows) before you run it.
+
+- **Linux (x86_64), `.deb`:** `sudo apt install ./keylapse_*.deb`. This adds **Keylapse** to your applications menu and the `keylapse` command to `/usr/bin`. ExifTool needs Perl, which the package requires. Remove it with `sudo apt remove keylapse`.
+- **Linux (x86_64), portable archive:** unpack `keylapse-*-linux-x86_64.tar.gz` anywhere. Start `bin/Keylapse`, or run `bin/keylapse` for the command line. Delete the folder to remove it.
+- **Windows (x86_64), `.msi`:** run the installer. The command-line tool is `keylapse.cmd` in `app\resources\cli` inside the install folder (by default `C:\Program Files\Keylapse`). Add that folder to PATH if you want to type `keylapse`.
+
+**The Windows installer is not signed.** Windows SmartScreen will say “Windows protected your PC” and name the publisher as unknown. Choose **More info**, then **Run anyway**, after you have checked the SHA-256 value. Signing needs a certificate that the project owner has not supplied; this note goes away when a signed installer is published. [UNTESTED] The exact wording of the warning varies by Windows version and has not been seen on a real machine.
+
+Uninstalling removes the program only. Your photos, projects, working folders, preferences and engine checks (see [Find your files](#find-your-files-and-manage-disk-space)) stay where they are. Delete them yourself if you no longer want them.
+
 ## Set up a raw engine
 
 The first-run guide lists what Keylapse found. You can choose **Skip** and return through **Help → First-run guide**. If you’re running from source, see the [build requirements](../README.md#requirements) and start the desktop app with `./gradlew :app:run` from the repository.
 
 1. Install [RawTherapee](https://rawtherapee.com/downloads/). On Apple silicon, put the compatible app in Applications. On Linux, install your distribution’s `rawtherapee` package. On Windows, run the installer and add the folder containing `rawtherapee-cli.exe` to PATH.
-2. Install [ExifTool](https://exiftool.org/) for import and [FFmpeg](https://ffmpeg.org/download.html) with ffprobe for video export and validation. Restart Keylapse after installing tools.
+2. Installed packages already include ExifTool, FFmpeg and ffprobe. Running from source, install [ExifTool](https://exiftool.org/) for import and [FFmpeg](https://ffmpeg.org/download.html) with ffprobe for video export and validation. Restart Keylapse after installing tools.
 3. Choose **Check with a raw…** under the engine you want. Pick a detailed photo with both shadows and midtones. The check renders variations in a temporary folder and reports the result under the button. Repeat after an engine update.
 
 On macOS you can also install [Adobe DNG Converter](https://helpx.adobe.com/camera-raw/using/adobe-dng-converter.html) for previews and [Photoshop](https://www.adobe.com/products/photoshop.html) through Creative Cloud for finals. Sign in to Photoshop first. Checking DNG Converter tests whether it can open the photo. Used alone, it gives 8-bit finals. Check Photoshop separately to enable its finals.
