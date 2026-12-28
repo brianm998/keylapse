@@ -4,6 +4,8 @@ import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.ApproximatePreview
+import io.github.brianm998.keylapse.engine.LinearGainApproximation
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
@@ -114,6 +116,10 @@ class TestRig(
     var onEngine: (FakeEngine) -> Unit = {},
     /** Called with the jobs of every batch of finals. */
     var onJobs: (List<FrameJob>) -> Unit = {},
+    /** Called before every batch of previews is rendered; a test can hold the render here. */
+    var onPreviews: suspend (List<FrameJob>) -> Unit = {},
+    /** Gives the engine an approximation of exposure and white balance, but none of tint. */
+    var approximate: Boolean = false,
 ) {
     val root: Path = createTempDirectory("keylapse-app-test")
     val source: Path = Files.createDirectories(root.resolve("photos"))
@@ -132,6 +138,22 @@ class TestRig(
         engineFor = { option, dir ->
             val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
             object : RawEngine by inner {
+                override fun approximatePreview(): ApproximatePreview? = if (!approximate) null else {
+                    val gains = LinearGainApproximation(
+                        FakeEngine.EXPOSURE_KEY, FakeEngine.TEMPERATURE_KEY, FakeEngine.TINT_KEY,
+                        mapOf(FakeEngine.EXPOSURE_KEY to 0.0, FakeEngine.TEMPERATURE_KEY to 5500.0, FakeEngine.TINT_KEY to 0.0),
+                        1.0, { _, _ -> 1.0 },
+                    )
+                    object : ApproximatePreview by gains {
+                        override fun approximates(key: String) = key != FakeEngine.TINT_KEY && gains.approximates(key)
+                    }
+                }
+
+                override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                    onPreviews(jobs)
+                    return inner.renderPreviews(jobs, longEdge)
+                }
+
                 override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
                     onJobs(jobs)
                     return inner.renderFinals(jobs)
