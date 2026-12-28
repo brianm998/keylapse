@@ -92,6 +92,8 @@ Whole folder, each frame with its own sidecar **[TESTED]**:
 rawtherapee-cli -q -Y -t -b16 -s -o outDir -c inDir
 ```
 
+`rawtherapee-cli -v` and `--version` print the banner but exit with 255 and 2; run with no arguments, it prints the banner (`RawTherapee, version 5.13, command line.`) and exits 0, so that is the version probe **[TESTED: 5.13, Apple M5 Ultra, macOS 27.2]**. `keylapse doctor` reported 5.13 as broken before this was found; the other systems and 5.10 are **[UNTESTED]** for the no-argument probe.
+
 `-c` (input) must be last. `-s` uses the sidecar `frame.ARW.pp3` (full file name plus `.pp3`). `-p` is repeatable, and later files override earlier ones. `-Y` overwrites.
 
 PP3 that worked in 5.10 **[TESTED]**:
@@ -345,6 +347,8 @@ ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
 ```
 
 8-bit data padded to 16 gave 139 levels and `padded = True` **[TESTED]**.
+
+The check needs a frame with mid-tones. A frame clipped white by the sensor renders as one flat colour (1 level per channel) and the verdict is INCONCLUSIVE **[TESTED: first 90 or so frames of the owner's FX3 sequence, RawTherapee 5.13]**. `keylapse render` therefore tries the first, middle and last frame of the render in turn and stops only on a FAIL or when all three are inconclusive.
 
 **8.2 Settings apply.** Render one raw at 0 and +1 EV, and at two temperatures. Outputs must differ in the right direction.
 

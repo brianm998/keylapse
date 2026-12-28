@@ -17,9 +17,14 @@ object FakeRawTherapee {
             check(Path.of(System.getenv(key)).toRealPath().parent == cwd)
         }
         val flags = args.drop(1)
-        if (flags == listOf("-v")) {
+        if (flags.isEmpty()) {
             println(args.first())
             return
+        }
+        if (flags == listOf("-v") || flags == listOf("--version")) {
+            // The real 5.13 prints the banner but exits with an error for these flags.
+            println(args.first())
+            kotlin.system.exitProcess(255)
         }
         val preview = "-f" in flags
         val output = Path.of(flags[flags.indexOf("-o") + 1])

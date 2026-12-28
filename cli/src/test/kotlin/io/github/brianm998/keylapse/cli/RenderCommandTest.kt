@@ -32,6 +32,7 @@ private class CheckableEngine(
     private val fake: FakeEngine,
     private val renders: AtomicInteger,
     private val obeys: Boolean,
+    private val blownOut: (Path) -> Boolean = { false },
 ) : RawEngine by fake {
     override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
         renders.incrementAndGet()
@@ -48,7 +49,7 @@ private class CheckableEngine(
                 val h = 100
                 val s = IntArray(w * h * 3)
                 for (y in 0 until h) for (x in 0 until w) for (c in 0..2) {
-                    s[(y * w + x) * 3 + c] = ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
+                    s[(y * w + x) * 3 + c] = if (blownOut(job.source)) 65535 else ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
                 }
                 val f = dir.resolve("check${job.index}.tif")
                 TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
@@ -66,6 +67,7 @@ class RenderCommandTest {
     private val renders = AtomicInteger()
     private val faults = mutableMapOf<Int, FakeEngine.Fault>()
     private var obeys = true
+    private var blownOut: (Path) -> Boolean = { false }
     private var encoderFails = false
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
@@ -95,7 +97,7 @@ class RenderCommandTest {
         engineFor = { dir ->
             val fake = FakeEngine(dir)
             faults.forEach { (i, f) -> fake.inject(i, f) }
-            CheckableEngine(dir, fake, renders, obeys)
+            CheckableEngine(dir, fake, renders, obeys, blownOut)
         },
         encoder = encoder,
         metadata = {
@@ -153,6 +155,23 @@ class RenderCommandTest {
         assertEquals(0, code2, text2)
         assertFalse("first time" in text2)
         assertEquals(before, snapshot())
+    }
+
+    @Test fun aBlownOutFirstFrameDoesNotStopTheEngineCheck() {
+        // Frames 1 and 2 of the real FX3 sequence are clipped white: the check on them is inconclusive.
+        blownOut = { it.name == "IMG_001.ARW" }
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertTrue(Files.isRegularFile(movie()))
+        assertFalse("did not pass" in text, text)
+    }
+
+    @Test fun anEngineCheckThatStaysInconclusiveOnEverySampleStillStops() {
+        blownOut = { true }
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_FAILED, code, text)
+        assertTrue("did not pass" in text, text)
+        assertFalse(Files.exists(movie()))
     }
 
     @Test fun rendersARange() {
