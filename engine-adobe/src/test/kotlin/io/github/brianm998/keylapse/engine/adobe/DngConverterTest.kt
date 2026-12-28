@@ -75,6 +75,32 @@ class DngConverterTest {
         assertIs<FrameResult.Failed>(results[0])
     }
 
+    @Test fun `files the converter refuses do not fail their neighbours`() {
+        val f = frames("ok", "refuse", "ok", "refuse", "ok")
+        val results = runBlocking { converter(batch = 5).render(f, DngOutput.Preview(100), dir.resolve("scratch"), dir.resolve("results")) }
+        for (i in listOf(0, 2, 4)) assertIs<FrameResult.Ok>(results[i])
+        for (i in listOf(1, 3)) {
+            val failed = assertIs<FrameResult.Failed>(results[i])
+            assertTrue("does not accept" in failed.reason && !failed.retryable, failed.reason)
+        }
+    }
+
+    @Test fun `a frame that always hangs does not fail its neighbours`() {
+        val f = frames("hangalways", "ok", "ok")
+        val results = runBlocking { converter(batch = 3).render(f, DngOutput.Preview(100), dir.resolve("scratch"), dir.resolve("results")) }
+        assertIs<FrameResult.Failed>(results[0])
+        assertIs<FrameResult.Ok>(results[1])
+        assertIs<FrameResult.Ok>(results[2])
+    }
+
+    @Test fun `a converter that hangs on every frame is given up on`() {
+        val f = frames(*Array(6) { "hangalways" })
+        val results = runBlocking { converter(batch = 6).render(f, DngOutput.Preview(100), dir.resolve("scratch"), dir.resolve("results")) }
+        assertTrue(results.all { it is FrameResult.Failed })
+        val retries = Files.list(dir.resolve("scratch")).use { s -> s.filter { Regex("attempt2-batch\\d+\\.log").matches(it.fileName.toString()) }.count() }
+        assertEquals(3, retries)
+    }
+
     @Test fun `the 8-bit final is a full-size TIFF with its label`() {
         val ok = assertIs<FrameResult.Ok>(run("ok", output = DngOutput.EightBitFinal)[0])
         assertEquals("8-bit final", ok.label)
@@ -103,14 +129,20 @@ class DngConverterTest {
         assertEquals(listOf("a.ARW"), Files.list(source).use { s -> s.map { it.fileName.toString() }.toList() })
     }
 
+    /** Sequence folders also hold sidecars and checksums. The import's own list is in `metadata`, which engines may not depend on. */
+    private fun isRaw(file: Path): Boolean {
+        val name = file.fileName.toString()
+        return !name.startsWith("._") && name.substringAfterLast('.', "").lowercase() in setOf("arw", "cr2", "cr3", "dng", "nef", "orf", "raf", "rw2")
+    }
+
     /** Needs the real program, ExifTool and a sequence folder; skipped otherwise. */
     @Test fun `real converter renders 500 previews`() = runBlocking {
         val folder = System.getenv("KEYLAPSE_TEST_SEQUENCE")
         val app = Path.of("/Applications/Adobe DNG Converter.app")
         val exe = app.resolve("Contents/MacOS/Adobe DNG Converter")
         assumeTrue(folder != null && Files.isRegularFile(exe), "needs KEYLAPSE_TEST_SEQUENCE and Adobe DNG Converter")
-        val raws = Files.list(Path.of(folder!!)).use { s -> s.filter { Files.isRegularFile(it) }.sorted().toList() }
-        assumeTrue(raws.isNotEmpty(), "no files in KEYLAPSE_TEST_SEQUENCE")
+        val raws = Files.list(Path.of(folder!!)).use { s -> s.filter { Files.isRegularFile(it) && isRaw(it) }.sorted().toList() }
+        assumeTrue(raws.isNotEmpty(), "no supported raws in KEYLAPSE_TEST_SEQUENCE")
         val jobs = (0 until 500).map { FrameJob(raws[it % raws.size], it, emptyMap()) }
         val install = AdobeInstall(io.github.brianm998.keylapse.engine.AdobeProgram.DNG_CONVERTER, app, "unknown", null, AdobeSource.APPLICATIONS_FOLDER)
         val results = AdobeEngine(install, dir.resolve("real")).renderPreviews(jobs, 1600).toList()

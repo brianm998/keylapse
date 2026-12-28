@@ -48,7 +48,11 @@ sealed interface DngOutput {
  * good only when its DNG exists, the output has no `Failed to convert` line for it, and the full-size
  * JPEG extracted with ExifTool opens and has plausible size. A converter without progress (no output
  * and no growing files) for [stallTimeout] is ended by the process runner, which only ends processes it
- * started. Frames left unfinished are retried once, in one batch.
+ * started. Frames left unfinished are retried once, each on its own, so a bad frame cannot fail its neighbours.
+ *
+ * A source the converter rejects outright (unsupported type, or missing) makes it exit before converting
+ * anything in the batch [TESTED: 19.1, Apple silicon, macOS 27.2]. That frame fails and the rest run again.
+ * A damaged file of a supported type fails alone [TESTED: same].
  */
 class DngConverter(
     private val converter: List<String>,
@@ -67,24 +71,47 @@ class DngConverter(
     suspend fun render(frames: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path): List<FrameResult> {
         Files.createDirectories(resultDir)
         val results = LinkedHashMap<DngFrame, FrameResult>()
-        var pending = frames
-        for (attempt in 1..2) {
-            if (pending.isEmpty()) break
-            val unfinished = ArrayList<DngFrame>()
-            val batches = batchArguments(pending, { it.raw.toString() }, converter + FIXED_FLAGS + listOf("-d", work.toString()), maxCount = batchSize)
-            for ((number, batch) in batches.withIndex()) {
-                currentCoroutineContext().ensureActive()
-                for ((frame, result) in runBatch(batch, output, work, resultDir, "attempt$attempt-batch$number")) {
-                    // Only a frame the converter never reported on is worth another go.
-                    if (result is FrameResult.Failed && result.retryable && attempt == 1) unfinished += frame else results[frame] = result
-                }
+        val unfinished = ArrayList<DngFrame>()
+        val batches = batchArguments(frames, { it.raw.toString() }, converter + FIXED_FLAGS + listOf("-d", work.toString()), maxCount = batchSize)
+        for ((number, batch) in batches.withIndex()) {
+            for ((frame, result) in runBatch(batch, output, work, resultDir, "attempt1-batch$number").results) {
+                // Only a frame the converter never reported on is worth another go.
+                if (result is FrameResult.Failed && result.retryable) unfinished += frame
+                results[frame] = result
             }
-            pending = unfinished
         }
-        return frames.map { results[it] ?: FrameResult.Failed(it.index, "DNG Converter did not finish the frame", true) }
+        var stallsInARow = 0
+        for ((number, frame) in unfinished.withIndex()) {
+            // A converter that hangs on every frame would otherwise cost one stall timeout per frame.
+            if (stallsInARow == MAX_STALLS_IN_A_ROW) break
+            val run = runBatch(listOf(frame), output, work, resultDir, "attempt2-batch$number")
+            results += run.results
+            stallsInARow = if (run.stalled) stallsInARow + 1 else 0
+        }
+        return frames.map { results.getValue(it) }
     }
 
-    private suspend fun runBatch(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String): Map<DngFrame, FrameResult> {
+    private class BatchRun(val results: Map<DngFrame, FrameResult>, val stalled: Boolean)
+
+    /** Runs [batch], and again without each source the converter refuses, because one refusal stops the whole batch. */
+    private suspend fun runBatch(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String): BatchRun {
+        val refused = LinkedHashMap<DngFrame, FrameResult>()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val rest = batch - refused.keys
+            if (rest.isEmpty()) return BatchRun(refused, false)
+            val log = if (refused.isEmpty()) name else "$name-without${refused.size}"
+            val run = runOnce(rest, output, work, resultDir, log)
+            val names = refusedNames(work.resolve("$log.log"))
+            val bad = rest.filter { it.raw.fileName.toString() in names && run.results[it] !is FrameResult.Ok }
+            if (bad.isEmpty()) return BatchRun(refused + run.results, run.stalled)
+            for (frame in bad) {
+                refused[frame] = FrameResult.Failed(frame.index, "DNG Converter does not accept the file ${frame.raw.fileName}", false)
+            }
+        }
+    }
+
+    private suspend fun runOnce(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String): BatchRun {
         val dngDir = Files.createDirectories(work.resolve("dng"))
         for (frame in batch) Files.deleteIfExists(dngOf(frame, dngDir))
         val spec = ProcessSpec(
@@ -99,7 +126,9 @@ class DngConverter(
         val errors = failedNames(work.resolve("$name.log"))
         val out = LinkedHashMap<DngFrame, FrameResult>()
         val rejected = result.startError
-        if (rejected != null) return batch.associateWith { FrameResult.Failed(it.index, "Could not start DNG Converter: $rejected", false) }
+        if (rejected != null) {
+            return BatchRun(batch.associateWith { FrameResult.Failed(it.index, "Could not start DNG Converter: $rejected", false) }, false)
+        }
         for (frame in batch) {
             val dng = dngOf(frame, dngDir)
             val raw = frame.raw.fileName.toString()
@@ -110,7 +139,7 @@ class DngConverter(
                 else -> finish(frame, dng, output, work, resultDir, name)
             }
         }
-        return out
+        return BatchRun(out, result.ending == Ending.STALLED)
     }
 
     /** Extracts the full-size JPEG, checks it, makes the output, then deletes the DNG (only after the checks). */
@@ -155,10 +184,16 @@ class DngConverter(
         const val EIGHT_BIT_LABEL = "8-bit final"
         private val FIXED_FLAGS = listOf("-mp", "-c", "-p2")
         private val FAILURE = Regex("""\*\*\* Error: Failed to convert '([^']*)'""")
+        private val REFUSAL = Regex("""\*\*\* Error: (?:Not a supported|Invalid) source file: "(.*)" \*\*\*""")
+        private const val MAX_STALLS_IN_A_ROW = 3
 
         /** Names the converter said it failed on. The GPU warning and other lines are ignored. */
         fun failedNames(log: Path): Set<String> =
             Files.readAllLines(log).mapNotNull { FAILURE.find(it)?.groupValues?.get(1) }.toSet()
+
+        /** File names of the sources the converter refused before converting anything. It names the first one only. */
+        fun refusedNames(log: Path): Set<String> =
+            Files.readAllLines(log).mapNotNull { REFUSAL.find(it)?.groupValues?.get(1)?.substringAfterLast('/') }.toSet()
 
         /** Scales down so the long side is at most [longEdge]; never scales up. */
         fun shrink(image: BufferedImage, longEdge: Int): BufferedImage {

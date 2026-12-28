@@ -4,11 +4,13 @@ import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import kotlin.system.exitProcess
 
 /**
  * Stand-in for Adobe DNG Converter, run on the test JVM. The mode is the text of each raw file:
  * `ok`, `fail` (error line, exit 0, no file), `hang` (never ends; works on the second try),
- * `hangalways`, `empty` (a zero-byte DNG), `nopreview` (a DNG with no JPEG inside).
+ * `hangalways`, `empty` (a zero-byte DNG), `nopreview` (a DNG with no JPEG inside),
+ * `refuse` (the whole run stops before converting anything, as the real program does for an unsupported type).
  * A DNG here is simply the preview JPEG, which [FakeExifTool] extracts.
  */
 object FakeDngConverter {
@@ -19,6 +21,10 @@ object FakeDngConverter {
         val out = Path.of(args[4])
         Files.createDirectories(out)
         println("GPU3 disabled via cr_config")
+        args.drop(5).firstOrNull { Files.readString(Path.of(it)).trim() == "refuse" }?.let {
+            println("*** Error: Not a supported source file: \"${it.replace('\\', '/')}\" ***")
+            exitProcess(1)
+        }
         for (name in args.drop(5)) {
             val raw = Path.of(name)
             val mode = Files.readString(raw).trim()

@@ -205,6 +205,7 @@ exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
 `-mp` parallel; `-p0`/`-p1`/`-p2` no, medium or full-size preview; `-d` output folder; `-o` output name; `-c`/`-u`/`-l` compressed, uncompressed or linear; `-lossy`; `-side <n>`.
 
 - It exits with 0 even when a conversion fails; the failure is only in its output as `*** Error: Failed to convert 'name' ***`.
+- One source it refuses (an unsupported type such as `.xmp`, or a missing file) stops the whole batch before anything is converted: exit code 1 and `*** Error: Not a supported source file: "path" ***` or `Invalid source file`. A corrupt, truncated or empty `.ARW` fails alone and its neighbours convert. The engine drops a refused file and runs the rest again. **[TESTED: 19.1, Apple M5 Ultra, macOS 27.2]**
 - The `GPU3 disabled via cr_config` warning is harmless.
 - It can hang (LRTimelapse's changelog describes ending converter processes after five minutes). Kill it on a stall and retry the unfinished files.
 - `-lossy -side 1600` was slower than full size, and stored previews as JPEG XL. Use full-size previews and shrink them in the app.
