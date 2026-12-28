@@ -29,3 +29,15 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 ## Evidence
 
 Keep the labels [TESTED], [DOCUMENTED], [DESIGN] and [UNTESTED] in docs and tickets. Change one only with evidence, and say which versions and machine it came from.
+
+## Filing work for the pipeline
+
+If you file a task that already contains the plan (the files to change, the
+approach and the acceptance criteria), mark it explored so the pipeline skips
+its exploring step: pass `explored: true` to `file_proposal`, or `--explored` to
+`mason task add`, or put `explored: true` in the task's front matter. Only do
+this when the task body really is the plan. Run `mason help filing` for details.
+
+Say how much testing the task needs with `testing: none|smoke|medium|full` (front
+matter, `--testing` on `mason task add`). Pick it from what the task changes; use
+`medium` when you cannot tell. See `docs/testing-levels.md`.
