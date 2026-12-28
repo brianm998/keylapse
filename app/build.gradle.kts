@@ -30,3 +30,13 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.awt.headless", "true")
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
 }
+
+// Regenerates the layout mock-ups in docs/design. Run: ./gradlew :app:renderMockups
+tasks.register<Test>("renderMockups") {
+    val testTask = tasks.named<Test>("test").get()
+    testClassesDirs = testTask.testClassesDirs
+    classpath = testTask.classpath
+    filter.includeTestsMatching("*MockupRenderTest")
+    systemProperty("keylapse.mockups.outputDir", rootProject.layout.projectDirectory.dir("docs/design").asFile.absolutePath)
+    outputs.upToDateWhen { false }
+}
