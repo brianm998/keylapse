@@ -2,9 +2,9 @@ package io.github.brianm998.keylapse.app.playback
 
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
-import io.github.brianm998.keylapse.engine.adobe.*
-import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
-import io.github.brianm998.keylapse.platform.*
+import io.github.brianm998.keylapse.app.Wiring
+import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.verify.*
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.render.preview.*
@@ -28,29 +28,24 @@ internal class PreviewJobs(private val project: Project, controls: List<ControlS
 
 internal val Project.edge get() = maxOf(preview.width, preview.height)
 
-internal fun desktopPreviews(project: Project): Pair<RawEngine, PreviewCache> {
-    val platform = Platform.current()
-    val work = WorkingFolder.create(platform.appDirs.cacheDir, "viewer", Path.of(project.sourceFolder))
+internal fun Wiring.desktopPreviews(project: Project): Pair<RawEngine, PreviewCache> {
     val source = Path.of(project.sourceFolder).toRealPath()
+    val work = WorkingFolder.create(workBase, Session.workName(Path.of(project.sourceFolder)), source)
     for (dir in listOf(work.previews, work.settings)) {
         require(!dir.toRealPath().startsWith(source)) { "Preview folder inside source folder" }
     }
-    val engine = when (project.engine.id) {
-        "rawtherapee" -> RawTherapeeEngine(work.settings)
-        "adobe" -> {
-            val converter = AdobeApps.findAll(platform.apps).first { it.program == AdobeProgram.DNG_CONVERTER }
-            val tool = ToolDiscovery(platform.os, platform.tools).find(Tool.EXIFTOOL, pathVariable = System.getenv("PATH"))
-            val exif = (tool as? ToolResult.Found)?.path?.toString() ?: "exiftool"
-            AdobeEngine((converter as? AdobeLookupResult.Found)?.selected, work.settings, listOf(exif))
-        }
-        else -> error("Unknown preview engine: ${project.engine.id}")
+    val kind = EngineKind.parse(project.engine.id) ?: error("Unknown engine: ${project.engine.id}")
+    val choice = EngineChoice.select(facts(VerificationStore(verificationFolder)), kind)
+    val option = when (choice) {
+        is EngineSelection.Chosen -> choice.option
+        is EngineSelection.Refused -> error(choice.reason)
     }
-    return engine to PreviewCache(work.previews, 8L * 1024 * 1024 * 1024)
+    return engineFor(option, work.settings) to PreviewCache(work.previews, 8L * 1024 * 1024 * 1024)
 }
 
 internal data class Viewport(val current: Int, val reference: Int?, val ahead: List<Int>)
 
-/** Cache hits remain usable without the locked engine installed. Check its version before any misses. */
+/** Check the installed version only when rendering a cache miss. */
 internal suspend fun watchPreviews(
     projects: StateFlow<Project>,
     viewport: StateFlow<Viewport>,

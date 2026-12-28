@@ -21,6 +21,7 @@ import io.github.brianm998.keylapse.app.ui.start.StartScreen
 import io.github.brianm998.keylapse.app.ui.start.folderDrop
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import java.awt.Cursor
 import kotlin.math.roundToInt
 
@@ -53,6 +54,7 @@ fun Workspace(
 ) {
     KeylapseTheme {
         val sequence = shell?.session?.app?.sequence?.collectAsState()?.value
+        val viewer = shell?.let { rememberViewer(it.session, mode) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
         BoxWithConstraints(Modifier.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
             val horizontal = maxWidth.value.toInt() - 320
@@ -69,14 +71,14 @@ fun Workspace(
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
                         if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems)
-                        else views.getValue(mode).Content()
+                        else views.getValue(mode).Content(viewer)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
                         RightPanel((right - 6).dp, layout, update)
                     }
                 }
-                Playback()
+                Playback(viewer)
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
                     Curves((curves - 6).dp)

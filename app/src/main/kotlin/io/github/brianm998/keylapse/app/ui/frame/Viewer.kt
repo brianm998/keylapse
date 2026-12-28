@@ -19,7 +19,8 @@ internal class Viewer(val app: AppState, val count: Int) {
 }
 
 @Composable
-internal fun rememberViewer(app: AppState, mode: ViewMode): Viewer? {
+internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
+    val app = session.app
     val sequence by app.sequence.collectAsState()
     val seq = sequence ?: return null
     val p = seq.project
@@ -43,7 +44,7 @@ internal fun rememberViewer(app: AppState, mode: ViewMode): Viewer? {
         LaunchedEffect(viewer) {
             try {
                 withContext(Dispatchers.IO) {
-                    watchPreviews(projects, viewport, ::desktopPreviews) { viewer.statuses = it }
+                    watchPreviews(projects, viewport, session.wiring::desktopPreviews) { viewer.statuses = it }
                 }
             } catch (e: CancellationException) {
                 throw e

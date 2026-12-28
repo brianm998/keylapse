@@ -105,15 +105,22 @@ class PlaybackTest {
         val ready = jpeg(dir, 32, 24)
         val limit = 32L * 24 * 4 * 4
         val ring = ImageRing(limit)
+        val app = AppState(this)
+        app.open(dir.resolve("test"), project(dir, 2000))
+        val player = Player(app, 2000)
+        player.play()
         val worker = launch { ring.run(32) }
         try {
             withTimeout(30_000) {
                 for (n in 1..2000) {
                     ring.request(mapOf(n to ready))
                     ring.await(n, ready)
+                    player.tick(((n - 1) * 1_000_000_000L + 23) / 24) { ring.picture(it, ready).mark == null }
+                    assertEquals(n, app.currentFrame.value)
                     assertTrue(ring.bytes in 1..limit)
                 }
             }
+            assertEquals(0L, player.dropped)
             assertNull(ring.picture(1, PreviewStatus.Rendering).bitmap)
             ring.request(mapOf(1 to PreviewStatus.Rendering))
             withTimeout(5000) { ring.await(1, ready) }
@@ -167,21 +174,38 @@ class PlaybackTest {
                 ring.request((n..n + 5).associateWith(::ready))
                 picture = ring.await(n, ready(n))
                 assertEquals(1920, picture.bitmap?.width)
-                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-                scene.render().use { image ->
-                    assertEquals(1920, image.width)
-                    Bitmap.makeFromImage(image).use { pixels ->
-                        val red = pixels.getColor(960, 540) ushr 16 and 255
-                        assertEquals(n % 2 == 1, red > 100, "wrong picture on frame $n")
+                // An offscreen scene can deliver recomposition on the next draw.
+                // Charge every draw to the benchmark; count only the expected pixels.
+                do {
+                    val shown = scene.render().use { image ->
+                        assertEquals(1920, image.width)
+                        Bitmap.makeFromImage(image).use { pixels ->
+                            val red = pixels.getColor(960, 540) ushr 16 and 255
+                            (n % 2 == 1) == (red > 100)
+                        }
                     }
-                }
+                    if (!shown) yield()
+                } while (!shown)
             }
             withTimeout(30_000) {
                 present(1)
                 val start = System.nanoTime()
                 for (n in 2..49) present(n)
                 val fps = 48e9 / (System.nanoTime() - start)
-                val report = "1920×1080 JPEG decode and offscreen presentation: $fps fps, reaches 24 fps: ${fps >= 24}"
+                val app = AppState(this)
+                app.open(dir.resolve("benchmark"), project(dir, 25))
+                val player = Player(app, 25)
+                player.play()
+                val epoch = System.nanoTime()
+                player.tick(epoch) { true }
+                while (app.playback.value == PlaybackState.PLAYING) {
+                    delay(4)
+                    val last = app.currentFrame.value
+                    player.tick(System.nanoTime()) { ring.picture(it + 48, ready(it + 48)).mark == null }
+                    if (last != app.currentFrame.value) present(app.currentFrame.value + 48)
+                }
+                val report = "1920×1080 JPEG decode and offscreen presentation: $fps fps, " +
+                    "reaches 24 fps: ${fps >= 24}, dropped during 24 fps playback: ${player.dropped}"
                 println(report)
                 val output = Path.of(System.getProperty("keylapse.test.outputDir"))
                 Files.createDirectories(output)
