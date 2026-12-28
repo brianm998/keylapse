@@ -11,10 +11,12 @@ fun interface FolderChooser {
 
 /** The system's folder dialog, through Swing, which is the same on macOS, Linux and Windows. */
 object NativeFolderChooser : FolderChooser {
-    override fun choose(): Path? {
+    override fun choose(): Path? = choose("Open a folder of raw photos")
+
+    fun choose(title: String): Path? {
         val dialog = JFileChooser().apply {
             fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
-            dialogTitle = "Open a folder of raw photos"
+            dialogTitle = title
             isAcceptAllFileFilterUsed = false
         }
         return if (dialog.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) dialog.selectedFile?.toPath() else null

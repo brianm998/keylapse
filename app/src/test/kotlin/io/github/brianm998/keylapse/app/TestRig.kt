@@ -15,7 +15,14 @@ import io.github.brianm998.keylapse.metadata.ExifRecord
 import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.metadata.Shutter
 import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.render.DiskSpace
+import io.github.brianm998.keylapse.render.RenderEncoder
 import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.video.ExpectedVideo
+import io.github.brianm998.keylapse.video.ImageSequence
+import io.github.brianm998.keylapse.video.Segment
+import io.github.brianm998.keylapse.video.StreamInfo
+import io.github.brianm998.keylapse.video.VideoOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +73,32 @@ class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : Raw
     }
 }
 
+/** An encoder that writes a small text "video" and reports exactly what was asked for, so no FFmpeg is needed. */
+class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : RenderEncoder {
+    override suspend fun hevcUnavailableReason(): String? = null
+
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path): VideoOutcome {
+        beforeEncode(images)
+        return done(target, expected, images.count)
+    }
+
+    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, expected, segments.sumOf { it.frames })
+
+    override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) = done(target, expected, expected.frames)
+
+    private fun done(target: Path, expected: ExpectedVideo, frames: Int): VideoOutcome {
+        Files.writeString(target, "video of $frames frames")
+        val t = expected.profile.tags
+        return VideoOutcome.Done(
+            target,
+            StreamInfo(
+                expected.profile.codecName, expected.profile.pixelFormat, expected.width, expected.height, expected.rate, frames,
+                t.primaries, t.transfer, t.matrix, t.range, if (expected.profile.codecName == "hevc") "hvc1" else null,
+            ),
+        )
+    }
+}
+
 /** A whole app wired to the fake engine and invented metadata, in temporary folders. */
 class TestRig(
     var facts: EngineFacts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false),
@@ -74,6 +107,13 @@ class TestRig(
     /** Called for every batch the metadata reader is asked for. */
     var onRead: suspend (List<Path>) -> Unit = {},
     var records: (Path, Int) -> ExifRecord? = { f, i -> invented(f.fileName.toString(), i) },
+    val encoder: FakeEncoder = FakeEncoder(),
+    /** Free bytes the disk reports to the export. */
+    var freeBytes: Long = Long.MAX_VALUE,
+    /** Called with every engine made, to inject faults. */
+    var onEngine: (FakeEngine) -> Unit = {},
+    /** Called with the jobs of every batch of finals. */
+    var onJobs: (List<FrameJob>) -> Unit = {},
 ) {
     val root: Path = createTempDirectory("keylapse-app-test")
     val source: Path = Files.createDirectories(root.resolve("photos"))
@@ -90,13 +130,21 @@ class TestRig(
         },
         facts = { facts },
         engineFor = { option, dir ->
-            CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))))
+            val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
+            object : RawEngine by inner {
+                override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+                    onJobs(jobs)
+                    return inner.renderFinals(jobs)
+                }
+            }
         },
         verificationFolder = root.resolve("verification"),
         workBase = root.resolve("work"),
         recentFile = root.resolve("recent.txt"),
         toolProblems = listOf(ToolProblem("RawTherapee", "RawTherapee was not found. It develops the raw photos.", "download it from rawtherapee.com")),
         verifier = { EngineVerifier(it, bitDepthBorder = 2) },
+        encoder = encoder,
+        disk = DiskSpace { freeBytes },
     )
     val app = AppState(scope, saveFile = { file, p -> io.github.brianm998.keylapse.project.ProjectFile.save(file, p) })
     val engines = EngineController(scope, wiring, app)

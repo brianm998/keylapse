@@ -12,6 +12,13 @@ import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
 import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
 import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
+import io.github.brianm998.keylapse.render.DiskSpace
+import io.github.brianm998.keylapse.render.ProResEncoder
+import io.github.brianm998.keylapse.render.RenderEncoder
+import io.github.brianm998.keylapse.video.ExpectedVideo
+import io.github.brianm998.keylapse.video.ImageSequence
+import io.github.brianm998.keylapse.video.Segment
+import io.github.brianm998.keylapse.video.VideoOutcome
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.Tool
@@ -50,7 +57,16 @@ class Wiring(
     val recentFile: Path,
     val toolProblems: List<ToolProblem> = emptyList(),
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
+    /** Makes the videos. Without FFmpeg it is [NoEncoder], which fails every export with the reason. */
+    val encoder: RenderEncoder = NoEncoder("FFmpeg was not found, so no video can be made."),
+    val disk: DiskSpace = DiskSpace.SYSTEM,
 )
+
+/** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
+class NoEncoder(private val reason: String) : RenderEncoder {
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = VideoOutcome.Failed(reason)
+    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = VideoOutcome.Failed(reason)
+}
 
 internal object ToolHelp {
     fun whereToGet(tool: Tool, os: OperatingSystem): String = when (tool) {
@@ -110,8 +126,8 @@ fun realWiring(): Wiring {
 
     val rawTherapee = find(Tool.RAWTHERAPEE)
     val exiftool = find(Tool.EXIFTOOL)
-    find(Tool.FFMPEG)
-    find(Tool.FFPROBE)
+    val ffmpeg = find(Tool.FFMPEG)
+    val ffprobe = find(Tool.FFPROBE)
     val adobe = AdobeApps.findAll(platform.apps)
     fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
     val dng = install(AdobeProgram.DNG_CONVERTER)
@@ -151,5 +167,7 @@ fun realWiring(): Wiring {
         workBase = platform.appDirs.cacheDir,
         recentFile = platform.appDirs.dataDir.resolve("recent-projects.txt"),
         toolProblems = problems,
+        encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
+        else NoEncoder("FFmpeg was not found, so no video can be made. ${ToolHelp.whereToGet(Tool.FFMPEG, platform.os)}"),
     )
 }
