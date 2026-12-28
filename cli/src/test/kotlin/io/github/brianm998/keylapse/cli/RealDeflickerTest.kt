@@ -361,6 +361,14 @@ class RealDeflickerTest {
                         (frame - 2..frame + 1).joinToString(" ") { "%+.2f".format(result.layer.offsets[it] ?: 0.0) }),
             )
         }
+        for (s in inside) {
+            val frame = s + 1
+            val range = (frame - 3..frame + 3).filter { it in result.analysis.before }
+            report.appendLine("picture brightness around frame $frame, frames ${range.first()}-${range.last()}: before " +
+                range.joinToString(" ") { "%.3f".format(result.analysis.before.getValue(it)) } + "; after the layer " +
+                range.joinToString(" ") { "%.3f".format(check.result.analysis.before[it] ?: Double.NaN) } + "; target " +
+                range.joinToString(" ") { "%.3f".format(result.analysis.target[it] ?: Double.NaN) })
+        }
         report.appendLine("re-measured RMS against the smooth target after the layer: %.4f EV".format(
             rms(check.result.analysis.before.filterKeys { it in result.analysis.target }.map { (k, v) -> v - result.analysis.target.getValue(k) })))
         assertEquals(snapshotBefore, snapshot(folder, hashed), "the source folder changed")
