@@ -1,0 +1,169 @@
+package io.github.brianm998.keylapse.verify
+
+import io.github.brianm998.keylapse.engine.ImageFormatException
+import io.github.brianm998.keylapse.engine.TiffReader
+import java.io.IOException
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+enum class PreviewVerdict { PASS, FAIL, INCONCLUSIVE }
+
+/** Differences are on a 0..255 scale. [bias] is final minus preview, per channel (red, green, blue). */
+data class PreviewMatchReport(
+    val verdict: PreviewVerdict,
+    val message: String,
+    val median: Double = 0.0,
+    val mean: Double = 0.0,
+    val percentile99: Double = 0.0,
+    val bias: List<Double> = emptyList(),
+    val width: Int = 0,
+    val height: Int = 0,
+) {
+    val passed: Boolean get() = verdict == PreviewVerdict.PASS
+}
+
+/**
+ * Checks that a preview matches its final (docs/technical-guide.md 8.3). The 16-bit final is shrunk to the
+ * preview's size by averaging in linear light (each final pixel goes to one preview pixel, so a preview that is one
+ * pixel off in size is still aligned), then encoded to 8-bit sRGB values for this comparison only. That conversion
+ * is allowed because the result never becomes a final frame.
+ */
+object PreviewMatch {
+    /** Largest median absolute difference, of 255. */
+    const val MAX_MEDIAN_DIFFERENCE = 2.0
+
+    /** The bias of every channel must be smaller than this, of 255. */
+    const val MAX_CHANNEL_BIAS = 1.0
+
+    /** Sizes may differ in scale by this fraction, or by one preview pixel, whichever is more. */
+    const val MAX_SCALE_MISMATCH = 0.01
+
+    private const val STEPS = 16 // histogram resolution: 1/16 of a level
+    private const val MAX = 65535
+
+    fun compare(
+        final: Path,
+        preview: Path,
+        transfer: SettingsCheck.Transfer = SettingsCheck.Transfer.SRGB,
+    ): PreviewMatchReport {
+        val image = try {
+            ImageIO.read(preview.toFile())
+        } catch (e: IOException) {
+            return fail("Cannot read the preview: ${e.message}")
+        } ?: return fail("Cannot read the preview: unknown image format.")
+        val pw = image.width
+        val ph = image.height
+        val info = try {
+            TiffReader.readInfo(final)
+        } catch (e: ImageFormatException) {
+            return fail("Cannot read the final: ${e.message}")
+        }
+        val w = info.width
+        val h = info.height
+        if (info.channels < 3) return fail("The final has ${info.channels} channel(s); red, green and blue are needed.")
+        if (pw > w || ph > h) return fail("The preview (${pw}x$ph) is larger than the final (${w}x$h).")
+        val sx = w.toDouble() / pw
+        val sy = h.toDouble() / ph
+        val allowed = max(MAX_SCALE_MISMATCH, 1.0 / min(pw, ph))
+        if (abs(sx - sy) / max(sx, sy) > allowed) {
+            return fail("The preview shape (${pw}x$ph) does not fit the final (${w}x$h): the scales differ ($sx and $sy).")
+        }
+        if (pw.toLong() * ph > Int.MAX_VALUE / 3) return fail("The preview is too large to compare.")
+
+        val toLinear = DoubleArray(MAX + 1) { i ->
+            val v = i / MAX.toDouble()
+            when (transfer) {
+                SettingsCheck.Transfer.LINEAR -> v
+                SettingsCheck.Transfer.SRGB -> if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+            }
+        }
+        val sums = DoubleArray(pw * ph * 3)
+        val counts = IntArray(pw * ph)
+        val channels = info.channels
+        var index = 0L
+        try {
+            TiffReader.streamSamples16(final) { buf, n ->
+                var pixel = index / channels
+                var ch = (index % channels).toInt()
+                var x = (pixel % w).toInt()
+                var y = (pixel / w).toInt()
+                for (i in 0 until n) {
+                    if (ch < 3) {
+                        val bin = (y.toLong() * ph / h).toInt() * pw + (x.toLong() * pw / w).toInt()
+                        sums[bin * 3 + ch] += toLinear[buf[i]]
+                        if (ch == 0) counts[bin]++
+                    }
+                    if (++ch == channels) {
+                        ch = 0
+                        if (++x == w) { x = 0; y++ }
+                    }
+                }
+                index += n
+            }
+        } catch (e: ImageFormatException) {
+            return fail("Cannot read the final's samples: ${e.message}")
+        }
+
+        val histogram = LongArray(255 * STEPS + 2)
+        val signed = DoubleArray(3)
+        var absolute = 0.0
+        var samples = 0L
+        for (py in 0 until ph) for (px in 0 until pw) {
+            val bin = py * pw + px
+            if (counts[bin] == 0) return fail("A preview pixel has no final pixels behind it; the sizes do not fit.")
+            val rgb = image.getRGB(px, py)
+            for (c in 0..2) {
+                val mine = encode(sums[bin * 3 + c] / counts[bin])
+                val theirs = (rgb shr (16 - 8 * c)) and 255
+                val d = mine - theirs
+                signed[c] += d
+                absolute += abs(d)
+                histogram[min((abs(d) * STEPS).toInt(), histogram.size - 1)]++
+                samples++
+            }
+        }
+        val median = percentile(histogram, samples, 0.5)
+        val p99 = percentile(histogram, samples, 0.99)
+        val mean = absolute / samples
+        val bias = signed.map { it / (samples / 3) }
+        val problems = ArrayList<String>()
+        if (median > MAX_MEDIAN_DIFFERENCE) {
+            problems += "The median difference %.2f is more than %.1f of 255.".format(median, MAX_MEDIAN_DIFFERENCE)
+        }
+        val names = listOf("red", "green", "blue")
+        bias.forEachIndexed { c, b ->
+            if (abs(b) >= MAX_CHANNEL_BIAS) problems += "The %s bias %+.2f is not under %.1f.".format(names[c], b, MAX_CHANNEL_BIAS)
+        }
+        val summary = "median %.2f, mean %.2f, 99th percentile %.2f, bias R %+.2f G %+.2f B %+.2f (of 255)"
+            .format(median, mean, p99, bias[0], bias[1], bias[2])
+        return if (problems.isEmpty()) {
+            PreviewMatchReport(PreviewVerdict.PASS, "Preview matches the final: $summary.", median, mean, p99, bias, pw, ph)
+        } else {
+            PreviewMatchReport(PreviewVerdict.FAIL, problems.joinToString(" ") + " ($summary)", median, mean, p99, bias, pw, ph)
+        }
+    }
+
+    /** Linear light 0..1 to 8-bit sRGB, rounded to a whole 8-bit value 0..255. */
+    private fun encode(linear: Double): Double {
+        val v = linear.coerceIn(0.0, 1.0)
+        val s = if (v <= 0.0031308) v * 12.92 else 1.055 * v.pow(1 / 2.4) - 0.055
+        return (s * 255.0).let { if (it.isNaN()) 0.0 else it }.roundToInt().toDouble()
+    }
+
+    private fun percentile(histogram: LongArray, total: Long, q: Double): Double {
+        val target = (total * q).toLong().coerceAtMost(total - 1)
+        var seen = 0L
+        for (i in histogram.indices) {
+            seen += histogram[i]
+            if (seen > target) return i.toDouble() / STEPS
+        }
+        return histogram.size.toDouble() / STEPS
+    }
+
+    private fun fail(msg: String) = PreviewMatchReport(PreviewVerdict.FAIL, msg)
+}

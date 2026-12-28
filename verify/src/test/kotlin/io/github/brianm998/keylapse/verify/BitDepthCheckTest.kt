@@ -35,6 +35,17 @@ class BitDepthCheckTest {
         assertEquals(16, r.bitsPerSample)
     }
 
+    @Test fun acceptsPhotoshopSixteenBitScale() {
+        // Photoshop's 16-bit mode has 32,769 levels (0..32768), written scaled to 0..65535.
+        val w = 2000
+        val r = BitDepthCheck.check(tiff(w, 100) { x, y, c ->
+            val level = ((gradient(w, x, c) + y % 3).coerceIn(0, 65535) * 32768L / 65535).toInt()
+            (level * 65535L / 32768).toInt()
+        })
+        assertEquals(BitDepthVerdict.PASS, r.verdict, r.message)
+        assertTrue(r.levels.all { it in 1025..32769 }, "${r.levels}")
+    }
+
     @Test fun acceptsBigEndian() {
         val w = 2000
         val r = BitDepthCheck.check(tiff(w, 100, bigEndian = true) { x, y, c -> (gradient(w, x, c) + y % 3).coerceIn(0, 65535) })

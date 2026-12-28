@@ -29,7 +29,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Writes 2000x100 gradients. [obeys] false makes it ignore both settings. */
-private class GradientEngine(private val dir: Path, private val obeys: Boolean = true, private val flip: Boolean = false) : RawEngine {
+private class GradientEngine(private val dir: Path, private val obeys: Boolean = true, private val flip: Boolean = false, private val previews: Int = 0) : RawEngine {
     override val id = "gradient"
     override suspend fun detect() = Detection.Installed("1", Path.of("x"))
     override fun controls(version: String) = listOf(
@@ -37,7 +37,23 @@ private class GradientEngine(private val dir: Path, private val obeys: Boolean =
         ControlSpec("k", SharedControl.TEMPERATURE, "Temperature", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.MIRED),
     )
     override suspend fun canOpen(sample: Path) = OpenResult.Ok
-    override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flowOf()
+    /** [previews]: 0 none, 1 matching 8-bit PNGs, 2 PNGs that ignore the settings. */
+    override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+        if (previews == 0) return flowOf()
+        return flowOf(*jobs.map { job ->
+            val ev = if (previews == 2) 0.0 else (job.settings["ev"] as SettingValue.Numeric).value
+            val gain = Math.pow(2.0, ev)
+            val img = java.awt.image.BufferedImage(200, 10, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            for (y in 0 until 10) for (x in 0 until 200) {
+                // Final pixels (10x + 5, 10y + 5) hold (6000 + 8x' + y') * gain, sRGB-like encoded as is.
+                val v = (((6000.0 + (x * 10 + 4.5) * 8.0 + (y * 10 + 4.5)) * gain).coerceIn(1.0, 65534.0) / 257.0).toInt()
+                img.setRGB(x, y, (v shl 16) or (v shl 8) or v)
+            }
+            val f = dir.resolve("p${job.index}.png")
+            javax.imageio.ImageIO.write(img, "png", f.toFile())
+            FrameResult.Ok(job.index, f, false) as FrameResult
+        }.toTypedArray())
+    }
     override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = flowOf(*jobs.map { job ->
         val ev = (job.settings["ev"] as SettingValue.Numeric).value
         val k = (job.settings["k"] as SettingValue.Numeric).value
@@ -72,6 +88,25 @@ class EngineVerifierTest {
         assertEquals(clock.instant(), r.date)
         assertEquals(r, store().lookup("gradient", "1"))
         assertTrue(EngineVerifier(store()).mayDescribeAs16Bit(GradientEngine(out("a")), "1"))
+    }
+
+    @Test fun previewMatchIsStoredWithTheResult() = runBlocking {
+        val r = EngineVerifier(store()).verify(GradientEngine(out("a"), previews = 1), "1", sample)
+        assertEquals(PreviewVerdict.PASS, r.previewMatch, r.previewMatchMessage)
+        assertTrue(r.previewMatchMessage.contains("+2.0 EV"), r.previewMatchMessage)
+        assertEquals(r, store().lookup("gradient", "1"))
+    }
+
+    @Test fun previewThatIgnoredSettingsIsRecordedAsFailure() = runBlocking {
+        val r = EngineVerifier(store()).verify(GradientEngine(out("a"), previews = 2), "1", sample)
+        assertEquals(PreviewVerdict.FAIL, r.previewMatch, r.previewMatchMessage)
+        assertTrue(r.passed, "the 16-bit claim does not depend on previews")
+        assertEquals(PreviewVerdict.FAIL, store().lookup("gradient", "1")?.previewMatch)
+    }
+
+    @Test fun missingPreviewsAreInconclusive() = runBlocking {
+        val r = EngineVerifier(store()).verify(GradientEngine(out("a")), "1", sample)
+        assertEquals(PreviewVerdict.INCONCLUSIVE, r.previewMatch)
     }
 
     @Test fun changedVersionInvalidatesOldResult() = runBlocking {
