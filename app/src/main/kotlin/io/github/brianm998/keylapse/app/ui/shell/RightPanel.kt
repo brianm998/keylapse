@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ui.right.ControlsModel
 import io.github.brianm998.keylapse.app.ui.right.ControlsPanel
 import io.github.brianm998.keylapse.app.ui.right.Histogram
