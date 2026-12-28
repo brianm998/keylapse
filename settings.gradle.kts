@@ -7,10 +7,11 @@ rootProject.name = "keylapse"
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        google()
     }
 }
 
 include(
     "core", "process", "project", "metadata", "engine-api", "engine-rawtherapee",
-    "verify", "video", "render", "cli",
+    "verify", "video", "render", "cli", "app",
 )
