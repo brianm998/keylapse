@@ -18,6 +18,23 @@ brew install openjdk@21 ffmpeg exiftool
 
 Install RawTherapee from [rawtherapee.com](https://www.rawtherapee.com/downloads/).
 
+## Commands
+
+```bash
+./cli/build/install/keylapse/bin/keylapse doctor
+./cli/build/install/keylapse/bin/keylapse render "$FOLDER" --out ~/Movies/test.mov --frames 1-100 --fps 24 \
+  --keyframe "1:exposure=0,temperature=5200" \
+  --keyframe "100:exposure=1,temperature=4200"
+```
+
+(`./gradlew :cli:installDist` builds the `keylapse` launcher.)
+
+- `doctor` lists each tool's path and version and says what is missing.
+- `render` renders the raw files directly in `<folder>` to one ProRes 422 HQ `.mov`. Frame numbers start at 1, in the order of capture time, then file name. `--frames` and `--fps` default to the whole sequence and 24. `--keyframe "FRAME:control=value,..."` can be repeated; the controls are `exposure`, `temperature` (kelvin) and `tint`, and decimals use a dot. `--work-dir` chooses the working folder.
+- Bad ranges, unknown controls, values outside the engine's range and repeated keyframes are refused before anything renders. `--out` must be a new `.mov` file, and neither it nor the working folder may be inside the source folder.
+- The first time an engine version is used, `render` runs the 16-bit and settings checks on one of your frames and remembers the result; if they fail it stops and explains.
+- Exit codes: 0 done, 1 failed, 2 bad input, 3 incomplete (some frames or files are missing; the problems are listed), 130 cancelled with Ctrl-C.
+
 ## Build and test
 
 ```bash
