@@ -244,7 +244,7 @@ app.displayDialogs = old;
 
 Photoshop follows settings embedded in a DNG **[TESTED]**. Whether DNG Converter rebuilds the preview after embedded XMP changes, and whether a sidecar beside a DNG is used, are **[UNTESTED]**. Likely approach: copy the DNG, embed XMP with ExifTool, then render.
 
-The DNG Converter licence has **not** been read (`LEGAL-1`). Until then: don't bundle it, link to Adobe's download page, and don't imply endorsement.
+The DNG Converter licence has been read and summarised in [docs/legal/dng-converter.md](legal/dng-converter.md) (`LEGAL-1`). The owner's decision on it is **pending**. Until it is made: don't bundle it, link to Adobe's download page, and don't imply endorsement.
 
 ## 5. Later engines
 
@@ -356,6 +356,7 @@ ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
 - Retry failed frames once, individually, then report and carry on.
 - Write to a temporary name, then rename. Pass arguments as a list.
 - Keep a log per job and offer "copy diagnostics". Check free disk space before starting.
+- `ProcessRunner` (module `process`) implements these rules: list arguments, both streams read into a `JobLog` file with a bounded tail, separate total and no-progress timeouts (output or a caller probe), and cancel that ends only the started process and its descendants. The result has no success flag of its own; the caller's `OutputCheck` decides. `batchFiles` splits long file lists under 30,000 characters. [TESTED] on macOS (JDK 21); Linux and Windows [UNTESTED] until CI runs. Windows argument quoting is [DESIGN].
 
 ## 10. Risks
 
