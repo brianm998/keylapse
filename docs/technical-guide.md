@@ -1,0 +1,385 @@
+# Keylapse technical guide
+
+Condensed from the owner's feasibility guide of December 27, 2026. Labels: **[TESTED]**, **[DOCUMENTED]**, **[DESIGN]**, **[UNTESTED]**, as defined in [STARTUP.md](../STARTUP.md). Keep them when copying facts into tickets.
+
+## 1. Default engine
+
+| Installed | Default | Previews | Finals |
+| --- | --- | --- | --- |
+| DNG Converter and a working Photoshop | Adobe | DNG Converter, 8-bit | Photoshop, 16-bit |
+| No working Photoshop | RawTherapee | RawTherapee, 8-bit | RawTherapee, 16-bit |
+| DNG Converter only | Offered, never the default if RawTherapee is available | DNG Converter, 8-bit | 8-bit, clearly labelled |
+
+### Feasibility results [TESTED]
+
+Mac: M5 Ultra, macOS 27.2, DNG Converter 18.6, Photoshop 27.11. Cloud: 2 CPU cores, Ubuntu 24.04, RawTherapee 5.10, darktable 4.6.1, FFmpeg 6.1.1, ExifTool 12.76. Images: one 12 MP Sony A7S II night ARW, and synthetic gradient DNGs. Speeds on the two machines are not comparable.
+
+| Engine | Applies settings | Distinct levels per channel | Speed |
+| --- | --- | --- | --- |
+| DNG Converter | Yes, sidecar XMP | 8-bit JPEG preview only | 24 full-size previews in 1.88 s in parallel; 0.6 to 1.5 s for one |
+| Photoshop | Yes, sidecar XMP and XMP embedded in a DNG | 22,387 to 26,544 (+2 EV) | About 0.4 s open plus 0.6 s save; first open 1.5 to 2.4 s |
+| RawTherapee | Yes, PP3 | 17,902 to 26,680 (photo); about 35,000 (synthetic) | 2 to 3 s at 12 MP; about 4.1 s at 24 MP |
+| darktable | Yes, own XMP | 32,500 to 37,500 (synthetic) | About 6.7 s at 24 MP |
+| Core Image | Sliders not tested | About 6,700 | About 0.15 s at 12 MP |
+
+- Adobe previews match Photoshop finals: at +2 EV, median difference 1 of 255, mean 1.46, 99th percentile 7.
+- DNG Converter has no 16-bit route for developed images: `-jxl` still embedded an 8-bit preview, and `-l` data was identical at 0 and +2 EV.
+- RawTherapee and darktable exposure is linear: +0.5 EV gave 1.414x in linear light. Adobe's is not: +2 EV brightened midtones about 5.9x rather than 4x.
+- Across a gradient row, 10-bit ProRes 422 HQ held 417 luma levels, against 269 with an 8-bit step in between. 12-bit ProRes 4444 held 1,517.
+- After a 6x contrast stretch into 10-bit, a 16-bit gradient filled 1,024 levels; the 8-bit version filled 45.
+- Four 25-frame ProRes segments joined by stream copy were frame-for-frame identical to one 100-frame encode.
+
+**Not tested:** other cameras; a sequence over 100 frames; RawTherapee or darktable on a Mac; Core Image sliders or shimmer; DNG sources through DNG Converter; Lightroom Classic automation; anything driven from Kotlin.
+
+## 2. Engine interface [DESIGN]
+
+```kotlin
+interface RawEngine {
+    val id: String                       // "adobe", "rawtherapee", ...
+    suspend fun detect(): Detection      // not installed / installed(version, path) / broken(reason)
+    fun controls(version: String): List<ControlSpec>
+    suspend fun canOpen(sample: Path): OpenResult
+    suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult>
+    suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult>
+    fun approximatePreview(): ApproximatePreview?   // for live sliders, optional
+}
+
+data class ControlSpec(
+    val key: String,             // engine-native, e.g. "Exposure2012"
+    val shared: SharedControl?,  // EXPOSURE, TEMPERATURE, TINT, or null
+    val label: String,
+    val min: Double, val max: Double, val default: Double, val step: Double,
+    val interpolation: Interpolation  // LINEAR, MIRED, HOLD
+)
+
+data class FrameJob(val source: Path, val index: Int, val settings: Map<String, SettingValue>)
+
+sealed interface FrameResult {
+    data class Ok(val index: Int, val file: Path, val bitsVerified: Boolean) : FrameResult
+    data class Failed(val index: Int, val reason: String, val retryable: Boolean) : FrameResult
+}
+```
+
+- Jobs are batches: DNG Converter and RawTherapee are faster with many files at once, and Photoshop is costly to start.
+- One engine may use different programs for previews and finals, as Adobe does.
+- Sliders are built from `controls()`.
+
+### Project file and working folder [DESIGN]
+
+- Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, engine ID and version, layers, preview and export settings. Save atomically.
+- Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
+- If the installed engine version differs from the project's, warn and offer to re-render every frame.
+- Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
+
+## 3. RawTherapee
+
+Final, 16-bit TIFF **[TESTED]**:
+
+```bash
+rawtherapee-cli -q -Y -t -b16 -p settings.pp3 -o out.tif -c input.ARW
+```
+
+Preview JPEG through the fast export pipeline **[TESTED]**:
+
+```bash
+rawtherapee-cli -q -Y -f -j90 -p settings.pp3 -p resize.pp3 -o previewDir -c a.ARW b.ARW c.ARW
+```
+
+Whole folder, each frame with its own sidecar **[TESTED]**:
+
+```bash
+rawtherapee-cli -q -Y -t -b16 -s -o outDir -c inDir
+```
+
+`-c` (input) must be last. `-s` uses the sidecar `frame.ARW.pp3` (full file name plus `.pp3`). `-p` is repeatable, and later files override earlier ones. `-Y` overwrites.
+
+PP3 that worked in 5.10 **[TESTED]**:
+
+```ini
+[Version]
+AppVersion=5.10
+Version=349
+
+[Exposure]
+Auto=false
+Compensation=0.50000
+
+[White Balance]
+Enabled=true
+Setting=Custom
+Temperature=4000
+Green=1
+
+[Color Management]
+OutputProfile=RTv4_sRGB
+```
+
+`Setting=Camera` keeps the camera's white balance. Resize section for previews:
+
+```ini
+[Resize]
+Enabled=true
+Scale=1
+AppliesTo=Cropped area
+Method=Lanczos
+DataSpecified=1
+Width=1920
+Height=1280
+```
+
+- The same ARW gave 4248x2840 here and 4240x2832 in Adobe. Never assume dimensions; read them from the output.
+- Tint is `Green`, a multiplier around 1.0.
+- `Version` is tied to the RawTherapee release. Check a current release and adjust the template.
+- Default rendering is darker and flatter than Adobe's. RawTherapee can use Adobe DCP profiles **[DOCUMENTED]**.
+- It is GPL-licensed. Run it as a separate program that the user installs.
+- Where `rawtherapee-cli` lives in the current Mac release is **[UNTESTED]** (`RT-1`).
+
+## 4. Adobe
+
+### Finding the apps
+
+Bundle IDs: DNG Converter `com.adobe.DNGConverter`, Photoshop `com.adobe.Photoshop`, Lightroom Classic `com.adobe.LightroomClassicCC7`.
+
+```bash
+mdfind "kMDItemCFBundleIdentifier == 'com.adobe.DNGConverter'"
+defaults read "/Applications/Adobe DNG Converter.app/Contents/Info" CFBundleShortVersionString
+```
+
+`mdfind` fails if Spotlight is off: fall back to `/Applications`, then ask. Several versions can be installed at once. DNG Converter is a separate free download. There is no known supported way to query a subscription, so a test render decides whether Photoshop is usable.
+
+### XMP sidecar [TESTED]
+
+`frame.ARW` and `frame.xmp`. Both programs read it. The `begin` attribute held a byte-order mark (U+FEFF) in the tested file.
+
+```xml
+<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+    crs:Version="15.4"
+    crs:ProcessVersion="11.0"
+    crs:WhiteBalance="Custom"
+    crs:Temperature="4000"
+    crs:Tint="0"
+    crs:Exposure2012="+0.50"
+    crs:Contrast2012="0"
+    crs:Highlights2012="0"
+    crs:Shadows2012="0"
+    crs:Whites2012="0"
+    crs:Blacks2012="0"
+    crs:Sharpness="0"
+    crs:LuminanceSmoothing="0"
+    crs:ColorNoiseReduction="0"
+    crs:ToneCurveName2012="Linear"
+    crs:HasSettings="True"
+    crs:AlreadyApplied="False"/>
+ </rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>
+```
+
+- `crs:WhiteBalance="As Shot"` without `Temperature` and `Tint` keeps the camera's white balance.
+- `ProcessVersion` must be the same on every frame. Only `11.0` was tested.
+- Only exposure, temperature and tint were tested.
+- Whether more than two exposure decimals are honoured is **[UNTESTED]** (`ADOBE-1`).
+- Preserve every element of a user's XMP that the app does not understand.
+- Exposure range is -5 to +5 EV. Temperature is stored as whole kelvin.
+
+### DNG Converter previews [TESTED]
+
+```bash
+"/Applications/Adobe DNG Converter.app/Contents/MacOS/Adobe DNG Converter" \
+  -mp -c -p2 -d /path/to/out /path/to/work/r00.ARW /path/to/work/r01.ARW
+exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
+```
+
+`-mp` parallel; `-p0`/`-p1`/`-p2` no, medium or full-size preview; `-d` output folder; `-o` output name; `-c`/`-u`/`-l` compressed, uncompressed or linear; `-lossy`; `-side <n>`.
+
+- It exits with 0 even when a conversion fails; the failure is only in its output as `*** Error: Failed to convert 'name' ***`.
+- The `GPU3 disabled via cr_config` warning is harmless.
+- It can hang (LRTimelapse's changelog describes ending converter processes after five minutes). Kill it on a stall and retry the unfinished files.
+- `-lossy -side 1600` was slower than full size, and stored previews as JPEG XL. Use full-size previews and shrink them in the app.
+- The XMP behaviour is undocumented, so run the settings check on every new version. Pass files in chunks.
+
+### Photoshop finals [TESTED]
+
+```bash
+osascript -e 'with timeout of 900 seconds' \
+  -e 'tell application id "com.adobe.Photoshop" to do javascript file (POSIX file "/path/render.jsx")' \
+  -e 'end timeout'
+```
+
+```javascript
+var old = app.displayDialogs;
+app.displayDialogs = DialogModes.NO;
+var o = new CameraRAWOpenOptions();
+o.bitsPerChannel = BitsPerChannelType.SIXTEEN;
+o.colorSpace = ColorSpaceType.SRGB;
+// Do NOT set o.settings. See below.
+var doc = app.open(new File(rawPath), o);
+var s = new TiffSaveOptions();
+s.imageCompression = TIFFEncoding.NONE;
+s.embedColorProfile = true;
+s.layers = false;
+doc.saveAs(new File(outPath), s, true, Extension.LOWERCASE);
+doc.close(SaveOptions.DONOTSAVECHANGES);
+app.displayDialogs = old;
+```
+
+| Approach | Result |
+| --- | --- |
+| `o.settings` unset | **Correct.** Follows the XMP, 16-bit, chosen colour space |
+| `CameraRAWSettingsType.CAMERA` | **Wrong.** Ignores the XMP but gives valid 16-bit output |
+| `CameraRAWSettingsType.SELECTED` | Error: invalid enumeration value |
+| `app.open(file)` without options | Follows the XMP, but depth and colour space come from user preferences |
+
+- `osascript` returns success even when files fail. Have the script log one result line per frame.
+- Close only documents the script opened, and restore `displayDialogs` even after an error. Tell the user before starting.
+- A notarized build needs the `com.apple.security.automation.apple-events` entitlement and `NSAppleEventsUsageDescription` **[DOCUMENTED, not tested]**.
+- Photoshop's 16-bit mode has 32,769 levels.
+- Warn if the Camera Raw versions of DNG Converter and Photoshop differ.
+
+### DNG source files and licence
+
+Photoshop follows settings embedded in a DNG **[TESTED]**. Whether DNG Converter rebuilds the preview after embedded XMP changes, and whether a sidecar beside a DNG is used, are **[UNTESTED]**. Likely approach: copy the DNG, embed XMP with ExifTool, then render.
+
+The DNG Converter licence has **not** been read (`LEGAL-1`). Until then: don't bundle it, link to Adobe's download page, and don't imply endorsement.
+
+## 5. Later engines
+
+### Core Image
+
+Needs a small Swift helper. Opening an ARW, choosing a decoder version and writing 16-bit TIFF were **[TESTED]**; `exposure` and `neutralTemperature` are **[UNTESTED]**.
+
+```swift
+let ctx = CIContext(options: [.workingFormat: CIFormat.RGBAf, .cacheIntermediates: false])
+let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+guard let f = CIRAWFilter(imageURL: url) else { /* unsupported */ }
+f.decoderVersion = CIRAWDecoderVersion(rawValue: "7")   // from f.supportedDecoderVersions
+f.exposure = 0.5
+f.neutralTemperature = 4000
+try ctx.writeTIFFRepresentation(of: f.outputImage!, to: out,
+        format: .RGBA16, colorSpace: srgb, options: [:])
+```
+
+For previews: `scaleFactor = 0.4`, `isDraftModeEnabled = true`. Lock the decoder version per sequence, check for shimmer, and read the actual channel layout (sometimes 4).
+
+### darktable
+
+```bash
+darktable-cli input.ARW settings.xmp out.tif \
+  --core --library :memory: --configdir /path/to/private/config \
+  --conf plugins/imageio/format/tiff/bpp=16
+```
+
+Without `bpp=16` it silently wrote 8-bit **[TESTED]**. Module parameters are encoded binary structures tied to module versions (in 4.6.1, exposure version 6: `int mode, float black, float exposure, float deflicker_percentile, float deflicker_target_level, int compensate_exposure_bias`, little-endian hex). Support a named range of versions.
+
+## 6. Algorithms [DESIGN]
+
+**Interpolation.** Monotone cubic (Fritsch-Carlson) by default; linear, hold and ease as options. Temperature in mireds (`1,000,000 / kelvin`). Non-numeric settings hold until the next keyframe. Hold the nearest value outside the keyframes.
+
+**Luminance.** Take the preview inside the reference area (default whole frame), convert sRGB to linear, combine as `0.2126 R + 0.7152 G + 0.0722 B`, drop clipped and near-black pixels, use a trimmed mean or median, and work in `log2`.
+
+**Deflicker.**
+
+```
+target = smooth(first measured L)     # once only; user sets the window
+repeat up to 5 times:
+    render previews for frames whose settings changed
+    L[i]     = measured log2 luminance
+    error[i] = target[i] - L[i]
+    stop when RMS(error) < tolerance  # start with 0.01 EV and tune
+    deflicker[i] += error[i] / gain[i]
+```
+
+`gain` is EV of picture change per EV of slider: about 1.0 for RawTherapee and darktable, roughly 1.3 averaged over +2 EV for Adobe. Estimate it per sequence from a few frames with a small offset, clamped to 0.5 to 2. Deflicker never edits user keyframes.
+
+**Holy grail.** `c[i] = log2(t[i]) + log2(ISO[i] / 100) - 2 * log2(N[i])`; `holyGrail[i] = S(c)[i] - c[i]`, where `S` smooths. Use true exposure values ("1/60" is really 1/64). Detect steps over about 0.1 EV. Treat a missing aperture as constant. Warn beyond about 2 EV.
+
+**Live sliders.** While dragging, apply an approximate exposure and white-balance change to the last real preview on the GPU, and mark it as approximate. When the slider rests, swap in a real render. Cancel outdated requests.
+
+## 7. Video export
+
+10-bit ProRes 422 HQ from 16-bit TIFFs **[TESTED]**:
+
+```bash
+ffmpeg -framerate 24 -start_number 0 -i f%03d.tif -frames:v 25 \
+  -vf "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv422p10le" \
+  -c:v prores_ks -profile:v 3 \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv \
+  segment000.mov
+```
+
+- 12-bit master: `format=yuv444p12le`, `-profile:v 4`. 10-bit HEVC: `format=yuv420p10le`, `-c:v libx265`, encoded once from a ProRes 4444 master.
+- FFmpeg must read the TIFFs as `rgb48le`; `rgb24` means depth was lost. Always give an explicit `format=`.
+- Dimensions must be even for 4:2:0. Crop or scale before `format`.
+- The TIFFs use the sRGB curve and the video is tagged Rec. 709, which can shift apparent contrast slightly.
+- Hardware encoders (`prores_videotoolbox`, `hevc_videotoolbox`) are **[UNTESTED]** (`VID-3`).
+- FFmpeg's licence depends on its build; including `libx265` makes it GPL.
+
+A 16-bit TIFF takes `width x height x 6` bytes: about 72 MB at 12 MP. Render 25 to 50 frames, encode a segment, verify its frame count, delete the TIFFs, then join:
+
+```bash
+ffmpeg -f concat -safe 0 -i list.txt -c copy joined.mov
+```
+
+## 8. Verification
+
+Run on first use of an engine and after every version change. Store results by engine, version and machine.
+
+**8.1 Real bit depth.** At native size, straight from the engine (resizing or colour conversion can invent values): the type is 16-bit, each channel has well over 256 distinct levels (suggested pass mark above 1,024 on a smooth, bright gradient), and values are not all multiples of 257.
+
+```python
+import numpy as np, tifffile
+a = tifffile.imread(path)[..., :3]
+levels = [len(np.unique(a[40:-40, 40:-40, c])) for c in range(3)]
+padded = a.dtype == np.uint16 and bool(np.all(a % 257 == 0))
+ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
+```
+
+8-bit data padded to 16 gave 139 levels and `padded = True` **[TESTED]**.
+
+**8.2 Settings apply.** Render one raw at 0 and +1 EV, and at two temperatures. Outputs must differ in the right direction.
+
+**8.3 Preview matches final.** Shrink the final to preview size in the same colour space. Suggested limits: median difference 2 of 255 or less, channel bias under 1.
+
+**8.4 Video depth.** Encode a gradient, decode the luma plane and count levels. 10-bit should show well over 256.
+
+**8.5 Test files.** The synthetic DNGs worked in RawTherapee, darktable and LibRaw, but DNG Converter, Photoshop and Core Image rejected them, for unknown reasons. Converting a real raw with `-u` and replacing its pixels with a gradient is **[UNTESTED]**.
+
+## 9. Process handling
+
+- Never trust exit codes; check that the expected file exists, opens and has the right size.
+- Read standard output and error continuously, or a full pipe blocks the process.
+- Time out on lack of progress as well as total time. Cancel only processes the app started.
+- Retry failed frames once, individually, then report and carry on.
+- Write to a temporary name, then rename. Pass arguments as a list.
+- Keep a log per job and offer "copy diagnostics". Check free disk space before starting.
+
+## 10. Risks
+
+| Risk | Response |
+| --- | --- |
+| An Adobe update changes undocumented XMP behaviour | Settings check per version; RawTherapee as fallback |
+| DNG Converter licence forbids this use | Read it early; RawTherapee is independent |
+| Photoshop scripting is changed or removed | Same adapter boundary; investigate Lightroom Classic |
+| Other cameras behave differently | Test several makers before release |
+| DNG sources fail through DNG Converter | Spike `ADOBE-1`; fall back to RawTherapee |
+| macOS permission prompts confuse users | Explain before the prompt; detect refusal |
+| Mac App Store sandbox | Notarized direct download |
+| Engine looks differ | Explain at engine choice; show one frame side by side |
+
+## 11. References
+
+- [DNG Converter command line](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf)
+- [Camera Raw supported cameras](https://helpx.adobe.com/camera-raw/desktop/dng-and-file-formats/camera-raw-plug-supported-cameras.html)
+- [Camera Raw in Bridge needs a subscription](https://helpx.adobe.com/nz/bridge/desktop/troubleshoot/camera-raw-editing-not-enabled.html)
+- [RawTherapee command line](https://rawpedia.rawtherapee.com/Command-Line_Options)
+- [RawTherapee colour management](https://rawpedia.rawtherapee.com/Color_Management)
+- [darktable command line](https://docs.darktable.org/usermanual/stable/en/special-topics/program-invocation/darktable-cli/)
+- [Apple CIRAWFilter](https://developer.apple.com/documentation/coreimage/cirawfilter)
+- [WWDC26: RAW with Core Image](https://developer.apple.com/videos/play/wwdc2026/305/)
+- [LRTimelapse without Lightroom](https://lrtimelapse.com/?p=53032)
+- [LRTimelapse changelog](https://mac.softpedia.com/progChangelog/LRTimelapse-Changelog-134588.html)
+- Similar free tools: [Purelapse](https://github.com/Purelapse/purelapse), [GlideLapse](https://github.com/a15600712/glidelapse)

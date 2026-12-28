@@ -1,0 +1,301 @@
+# Keylapse: specification
+
+Evidence labels: **[TESTED]** we ran it and saw the result; **[DOCUMENTED]** stated by the vendor, not run by us; **[DESIGN]** a recommendation, open to change; **[UNTESTED]** needs a spike or test before anyone relies on it. Keep the labels when copying facts into tickets.
+
+Commands, templates, algorithms and pitfalls are in [docs/technical-guide.md](docs/technical-guide.md) ("the guide" below). IDs such as `CORE-3` are the backlog IDs used in both files.
+
+## Problem
+
+Timelapse photographers who shoot raw need to change development settings gradually across hundreds of frames, remove flicker, and render a high-quality video. LRTimelapse does this; Keylapse aims to be a free app that covers its core with a choice of raw engines.
+
+Keylapse is for photographers with a folder of raw frames who want a free, open-source tool. The first iteration is a command-line tool; the desktop app follows.
+
+## Goals
+
+- Import a folder of raw frames and read its metadata.
+- Keyframe development settings, with interpolation between keyframes.
+- Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop), one locked per sequence.
+- Edit against fast 8-bit previews, then render finals again from the raws in 16-bit.
+- Remove flicker by measuring previews and correcting exposure in the raw settings.
+- Export 10-bit or better video.
+- Verify every engine on each machine and version: real 16-bit output, and settings that take effect.
+- Run on macOS, Linux and Windows from one Kotlin code base.
+- Never create, change or delete anything in the user's source folder.
+
+## Non-goals
+
+Not planned:
+
+- A raw decoder or developer of our own.
+- Matching one engine's look to another, or converting edits between engines.
+- Intel Macs, or macOS older than 14.
+
+After the first public release: holy grail (day-to-night exposure compensation), Apple Core Image engine, darktable engine, curves, masks, gradients, animated crop, Lightroom Classic round trip.
+
+## Approach
+
+### Stack
+
+Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines, and Compose Desktop for the interface from Milestone 3. ExifTool, FFmpeg and the raw engines run as external programs. Base package and bundle ID: `io.github.brianm998.keylapse`.
+
+### Platforms
+
+| | macOS 14 or later, Apple silicon | Linux, x86_64 | Windows, x86_64 |
+| --- | --- | --- | --- |
+| Command line and desktop app | Yes | Yes | Yes |
+| RawTherapee | Yes **[UNTESTED on a Mac]** | Yes **[TESTED: 5.10 on Ubuntu 24.04]** | Yes **[UNTESTED]** |
+| DNG Converter previews | Yes **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike **[UNTESTED]** |
+| Photoshop finals | Yes, through AppleScript **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike; needs a different bridge from AppleScript **[UNTESTED]** |
+
+- Kotlin and Compose carry over, but finding tools, paths, process control, file cloning and packaging differ. Keep these behind small platform interfaces; no other module checks the operating system.
+- File cloning is an optimisation. Where it is unavailable, copy a chunk at a time.
+- Windows limits a command line to about 32,000 characters, so batches must be sized by length as well as by frame count.
+- The owner's machines are all Macs. Linux and Windows are tested in CI on GitHub, which does not replace trying the app by hand on each before release.
+
+### Pipeline
+
+1. **Import:** ExifTool reads the whole folder in one batch.
+2. **Choose engine:** one per sequence; engine and version are locked to the project.
+3. **Edit:** the user sets keyframes.
+4. **Resolve:** combine the settings layers for each frame.
+5. **Write settings** in the engine's format, in an app-owned working folder.
+6. **Preview:** the engine renders 8-bit frames into a cache.
+7. **Deflicker:** measure previews, adjust the deflicker layer, repeat.
+8. **Final:** the engine renders 16-bit TIFFs in chunks.
+9. **Encode:** FFmpeg encodes each chunk to ProRes, then joins them by stream copy.
+
+Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg as files and never pass through Java or Compose image classes, which usually hold 8 bits per channel.
+
+### Components [DESIGN]
+
+| Module | Responsibility | Depends on |
+| --- | --- | --- |
+| `core` | Domain model, interpolation, layers, deflicker maths. Pure Kotlin, no I/O | nothing |
+| `process` | External process runner: timeout, cancel, logs, stall detection | nothing |
+| `project` | Project file, migration, working folder | `core` |
+| `metadata` | ExifTool wrapper | `core`, `process` |
+| `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
+| `engine-rawtherapee` | RawTherapee adapter | `engine-api`, `process` |
+| `engine-adobe` | DNG Converter and Photoshop adapter (Milestone 2) | `engine-api`, `process` |
+| `verify` | Bit-depth and settings checks | `engine-api` |
+| `video` | FFmpeg wrapper | `process` |
+| `render` | Chunking and retry; queue, cache and resume from Milestone 3 | `engine-api`, `process`, `video` |
+| `cli` | Command-line tool | all of the above |
+| `app` | Compose Desktop interface (Milestone 3) | all except `cli` |
+
+The engine interface is in guide section 2. Only exposure, temperature and tint are shared between engines; every other control belongs to its engine.
+
+### Interface
+
+The photo is the centre of the app. The layout follows the general arrangement of Adobe Lightroom, which photographers already know. LRTimelapse is a reference for features only, never for the interface: no window dominated by a metadata table with curves drawn over the preview. **Required by the owner:** the central view, the thumbnail strip, and controls on both sides. The details below are **[DESIGN]**.
+
+```
++--------------------------------------------------------------+
+| Sequence name       Frame | Grid | Compare            Export |
++------------+------------------------------------+------------+
+| LEFT       |                                    | RIGHT      |
+| Sequence   |                                    | Histogram  |
+| Engine     |           CENTRAL VIEW             | Basic      |
+| Keyframes  |                                    | controls   |
+| History    |                                    | Deflicker  |
++------------+------------------------------------+------------+
+| Play  |<  >|   frame 42 / 832   24 fps                       |
+| Curves (can be hidden)                                       |
+| Thumbnail strip (can be hidden)                              |
++--------------------------------------------------------------+
+```
+
+- **Central view**, one of:
+  - **Frame:** a single frame, fitted or zoomed. Playback happens here.
+  - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several.
+  - **Compare:** two frames, or before and after, side by side.
+  - Views share one interface, so another can be added without changing the panels or the strip.
+- **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence.
+- **Curves:** a strip above the thumbnails, on the same frame axis, showing exposure, luminance and settings over time. It never covers the photo.
+- **Left panel, for getting around:** sequence details, engine and its final bit depth, the keyframe list (click to jump), and history.
+- **Right panel, for changing things:** histogram, then sliders in collapsible groups built from the engine's controls. Each slider shows whether the current frame is a keyframe, and has previous and next keyframe buttons. Deflicker joins in Milestone 4.
+- Both side panels, the curves and the strip can be hidden and resized, and the app remembers the arrangement.
+- The current frame and selection are shared: choosing a frame in any view, the strip, the curves or the keyframe list updates all of them.
+- There is one workspace, with no separate modes for browsing and editing. Metadata is available in the left panel, not as the main view.
+- A neutral dark grey theme, so colours can be judged. Common actions have keyboard shortcuts.
+- Similar layout only: don't copy Adobe's icons, artwork, wording or name.
+
+### Settings layers
+
+Base, Keyframes, Holy grail and Deflicker are stored separately and combined only when an engine's settings are written:
+
+`exposure(frame) = interpolate(keyframes, frame) + holyGrail(frame) + deflicker(frame)`
+
+The sum is clamped to the engine's range, and clamping is reported. The holy grail layer exists in the model from the start but stays at zero until after the first release.
+
+### Reliability rules
+
+- Never trust exit codes. Success means the expected file exists, opens and has the right size.
+- Time out on lack of progress, not only on total time. Cancel only processes the app started.
+- Pass arguments as a list, never through a shell string.
+- Write to a temporary name, then rename.
+- Retry a failed frame once on its own, then report it and carry on. A final render with missing frames must say so clearly.
+- Call an engine 16-bit only after the level-count test passes for that engine version on this machine.
+
+### Known test material
+
+The owner has a local Sony FX3 sequence: 832 ARW frames, 4288x2848 by metadata, taken over almost 8 hours from evening into night **[TESTED: metadata read with ExifTool]**. All frames are 30 s at f/2.8 and auto white balance. The first 148 are at a constant ISO 100, the next ones climb to ISO 8000, and later frames switch often between ISO 6400 and 8000.
+
+- Frames 1 to 100 are the Milestone 1 test, because their exposure settings are constant.
+- The later frames contain camera exposure steps of about a third of a stop. They are good material for deflicker and holy grail, and will show visible jumps until those exist.
+- Because the camera chose white balance per frame, Milestone 1 tests should set an explicit temperature.
+
+The files stay out of the repository. Tests find them through the `KEYLAPSE_TEST_SEQUENCE` environment variable and are reported as skipped when it is unset.
+
+## Decisions
+
+| ID | Question | Owner's answer |
+| --- | --- | --- |
+| D1 | Name | Keylapse. The clearance check (`REL-4`) has not been done; the owner accepted that risk for now |
+| D2 | Open source and licence | Open source, GPL-3.0 |
+| D3 | Oldest supported macOS | macOS 14 |
+| D4 | Intel Macs | Not supported; Macs need Apple silicon |
+| D5 | Photoshop finals in the first public release | Yes, in Milestone 2 |
+| D6 | FFmpeg and ExifTool | Installed separately for now; bundled for the public release after a licence check |
+| D7 | Video colour | Tag Rec. 709 and compare in QuickTime |
+| D8 | Working colour space for finals | sRGB |
+| D9 | Bundle ID | `io.github.brianm998.keylapse` |
+| D10 | First iteration | Command line only, RawTherapee only |
+| D11 | Repository | Public, on GitHub under `brianm998`, base branch `develop` |
+| D12 | Test photos | Real raws stay out of the public repository; tests read a local folder |
+| D13 | Platforms | macOS, Linux and Windows, including the command line |
+| D14 | Interface style | Close to Adobe Lightroom's layout: a switchable central view, a thumbnail strip at the bottom, and controls on the left and right. It must not look like LRTimelapse |
+
+Design choices that follow from these, approved with this specification:
+
+- The Compose Desktop window moves from `FND-1` to Milestone 3, because Milestone 1 has no interface.
+- Milestone 1 renders finals in chunks and deletes the TIFFs after each verified segment. Resuming after a quit (`RENDER-2`) comes in Milestone 3.
+- `ENG-3` is split: the RawTherapee checks are in Milestone 1, the Adobe checks and preview-to-final comparison in Milestone 2.
+
+## Open questions
+
+None
+
+## Milestones
+
+### Milestone 1: folder and two keyframes to a 10-bit video, from the command line
+
+Backlog: `FND-1` to `FND-4`, `CORE-1` to `CORE-3`, `ENG-1`, the RawTherapee part of `ENG-3`, `RT-1` to `RT-3`, `VID-1` (ProRes 422 HQ only), and a minimal chunked render.
+
+`RT-1` comes early: the RawTherapee results were obtained with 5.10 on Linux, and running it on a Mac is **[UNTESTED]**.
+
+Commands:
+
+- `keylapse doctor` lists each tool's path, version and processor architecture, and says what is missing.
+- `keylapse render <folder> --out <file.mov> [--frames 1-100] [--fps 24] --keyframe "1:exposure=0,temperature=5200" --keyframe "100:exposure=1,temperature=4200"` renders the video. Frame numbers start at 1 and refer to the sequence sorted by capture time, then file name.
+
+Acceptance criteria:
+
+- The Gradle wrapper, including its `.jar`, is committed with the first module.
+- `./scripts/test.sh` builds and passes on an Apple silicon Mac, and in CI on GitHub on macOS, Linux and Windows, without RawTherapee or real raws installed.
+- Tool discovery and the process runner have tests for all three systems. Real renders on Linux and Windows are marked [UNTESTED] in the docs until someone has run one.
+- `keylapse doctor` reports RawTherapee, ExifTool and FFmpeg, warns on a Mac when one is an Intel build, and gives a clear message for a missing one.
+- Frames 1 to 100 of the FX3 sequence render to one ProRes 422 HQ file with exactly 100 frames at 24 fps, pixel format `yuv422p10le` and Rec. 709 tags, as shown by `ffprobe`.
+- Exposure and temperature move smoothly in the requested direction. Interpolation never overshoots, temperature is interpolated in mireds, and values hold before the first and after the last keyframe.
+- The RawTherapee finals pass the bit-depth check (guide 8.1), and the settings check (guide 8.2) shows exposure and temperature taking effect. Padded 8-bit output is rejected in a test.
+- FFmpeg reads the finals as `rgb48le`.
+- Names, sizes, modification times and checksums in the source folder are identical before and after a render.
+- TIFFs are deleted only after their segment's frame count is verified, and free disk space is checked before starting.
+- Process-runner tests cover a hang, a failure reported as success, heavy output, cancellation, and paths with spaces and quotes.
+- An unreadable raw is reported by name and does not stop the other frames from rendering.
+- Import handles 2,000 generated metadata records, and flags mixed cameras, mixed sizes and unreadable files.
+
+### Milestone 2: Adobe engines
+
+Backlog: `LEGAL-1` first, then `ADOBE-1` to `ADOBE-5`, a spike on DNG Converter and Photoshop under Windows, `ENG-2`, the rest of `ENG-3`, `ENG-4`, `TEST-1`.
+
+`ADOBE-3` must not start until the owner has read the `LEGAL-1` summary of the DNG Converter licence. If the licence forbids this use, the Adobe preview path is dropped and RawTherapee remains.
+
+Acceptance criteria:
+
+- Every row of the default-engine table (guide section 1) is tested, and Linux always defaults to RawTherapee.
+- The Windows spike says, with evidence, whether each Adobe program can be driven there. Unproven Adobe paths are not offered on Windows.
+- 500 DNG Converter previews render in chunks; a failure with exit code 0 is caught, and a simulated hang recovers.
+- Photoshop finals pass the bit-depth and settings checks and match DNG Converter previews within the limits in guide 8.3.
+- Photoshop documents that were already open are untouched, and a refused macOS permission gives clear guidance.
+- A regression test catches the `CameraRAWSettingsType.CAMERA` mistake, which ignores the edits but still gives valid 16-bit files.
+- Unknown XMP elements survive a round trip, and each exposed slider is confirmed to change the render.
+- Without Photoshop, the tool labels Adobe output "8-bit final".
+- A changed engine version triggers a warning, and versions never mix within one render.
+
+### Milestone 3: desktop interface
+
+Backlog: Compose Desktop window (from `FND-1`), `RENDER-1`, `RENDER-2`, `UI-1` to `UI-5`, `VID-2`, `VID-3`, and the ProRes 4444 and 10-bit HEVC parts of `VID-1`.
+
+Interface tests render offscreen and never open a window on the Mac's screen.
+
+Acceptance criteria:
+
+- The user can import a sequence, choose an engine, see its final bit depth, set keyframes with undo and redo, and export without knowing codec terms.
+- The owner approves offscreen mock-ups of the Frame, Grid and Compare views before the interface is built.
+- The layout matches the Interface section: Frame, Grid and Compare views in the centre, controls on the left and right, and curves and thumbnails at the bottom.
+- Choosing a frame in one place updates every other place, and switching views keeps the current frame and selection.
+- The grid and the thumbnail strip scroll smoothly with 2,000 frames.
+- Side panels, curves and the strip can be hidden and resized, and the arrangement survives a restart.
+- Sliders are built from the engine's controls; none is hard-coded.
+- Previews play at 24 fps from cache, and frames still rendering are marked.
+- Only changed frames render again, visible frames go first, and the cache has a size limit.
+- Dragging a slider feels immediate, approximate frames are marked, and a real render replaces them when the slider rests.
+- Quitting during a final render and reopening continues from the last finished chunk.
+- A curve view shows exposure, luminance and settings over time.
+
+### Milestone 4: deflicker
+
+Backlog: `DEFL-1` to `DEFL-3`.
+
+Acceptance criteria:
+
+- Added random flicker of 0.2 EV falls below the tolerance (0.01 EV RMS to start, then tuned) within 5 passes, on both RawTherapee and Adobe.
+- Luminance measurement matches known synthetic values and stays stable with moving headlights in frame.
+- Deflicker never changes user keyframes.
+- The user can set a reference area and smoothing, and see before and after curves.
+
+### Milestone 5: first public release
+
+Backlog: `TEST-2`, `TEST-3`, `REL-1` to `REL-4`.
+
+Acceptance criteria:
+
+- The owner has the results of the name check and confirms the name.
+- FFmpeg and ExifTool are bundled, with the licence check done and notices included.
+- Linux and Windows packages are built in CI, and each has been installed and used by hand to render a sequence.
+- A signed and notarized macOS build installs, gets its permissions and renders on a clean Apple silicon Mac, and is tested on macOS 14.
+- A results table covers every engine with raws from at least Canon, Nikon, Sony, Fujifilm and one DNG source.
+- A sequence of 1,000 frames or more finishes without intervention, with time, memory and disk use recorded.
+- A first-run guide explains installing engines, permissions, and what 8-bit and 16-bit finals mean.
+
+## Acceptance criteria
+
+These hold for the whole project, at every milestone:
+
+- Nothing in the source folder is ever created, changed or deleted.
+- No frame is reported as rendered unless its file exists, opens and has the expected size.
+- No engine is described as 16-bit until it has passed the check on that machine and version.
+- Finals always come from the raws, never from preview pixels.
+- `core` has no I/O.
+- No raw photos, tokens or personal paths are committed to the public repository.
+- `./scripts/test.sh` passes before anything is merged to `develop`.
+
+## How to try it
+
+On your Mac, after the setup steps are done and Milestone 1 is merged:
+
+1. In Terminal, go to the project folder and set the test sequence: `export KEYLAPSE_TEST_SEQUENCE="<folder with your raws>"`.
+2. Run `./gradlew :cli:installDist`, then `./cli/build/install/keylapse/bin/keylapse doctor`. Every tool should be found, with none marked as Intel.
+3. Run:
+
+   ```bash
+   ./cli/build/install/keylapse/bin/keylapse render "$KEYLAPSE_TEST_SEQUENCE" \
+     --frames 1-100 --fps 24 --out ~/Movies/keylapse-test.mov \
+     --keyframe "1:exposure=0,temperature=5200" \
+     --keyframe "100:exposure=1,temperature=4200"
+   ```
+
+4. Open the video in QuickTime Player. It should last a little over 4 seconds, and get steadily brighter and cooler relative to an unedited render, with no jumps caused by the edits. Flicker already in the photos will still be there.
+5. Compare the look with one of the frames in RawTherapee, to judge the Rec. 709 tagging (D7).
+6. Check that the source folder contains only your original files.
