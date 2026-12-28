@@ -88,6 +88,30 @@ class ToolDiscoveryTest {
         ToolDiscovery(OperatingSystem.WINDOWS, WindowsToolLocator(Path.of("C:\\Users\\u"), emptyMap()), env)
 
     @Test
+    fun `bundle between override and PATH on every platform`() {
+        for (os in OperatingSystem.entries) {
+            val locator = Platform.forSystem(os, home, emptyMap()).tools
+            val env = FakeEnv()
+            val bundle = Path.of("app resources", "tools")
+            val discovery = ToolDiscovery(os, locator, env, bundle)
+            for (tool in Tool.entries) {
+                val name = locator.executableNames(tool).first()
+                val path = env.add("system/$name", elf(0x3E))
+                val packaged = env.add(bundle.resolve(name).toString(), elf(0x3E))
+                val result = assertIs<ToolResult.Found>(discovery.find(tool, null, "system"))
+                assertEquals(if (tool == Tool.RAWTHERAPEE) path else packaged, result.path)
+                if (tool != Tool.RAWTHERAPEE) assertEquals(ToolSource.BUNDLED, result.source)
+                val user = env.add("custom/$name", elf(0x3E))
+                assertEquals(user, assertIs<ToolResult.Found>(discovery.find(tool, user.parent, "system")).path)
+                env.outputs[user] = null
+                assertIs<ToolResult.Broken>(discovery.find(tool, user, "system"))
+                env.outputs[packaged] = null
+                assertEquals(path, assertIs<ToolResult.Found>(discovery.find(tool, null, "system")).path)
+            }
+        }
+    }
+
+    @Test
     fun `user path wins over PATH`() {
         val env = FakeEnv()
         val user = env.add("/custom/ffmpeg", elf(0x3E), "ffmpeg version 7.1 Copyright")

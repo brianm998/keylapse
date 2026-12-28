@@ -6,7 +6,7 @@ Delivers `REL-*` licence work for STARTUP.md, Milestone 5 ("FFmpeg and ExifTool 
 
 | Field | Value |
 |---|---|
-| Owner's decision | **pending** |
+| Owner's decision | **Approved on 2026-12-28** (task #4400, section 8) |
 | Written | 2026-12-28 |
 | Machine used for evidence | Apple silicon Mac, macOS 27.2 (the default machine) |
 | Network | The tool that wrote this had no web access. Licence facts about programs come from the licence files and help output on this Mac, or from the programs' well-known licence terms and are marked **[DOCUMENTED]** only when they come from a file read here. Everything else is **[UNTESTED]** until a person opens the cited page. |
@@ -16,7 +16,7 @@ Delivers `REL-*` licence work for STARTUP.md, Milestone 5 ("FFmpeg and ExifTool 
 - Keylapse is GPL-3.0. Everything below is either under GPL-3.0-compatible terms or is run as a separate program.
 - FFmpeg may only be bundled as a **GPL, version 3, non-free-free** build (`--enable-gpl --enable-version3`, never `--enable-nonfree`). It must include `libx265` for HEVC, which makes the whole FFmpeg binary GPL.
 - Every binary release must be accompanied by the matching source code for FFmpeg and x265, and by a copy of each licence. Section 5 says how.
-- Two things need the owner: the patent questions (section 8) and the Perl runtime for ExifTool on macOS (section 3.2).
+- The owner approved the distribution choices in section 8. Patent clearance is not asserted.
 
 ## 2. What is shipped
 
@@ -71,7 +71,7 @@ ExifTool is a Perl program. Its own text says it may be used under the Perl Arti
 | Linux x86_64 | System `perl`, a dependency of the package | Nothing to bundle. |
 | Windows x86_64 | The ExifTool Windows build ships its own Perl runtime inside an `.exe` | Its licences must be copied into the notices; the exe's own `exiftool_files` directory must be kept whole **[UNTESTED]**. |
 
-Open point: which option for macOS. If Perl is bundled, Perl's source must also be offered.
+Option B was approved for macOS. Both macOS and Windows build private Perl from the pinned source and offer it alongside the release. The Windows launcher runs that Perl with the unmodified ExifTool script.
 
 ## 4. FFmpeg builds
 
@@ -89,18 +89,12 @@ All three builds use the same recipe. The recipe is the build instruction; no pr
 
 Release checks, run on the built binary before it is accepted:
 
-1. `ffmpeg -version` shows `--enable-gpl` and `--enable-version3`, and does not contain `nonfree`; its licence line reads "GNU General Public License version 3 or later".
+1. `ffmpeg -version` shows `--enable-gpl` and `--enable-version3`, and does not contain `--enable-nonfree`; `-L` confirms GNU GPL version 3 or later.
 2. `ffmpeg -buildconf` and `ffmpeg -encoders` list `libx265` and a ProRes encoder (`prores_ks`, plus `prores_videotoolbox` on a Mac).
 3. A short TIFF (`rgb48le`) to ProRes and HEVC render opens and has the right size (AGENTS.md "never trust an exit code").
 4. `otool -L` (macOS), `ldd` (Linux) or `objdump -p` (Windows) shows no library that is not on the allowed list.
 
-| Platform | Build | Source | Checksum | Matching source offer |
-|---|---|---|---|---|
-| macOS arm64 | Built from the release source tarball with the recipe above on an Apple silicon runner **[DESIGN]**. Example of a build with this shape that was run: Homebrew FFmpeg 9.1 **[TESTED]** | The FFmpeg release tarball from ffmpeg.org, and the x265 release tarball from the VideoLAN/MulticoreWare x265 download page. Pin exact versions in `scripts/ffmpeg/versions.txt`. **[UNTESTED]**: not yet created | SHA-256 of both tarballs, written in that file when pinned and checked by the build script before it compiles. **Pending: no network was available to fetch and hash them here.** SHA-256 of the produced binary is published with each release. | Section 5 |
-| Linux x86_64 | Same recipe, built static in a Linux container in CI **[DESIGN]** | Same tarballs | Same | Section 5 |
-| Windows x86_64 | Same recipe, cross-compiled with mingw-w64 in CI (`--arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-`), no VideoToolbox **[DESIGN]** | Same tarballs | Same | Section 5 |
-
-A third-party build that already has the right shape may replace the recipe on Linux and Windows to save work (the BtbN FFmpeg-Builds project publishes a "GPL" variant for both). **[UNTESTED]**: nothing from it was downloaded. It qualifies only if its release page gives a SHA-256, its `ffmpeg -version` passes check 1, and the exact source is available from the same project. Prefer the recipe.
+[DOCUMENTED] The stable formula metadata on the Apple silicon Mac on 2026-12-28 supplies source URLs and SHA-256 values for FFmpeg 9.1, x265 4.4, ExifTool 13.68 and Perl 5.44.0. See [tools.toml](../../packaging/tools.toml). [DESIGN] Each platform builds from those sources with [the release recipe](../../packaging/ffmpeg.sh), using native MinGW-w64 on Windows. [UNTESTED] Archive availability, resulting binaries and redistribution checks await native CI. The Homebrew binaries are excluded.
 
 ### 4.1 Builds that are ruled out
 
@@ -118,7 +112,7 @@ For FFmpeg and x265 (GPL), and for the JDK:
 2. The release notes say that these assets are the corresponding source for the bundled FFmpeg, x265 and Java runtime.
 3. The package contains `THIRD-PARTY-NOTICES.md`, the full GPL-3.0 text, and a `licenses/` directory with the licence of each bundled program.
 4. Any patch applied to FFmpeg or x265 is committed in the repository under `scripts/ffmpeg/patches/`. If there is none, the assets are the unmodified upstream tarballs.
-5. The assets stay available as long as the binary release does.
+5. The assets stay available as long as the binary release does. Include the ExifTool source and any shipped Perl source and launcher too. See [the packaging procedure](../decisions/4160-bundled-tools.md).
 
 This is a plan, not a legal check; the owner or a lawyer should confirm that hosting source next to the binary meets the GPL's source rule for the chosen way of distributing.
 
@@ -137,9 +131,9 @@ This is a plan, not a legal check; the owner or a lawyer should confirm that hos
 - If a POM lacks a licence but the licence has been read in the library's source, add `group\:artifact=SPDX-id` to `gradle/licence-overrides.properties` with a comment saying what was read.
 - Limit: the task checks Maven libraries only. FFmpeg, x265, ExifTool, Perl and the JDK are covered by this document and the release checks in section 4, not by Gradle.
 
-## 8. Open points for the owner
+## 8. Distribution decision
 
-These are questions, not conclusions. Keylapse's tool has no way to settle them.
+The original questions below record the scope of the decision.
 
 1. **HEVC (H.265) patents.** x265's licence covers copyright. This document makes no statement on whether patent licences from the HEVC patent pools are needed to distribute an HEVC encoder, or to use it, in the countries Keylapse is released in. Decision needed: ship `libx265` (needed for the HEVC output in the VID tickets) or ship ProRes only for the first release.
 2. **ProRes.** The `prores_ks` encoder is a separate implementation inside FFmpeg, not Apple's code. This document makes no statement on Apple patents or trademark use of "ProRes" for it. `prores_videotoolbox` calls Apple's own encoder and is not shipped. Decision needed: whether and how to name ProRes in packages and docs.
@@ -147,4 +141,4 @@ These are questions, not conclusions. Keylapse's tool has no way to settle them.
 4. **H.264.** Left out. Say if wanted; it brings `libx264` and the H.264 patent question.
 5. **Who hosts the source assets** and for how long (section 5).
 
-Owner's decision: **pending**
+**Owner’s decision [DOCUMENTED, task #4400, 2026-12-28]** Approve GPLv3 FFmpeg with libx265 and named ProRes 422 HQ and 4444 support. Omit H.264 encoding. Bundle Perl on macOS and Windows and use system Perl on Linux. Host matching source with the release as described in section 5.

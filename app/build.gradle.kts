@@ -1,3 +1,6 @@
+import java.nio.file.Files
+import java.nio.file.Path
+
 plugins {
     id("keylapse.kotlin-module")
     alias(libs.plugins.kotlin.compose)
@@ -28,11 +31,25 @@ dependencies {
 
 compose.desktop {
     application {
+        nativeDistributions {
+            packageName = "Keylapse"
+            packageVersion = "1.0.0"
+            modules("java.sql", "jdk.unsupported", "java.management")
+            appResourcesRootDir.set(rootProject.layout.buildDirectory.dir("native-tools/resources"))
+        }
         mainClass = "io.github.brianm998.keylapse.app.MainKt"
     }
 }
 
 tasks.withType<Test>().configureEach {
+    if (System.getenv("KEYLAPSE_TEST_SEQUENCE").isNullOrBlank()) {
+        val config = Path.of(System.getProperty("user.home"), ".config", "keylapse", "test-sequence")
+        if (Files.isRegularFile(config)) {
+            Files.readAllLines(config).firstOrNull()?.takeIf { it.isNotBlank() }?.let {
+                environment("KEYLAPSE_TEST_SEQUENCE", it)
+            }
+        }
+    }
     // Interface tests must never open a window: any AWT window then throws HeadlessException.
     systemProperty("java.awt.headless", "true")
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
@@ -46,4 +63,28 @@ tasks.register<Test>("renderMockups") {
     filter.includeTestsMatching("*MockupRenderTest")
     systemProperty("keylapse.mockups.outputDir", rootProject.layout.projectDirectory.dir("docs/design").asFile.absolutePath)
     outputs.upToDateWhen { false }
+}
+
+// Compose shares resource preparation with :app:run. Only packaging requests acquisition.
+tasks.configureEach {
+    if (name == "prepareAppResources") mustRunAfter(":bundleTools")
+    if (name == "createDistributable" || name == "createReleaseDistributable") {
+        dependsOn(":bundleTools")
+        // Compose 1.8.2 uses File.copyTo for resources, dropping POSIX execute bits.
+        // Repair the image before it goes to an installer or release signing.
+        doLast {
+            val tools = outputs.files.asFileTree.matching {
+                include("**/resources/tools/ffmpeg", "**/resources/tools/ffmpeg.exe")
+            }.singleFile.parentFile
+            if (tools.resolve("ffmpeg").isFile) {
+                val programs = listOf("ffmpeg", "ffprobe", "exiftool").map { tools.resolve(it) }
+                val perl = tools.resolve("exiftool_files/perl/bin/perl")
+                for (program in programs + listOfNotNull(perl.takeIf { it.exists() })) {
+                    check(program.setExecutable(true, false) && program.canExecute()) {
+                        "Cannot make $program executable"
+                    }
+                }
+            }
+        }
+    }
 }

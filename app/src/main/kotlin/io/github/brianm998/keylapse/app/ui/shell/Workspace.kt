@@ -114,7 +114,7 @@ fun Workspace(
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
                         val current = shell?.session?.app?.currentFrame?.collectAsState()?.value ?: 1
                         val preview = viewer?.picture(current)?.bitmap
-                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview) })
+                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer) })
                     }
                 }
                 Playback(viewer, browser)

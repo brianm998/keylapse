@@ -59,3 +59,18 @@ tasks.register<Test>("milestone4Real") {
     outputs.upToDateWhen { false }
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
+
+distributions.main {
+    contents {
+        from(rootProject.layout.buildDirectory.dir("native-tools/resources").map { it.asFile.listFiles().orEmpty() }) {
+            into("resources")
+            filesMatching(listOf("tools/ffmpeg", "tools/ffprobe", "tools/exiftool", "tools/exiftool_files/perl/bin/perl")) {
+                permissions { unix("0755") }
+            }
+            includeEmptyDirs = false
+        }
+    }
+}
+tasks.configureEach {
+    if (name in setOf("installDist", "distZip", "distTar")) dependsOn(":bundleTools")
+}
