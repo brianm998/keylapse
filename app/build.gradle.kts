@@ -19,6 +19,7 @@ dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.serialization.json)
     testImplementation(libs.coroutines.test)
+    testImplementation(testFixtures(project(":engine-api")))
 
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)

@@ -72,7 +72,7 @@ fun ApplicationScope.KeylapseWindow() {
             }
         }
         val mode by app.viewMode.collectAsState()
-        Workspace(mode, layout, app::setViewMode) { layout = it }
+        Workspace(mode, layout, app::setViewMode, app) { layout = it }
     }
 }
 

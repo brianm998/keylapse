@@ -1,5 +1,11 @@
 package io.github.brianm998.keylapse.app.ui.shell
 
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
+import io.github.brianm998.keylapse.app.ui.strip.ThumbnailStrip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -38,37 +44,42 @@ fun Workspace(
     mode: ViewMode = ViewMode.FRAME,
     layout: PanelLayout = PanelLayout(),
     select: (ViewMode) -> Unit = {},
+    app: AppState? = null,
     update: (PanelLayout) -> Unit = {},
 ) {
     KeylapseTheme {
-        BoxWithConstraints(Modifier.fillMaxSize().background(KeylapseColors.Background)) {
+        val browser = app?.let { rememberBrowser(it) }
+        val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
+            .onKeyEvent(browser::navigate).focusable()
+        BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background)) {
             val horizontal = maxWidth.value.toInt() - 320
             val vertical = maxHeight.value.toInt() - 40 - 34 - 180
             val (left, right) = layout.fit(Area.LEFT, Area.RIGHT, horizontal)
             val (curves, strip) = layout.fit(Area.CURVES, Area.STRIP, vertical)
             Column(Modifier.fillMaxSize()) {
-                TopBar(mode, select)
+                TopBar(mode, select, app?.sequence?.collectAsState()?.value?.file?.fileName?.toString())
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (left > 0) {
                         LeftPanel((left - 6).dp, layout, update)
                         Handle(Area.LEFT, left, horizontal - right, layout, update)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
-                        views.getValue(mode).Content()
+                        views.getValue(mode).Content(browser)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
                         RightPanel((right - 6).dp, layout, update)
                     }
                 }
-                Playback()
+                Playback(browser)
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
                     Curves((curves - 6).dp)
                 }
                 if (strip > 0) {
                     Handle(Area.STRIP, strip, vertical - curves, layout, update)
-                    Thumbnails((strip - 6).dp)
+                    if (browser != null) ThumbnailStrip(browser, (strip - 6).dp)
+                    else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
                 }
             }
         }
