@@ -59,7 +59,7 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
                 r is FrameResult.Failed -> return failed("Test render ${job.index} failed: ${r.reason}", inconclusive = true)
                 r is FrameResult.Ok && !Files.isRegularFile(r.file) ->
                     return failed("The engine reported success but wrote no file for test render ${job.index}.")
-                r is FrameResult.Ok -> files += r.file
+                r is FrameResult.Ok -> files.add(r.file)
             }
         }
         val bitDepth = BitDepthCheck.check(files[0], bitDepthBorder)
