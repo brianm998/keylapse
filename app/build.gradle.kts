@@ -106,6 +106,25 @@ compose.desktop {
                 // Keep this value for every release so an upgrade replaces the old install.
                 upgradeUuid = "6e0a4f4a-3c53-4a0d-9d52-1f6a7c1e6b41"
             }
+            macOS {
+                bundleID = "io.github.brianm998.keylapse"
+                minimumSystemVersion = "14.0"
+                iconFile.set(rootProject.layout.projectDirectory.file("packaging/macos/keylapse.icns"))
+                entitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(rootProject.layout.projectDirectory.file("packaging/macos/entitlements.plist"))
+                infoPlist {
+                    extraKeysRawXml = rootProject.layout.projectDirectory.file("packaging/macos/Info-extra.xml").asFile.readText()
+                }
+                // Credentials come from the environment and the keychain only. Without an identity the build stays unsigned.
+                val identity = System.getenv("KEYLAPSE_SIGN_IDENTITY")
+                if (!identity.isNullOrBlank()) {
+                    signing {
+                        sign.set(true)
+                        this.identity.set(identity)
+                        System.getenv("KEYLAPSE_SIGN_KEYCHAIN")?.takeIf { it.isNotBlank() }?.let { keychain.set(it) }
+                    }
+                }
+            }
         }
         mainClass = "io.github.brianm998.keylapse.app.MainKt"
     }

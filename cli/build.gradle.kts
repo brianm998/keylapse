@@ -27,7 +27,7 @@ application {
 
 tasks.test {
     systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -48,6 +48,16 @@ tasks.register<Test>("milestone2Real") {
     systemProperty("keylapse.real.state", state.resolve("state.tsv").path)
     systemProperty("keylapse.real.report", state.resolve("milestone-2.md").path)
     testLogging { showStandardStreams = true }
+}
+
+// Deliberately outside check: deflicker with the real engines on the coordinator Mac. It takes a long time.
+// Needs KEYLAPSE_TEST_SEQUENCE; the raw report goes to cli/build/milestone4/milestone-4-raw.md.
+tasks.register<Test>("milestone4Real") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("milestone4-real") }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 distributions.main {
