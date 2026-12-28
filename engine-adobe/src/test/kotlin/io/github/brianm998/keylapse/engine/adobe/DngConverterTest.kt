@@ -45,7 +45,7 @@ class DngConverterTest {
             assertEquals(100, maxOf(image.width, image.height))
             assertEquals(null, ok.label)
         }
-        assertEquals(2, Files.list(dir.resolve("scratch")).use { s -> s.filter { it.fileName.toString().startsWith("attempt1-batch") && it.toString().endsWith(".log") }.count() }.toInt())
+        assertEquals(2, Files.list(dir.resolve("scratch")).use { s -> s.filter { Regex("attempt1-batch\\d\\.log").matches(it.fileName.toString()) }.count() }.toInt())
         assertFalse(Files.list(dir.resolve("scratch/dng")).use { it.findAny().isPresent })
     }
 
