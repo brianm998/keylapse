@@ -46,7 +46,11 @@ interface RawEngine {
 
     suspend fun detect(): Detection
 
+    /** The controls that are exposed: for an engine version, only those that passed the slider check. */
     fun controls(version: String): List<ControlSpec>
+
+    /** Every control the engine can write, proven or not; used only by the slider check. */
+    fun candidateControls(version: String): List<ControlSpec> = controls(version)
 
     suspend fun canOpen(sample: Path): OpenResult
 

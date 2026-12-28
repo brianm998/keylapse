@@ -93,7 +93,18 @@ class RenderCommandTest {
         override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, segments.sumOf { it.frames }, expected.rate)
     }
 
+    private var facts: io.github.brianm998.keylapse.verify.EngineFacts? = null
+
     private fun wiring() = Wiring(
+        engines = facts?.let { f ->
+            EngineSet(
+                facts = { f },
+                engineFor = { option, dir ->
+                    val fake = FakeEngine(dir)
+                    CheckableEngine(dir, fake, renders, obeys).also { check(!option.isEightBitFinal) }
+                },
+            )
+        },
         engineFor = { dir ->
             val fake = FakeEngine(dir)
             faults.forEach { (i, f) -> fake.inject(i, f) }
@@ -238,7 +249,9 @@ class RenderCommandTest {
             listOf("--frames", "0-3") to "start at 1",
             listOf("--frames", "5-2") to "before the start",
             listOf("--frames", "1-99") to "outside the sequence of 6",
-            listOf("--keyframe", "2:contrast=1") to "unknown control",
+            listOf("--keyframe", "2:sharpness=1") to "unknown control",
+            listOf("--keyframe", "2:contrast=1") to "has no 'contrast' control",
+            listOf("--keyframe", "2:rt-contrast=1") to "has no 'rt-contrast' control",
             listOf("--keyframe", "2:exposure=9") to "outside the range",
             listOf("--keyframe", "2:temperature=500") to "outside the range",
             listOf("--keyframe", "9:exposure=1") to "outside the sequence",
@@ -276,5 +289,42 @@ class RenderCommandTest {
         assertTrue("IMG_007.ARW" in text)
         assertTrue(Files.isRegularFile(movie()))
         assertEquals(before, snapshot())
+    }
+
+    private fun machine(rt: Boolean = false, dng: Boolean = false) = io.github.brianm998.keylapse.verify.EngineFacts(
+        io.github.brianm998.keylapse.engine.HostSystem.MACOS, rawTherapeeInstalled = rt, dngConverterInstalled = dng,
+        photoshopInstalled = false, photoshopWorking = false,
+    )
+
+    @Test fun printsTheEngineVersionAndFinalDepthBeforeRendering() {
+        facts = machine(rt = true, dng = true)
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        val line = text.indexOf("Engine: fake 1.0; final bit depth: 16-bit")
+        assertTrue(line >= 0, text)
+        assertTrue(line < text.indexOf("Frames 6 of 6"), text)
+        assertTrue(Files.isRegularFile(movie()))
+    }
+
+    @Test fun engineOptionRefusesAnEngineThatIsNotOffered() {
+        facts = machine(dng = true)
+        val (code, text) = cli(*base, "--engine", "rawtherapee")
+        assertEquals(EXIT_USAGE, code, text)
+        assertTrue("RawTherapee is not installed" in text, text)
+        assertFalse(Files.exists(movie()))
+        assertEquals(EXIT_USAGE, cli(*base, "--engine", "darktable").first)
+    }
+
+    @Test fun engineOptionNeedsAnEngineSet() {
+        val (code, text) = cli(*base, "--engine", "adobe")
+        assertEquals(EXIT_USAGE, code, text)
+        assertEquals(0, renders.get())
+    }
+
+    @Test fun noEngineAtAllIsAClearFailure() {
+        facts = machine()
+        val (code, text) = cli(*base)
+        assertEquals(EXIT_FAILED, code, text)
+        assertTrue("No engine is available" in text, text)
     }
 }

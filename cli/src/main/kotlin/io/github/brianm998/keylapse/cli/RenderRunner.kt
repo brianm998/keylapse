@@ -12,7 +12,6 @@ import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.RawEngine
-import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.metadata.ImportIssue
 import io.github.brianm998.keylapse.metadata.IssueKind
@@ -22,6 +21,7 @@ import io.github.brianm998.keylapse.render.ChunkPlan
 import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
+import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.verify.BitDepthVerdict
 import io.github.brianm998.keylapse.verify.EngineVerifier
 import io.github.brianm998.keylapse.verify.SettingsVerdict
@@ -37,6 +37,10 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
+
+private object EightBit {
+    const val LABEL = io.github.brianm998.keylapse.verify.EngineChoice.EIGHT_BIT_LABEL
+}
 
 /** Exit codes of `keylapse render`. */
 const val EXIT_OK = 0
@@ -67,8 +71,12 @@ class RenderRunner(
             err("Error: ${e.message}")
             EXIT_FAILED
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { runDirectory?.let(::removeRunDirectory) }
-            err("Cancelled. Nothing was written to the source folder, and the unfinished files were removed.")
+            val kept = withContext(NonCancellable) { runDirectory?.let(::keepOrRemove) } ?: false
+            if (kept) {
+                err("Cancelled. Nothing was written to the source folder. Finished chunks are kept: run the same command again to continue, or add --restart to start again.")
+            } else {
+                err("Cancelled. Nothing was written to the source folder, and the unfinished files were removed.")
+            }
             EXIT_CANCELLED
         } catch (e: Exception) {
             err("Error: ${e.message ?: e.javaClass.simpleName}")
@@ -102,7 +110,9 @@ class RenderRunner(
         val range = (request.frames ?: FrameRangeText(1, sequence.size)).toRange(sequence.size)
 
         val verifyDirectory = work.finals.resolve("verify")
-        val probe = wiring.engineFor(verifyDirectory)
+        val store = VerificationStore(wiring.verificationFolder)
+        val selected = selectEngine(wiring, store, request.engine)
+        val probe = selected.engineFor(verifyDirectory)
         val installed = when (val d = probe.detect()) {
             is Detection.Installed -> d
             Detection.NotInstalled -> throw WiringException("The ${probe.id} engine is not installed. Run 'keylapse doctor'.")
@@ -121,9 +131,15 @@ class RenderRunner(
         if (plan.clamps.isNotEmpty()) reportClamps(plan.clamps)
 
         val first = sequence.frame(range.first)
-        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}")
+        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}${selected.option?.label?.let { " ($it)" } ?: ""}")
 
-        if (!checkEngine(wiring, probe, installed.version, samplesOf(jobs.map { it.source }), verifyDirectory)) return EXIT_FAILED
+        if (selected.eightBit) {
+            // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
+            out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
+        } else {
+            if (!checkEngine(wiring, store, probe, installed.version, samplesOf(jobs.map { it.source }), verifyDirectory)) return EXIT_FAILED
+            out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
+        }
 
         val chunks = ChunkPlan(jobs, first.width ?: FALLBACK_WIDTH, first.height ?: FALLBACK_HEIGHT)
         val missing = ArrayList<MissingFrame>()
@@ -131,12 +147,23 @@ class RenderRunner(
         var done = 0
         val started = nanoTime()
         var runDirectory: Path? = null
-        val finalRender = FinalRender(wiring.engineFor, wiring.encoder, wiring.disk)
-        finalRender.render(chunks, request.rate, target).flowOn(Dispatchers.IO).collect { event ->
+        val journalDirectory = work.segments.resolve("final-" + RenderJournal.sha256(source.toString().toByteArray()).take(16))
+        var completed = false
+        val finalRender = FinalRender(selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version, finalBits = if (selected.eightBit) 8 else 16)
+        finalRender.render(chunks, request.rate, target, journalDirectory, request.restart).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
                     runDirectory = event.directory
                     onRunDirectory(event.directory)
+                }
+                is RenderEvent.Resumed ->
+                    out("Continuing an earlier render: ${event.chunks} chunks (${event.frames} frames) are already done and were checked.")
+                is RenderEvent.Restarting -> out(event.reason)
+                is RenderEvent.ResumeRefused -> {
+                    exit = EXIT_FAILED
+                    err("Error: an earlier render of this folder was stopped, but it cannot be continued because:")
+                    for (d in event.differences) err("  - $d")
+                    err("Nothing was changed. Run the same command with --restart to discard it and start again.")
                 }
                 is RenderEvent.Retrying -> out("Retrying ${event.source.fileName}: ${event.reason}")
                 is RenderEvent.Skipped -> {
@@ -155,7 +182,7 @@ class RenderRunner(
                     } else {
                         out("Wrote ${event.file} (${jobs.size} frames, ${Files.size(event.file)} bytes)")
                     }
-                    runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
+                    completed = true
                 }
                 is RenderEvent.Incomplete -> {
                     exit = EXIT_INCOMPLETE
@@ -171,10 +198,11 @@ class RenderRunner(
                 is RenderEvent.Failed -> {
                     exit = EXIT_FAILED
                     err("Error: the render failed: ${event.reason}")
-                    runDirectory?.let { err("Files kept for inspection: $it") }
+                    runDirectory?.let { err("Files kept for inspection: $it. Run the same command again to continue from the last finished chunk.") }
                 }
             }
         }
+        if (completed) runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
         if (exit == EXIT_OK && flagged.unreadable > 0) {
             err("Incomplete: ${flagged.unreadable} raw files could not be read and are not in the video.")
             exit = EXIT_INCOMPLETE
@@ -194,13 +222,13 @@ class RenderRunner(
 
     /** Checks the keyframes against the sequence and the engine's controls, before any rendering. */
     private fun planSettings(request: RenderRequest, frames: Int, specs: List<ControlSpec>): Plan {
-        val byName = SharedControl.entries.associate { it.name.lowercase() to specs.firstOrNull { s -> s.shared == it } }
+        val byName = specs.associateBy { it.cliName }
         val perControl = LinkedHashMap<String, MutableList<Keyframe>>()
         for (k in request.keyframes) {
             if (k.frame > frames) throw InputError("--keyframe at frame ${k.frame} is outside the sequence of $frames frames")
             for ((name, value) in k.values) {
                 val spec = byName[name]
-                    ?: throw InputError("This engine has no '$name' control; it offers ${specs.joinToString { it.label.lowercase() }}")
+                    ?: throw InputError("This engine has no '$name' control; it offers ${specs.joinToString { it.cliName }}")
                 if (value < spec.min || value > spec.max) {
                     throw InputError("--keyframe at frame ${k.frame}: $name=${plain(value)} is outside the range ${plain(spec.min)} to ${plain(spec.max)} this engine accepts")
                 }
@@ -212,7 +240,7 @@ class RenderRunner(
         val ranges = LinkedHashMap<String, ClosedFloatingPointRange<Double>>()
         val engineKeys = LinkedHashMap<String, String>()
         for ((name, list) in perControl) {
-            val spec = byName.getValue(name)!!
+            val spec = byName.getValue(name)
             val key = ControlKey(name, spec.interpolation, SettingValue.Numeric(spec.default))
             keys += key
             try {
@@ -230,8 +258,7 @@ class RenderRunner(
      * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
      * checks and stores the result. Returns false, after explaining, when they do not pass.
      */
-    private suspend fun checkEngine(wiring: Wiring, engine: RawEngine, version: String, samples: List<Path>, directory: Path): Boolean {
-        val store = VerificationStore(wiring.verificationFolder)
+    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, samples: List<Path>, directory: Path): Boolean {
         val verifier: EngineVerifier = wiring.verifier(store)
         var found = store.lookup(engine.id, version)
         if (found == null || !found.passed) {
@@ -277,6 +304,14 @@ class RenderRunner(
         err("Warning: ${clamps.size} values were outside the engine's range and were clamped:")
         for (c in clamps.take(MAX_LISTED)) err("  frame ${c.frame} ${c.control}: ${plain(c.requested)} became ${plain(c.used)}")
         if (clamps.size > MAX_LISTED) err("  and ${clamps.size - MAX_LISTED} more")
+    }
+
+    /** Removes a cancelled render's directory unless it holds finished chunks that a later run can continue from. */
+    private fun keepOrRemove(directory: Path): Boolean {
+        val read = RenderJournal.read(directory)
+        if (read is RenderJournal.Read.Found && read.journal.chunks.isNotEmpty()) return true
+        removeRunDirectory(directory)
+        return false
     }
 
     @OptIn(ExperimentalPathApi::class)

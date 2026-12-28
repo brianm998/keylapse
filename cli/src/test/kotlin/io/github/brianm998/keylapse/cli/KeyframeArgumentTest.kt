@@ -41,9 +41,14 @@ class KeyframeArgumentTest {
     }
 
     @Test fun unknownControlNamesTheKnownOnes() {
-        val message = error("3:contrast=1")
-        assertTrue("unknown control 'contrast'" in message)
-        assertTrue("exposure, temperature, tint" in message)
+        val message = error("3:sharpness=1")
+        assertTrue("unknown control 'sharpness'" in message)
+        assertTrue("exposure, temperature, tint, contrast" in message)
+    }
+
+    @Test fun acceptsEnginesOwnControlNames() {
+        val k = KeyframeParser.parse("4:contrast=10,rt-contrast=5,shadows=-20")
+        assertEquals(mapOf("contrast" to 10.0, "rt-contrast" to 5.0, "shadows" to -20.0), k.values)
     }
 
     @Test fun aFrameGivenTwiceIsRefused() {

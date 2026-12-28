@@ -12,6 +12,8 @@ data class XmpFrameSettings(
     val exposureEv: Double,
     val temperatureKelvin: Double? = null,
     val tint: Double = 0.0,
+    /** Other scalar controls by Camera Raw name (see [AdobeControls]); each is written as a whole number. */
+    val scalars: Map<String, Double> = emptyMap(),
 )
 
 /**
@@ -61,6 +63,11 @@ class XmpWriter(private val processVersion: String = DEFAULT_PROCESS_VERSION) {
         put("HasSettings", "True")
         put("AlreadyApplied", "False")
         put("Exposure2012", formatExposure(settings.exposureEv))
+        for ((key, value) in settings.scalars) {
+            val spec = requireNotNull(AdobeControls.spec(key)) { "Unknown Adobe control: $key" }
+            require(spec.shared == null) { "$key is not a plain scalar control" }
+            put(key, formatScalar(spec, value))
+        }
         val kelvin = settings.temperatureKelvin
         if (kelvin == null) {
             put("WhiteBalance", "As Shot")
@@ -91,6 +98,12 @@ class XmpWriter(private val processVersion: String = DEFAULT_PROCESS_VERSION) {
         fun formatKelvin(kelvin: Double): String {
             require(kelvin.isFinite() && kelvin > 0) { "Temperature must be positive kelvin" }
             return kelvin.roundToInt().toString()
+        }
+
+        /** A whole number inside the control's range; a value outside it is an error, not clamped. */
+        fun formatScalar(spec: io.github.brianm998.keylapse.engine.ControlSpec, value: Double): String {
+            require(value.isFinite() && value in spec.min..spec.max) { "Invalid ${spec.key}: $value" }
+            return value.roundToInt().toString()
         }
 
         fun formatTint(tint: Double): String {

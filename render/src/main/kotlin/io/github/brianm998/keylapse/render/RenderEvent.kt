@@ -13,5 +13,14 @@ sealed interface RenderEvent {
 
     /** [file] is null when no frames survived. Partial movies stay in the run directory. */
     data class Incomplete(val file: Path?, val missing: List<MissingFrame>) : RenderEvent
+
+    /** The journal of an earlier render was used: [chunks] chunks with [frames] frames are already done. */
+    data class Resumed(val chunks: Int, val frames: Int) : RenderEvent
+
+    /** An earlier render's work is not (all) reused, for [reason]. */
+    data class Restarting(val reason: String) : RenderEvent
+
+    /** The earlier render was made from other inputs. Nothing was changed; start again to discard it. */
+    data class ResumeRefused(val differences: List<String>) : RenderEvent
     data class Failed(val reason: String) : RenderEvent
 }

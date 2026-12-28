@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
@@ -33,13 +34,17 @@ class RenderCommand(
     private val fps by option("--fps", help = "Frame rate, such as 24, 23.976 or 30000/1001.").default("24")
     private val keyframe by option(
         "--keyframe",
-        help = "FRAME:control=value[,control=value], for example \"1:exposure=0,temperature=5200\". Controls: exposure, temperature, tint. Repeatable.",
+        help = "FRAME:control=value[,control=value], for example \"1:exposure=0,temperature=5200\". Controls: exposure, temperature, tint, and the engine's own proven ones (a name of the other engine is refused). Repeatable.",
     ).multiple()
     private val workDir by option("--work-dir", help = "Folder for working files. Default: the cache folder. Must be outside the source folder.")
 
+    private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
+
+    private val restart by option("--restart", help = "Discard an interrupted render of this folder and start again. Default: continue it from the last finished chunk.").flag()
+
     override fun run() {
         val request = try {
-            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir)
+            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine, restart)
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)

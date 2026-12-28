@@ -20,17 +20,17 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
     fun mayDescribeAs16Bit(engine: RawEngine, version: String): Boolean = store.isVerified16Bit(engine.id, version)
 
     suspend fun verify(engine: RawEngine, version: String, sample: Path): VerificationRecord {
-        val (bitDepth, settings) = run(engine, version, sample)
-        return store.save(engine.id, version, bitDepth, settings)
+        val (bitDepth, settings, preview) = run(engine, version, sample)
+        return store.save(engine.id, version, bitDepth, settings, preview)
     }
 
-    private suspend fun run(engine: RawEngine, version: String, sample: Path): Pair<BitDepthReport, SettingsReport> {
+    private suspend fun run(engine: RawEngine, version: String, sample: Path): Triple<BitDepthReport, SettingsReport, PreviewMatchSummary> {
         val controls = engine.controls(version)
         val exposure = controls.firstOrNull { it.shared == SharedControl.EXPOSURE }
         val temperature = controls.firstOrNull { it.shared == SharedControl.TEMPERATURE }
         if (exposure == null || temperature == null) {
             val msg = "The engine has no ${if (exposure == null) "exposure" else "temperature"} control, so its settings cannot be checked."
-            return skipped(msg) to SettingsReport(SettingsVerdict.INCONCLUSIVE, msg)
+            return Triple(skipped(msg), SettingsReport(SettingsVerdict.INCONCLUSIVE, msg), notChecked(msg))
         }
         val evZero = 0.0.coerceIn(exposure.min, exposure.max)
         val evUp = (evZero + 1.0).coerceAtMost(exposure.max)
@@ -38,7 +38,7 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
         val warm = WARM_K.coerceIn(temperature.min, temperature.max)
         if (evUp <= evZero || warm <= cool) {
             val msg = "The control ranges are too narrow to test exposure and temperature."
-            return skipped(msg) to SettingsReport(SettingsVerdict.INCONCLUSIVE, msg)
+            return Triple(skipped(msg), SettingsReport(SettingsVerdict.INCONCLUSIVE, msg), notChecked(msg))
         }
         val variants = listOf(
             evZero to temperature.default, evUp to temperature.default, evZero to cool, evZero to warm,
@@ -64,7 +64,8 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
         }
         val bitDepth = BitDepthCheck.check(files[0], bitDepthBorder)
         val settings = SettingsCheck.check(files[0], files[1], files[2], files[3])
-        return bitDepth to settings
+        val preview = checkPreviews(engine, sample, controls, exposure, temperature)
+        return Triple(bitDepth, settings, preview)
     }
 
     private fun defaults(controls: List<ControlSpec>): Map<String, SettingValue> =
@@ -74,14 +75,59 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
 
     private fun skipped(msg: String) = BitDepthReport(BitDepthVerdict.INCONCLUSIVE, 0, 0, 0, emptyList(), false, msg)
 
-    private fun failed(msg: String, inconclusive: Boolean = false): Pair<BitDepthReport, SettingsReport> {
+    private fun notChecked(why: String) = PreviewMatchSummary(PreviewVerdict.INCONCLUSIVE, "Preview match not checked: $why")
+
+    /**
+     * Renders a preview and a final of [sample] at each of [PREVIEW_EXPOSURES] (those inside the control's range)
+     * and compares them. The overall verdict is the worst one; a preview that cannot be rendered is inconclusive.
+     */
+    private suspend fun checkPreviews(
+        engine: RawEngine, sample: Path, controls: List<ControlSpec>, exposure: ControlSpec, temperature: ControlSpec,
+    ): PreviewMatchSummary {
+        val evs = PREVIEW_EXPOSURES.filter { it >= exposure.min && it <= exposure.max }
+        if (evs.isEmpty()) return notChecked("the exposure range is too narrow.")
+        val jobs = evs.mapIndexed { i, ev ->
+            FrameJob(sample, i, defaults(controls) + (exposure.key to num(ev)) + (temperature.key to num(temperature.default)))
+        }
+        val (finals, previews) = try {
+            engine.renderFinals(jobs).toList() to engine.renderPreviews(jobs, PREVIEW_EDGE).toList()
+        } catch (e: Exception) {
+            return notChecked("the engine stopped while rendering: ${e.message}")
+        }
+        val lines = ArrayList<String>()
+        var worst = PreviewVerdict.PASS
+        for ((i, ev) in evs.withIndex()) {
+            val f = finals.firstOrNull { it.index == i } as? FrameResult.Ok
+            val p = previews.firstOrNull { it.index == i } as? FrameResult.Ok
+            val report = when {
+                f == null || p == null -> null
+                !Files.isRegularFile(f.file) || !Files.isRegularFile(p.file) -> null
+                else -> PreviewMatch.compare(f.file, p.file)
+            }
+            val label = "%+.1f EV".format(ev)
+            if (report == null) {
+                lines += "$label: no final and preview to compare."
+                if (worst == PreviewVerdict.PASS) worst = PreviewVerdict.INCONCLUSIVE
+            } else {
+                lines += "$label: ${report.message}"
+                if (report.verdict == PreviewVerdict.FAIL) worst = PreviewVerdict.FAIL
+            }
+        }
+        return PreviewMatchSummary(worst, lines.joinToString(" "))
+    }
+
+    private fun failed(msg: String, inconclusive: Boolean = false): Triple<BitDepthReport, SettingsReport, PreviewMatchSummary> {
         val bv = if (inconclusive) BitDepthVerdict.INCONCLUSIVE else BitDepthVerdict.FAIL
         val sv = if (inconclusive) SettingsVerdict.INCONCLUSIVE else SettingsVerdict.FAIL
-        return BitDepthReport(bv, 0, 0, 0, emptyList(), false, msg) to SettingsReport(sv, msg)
+        return Triple(BitDepthReport(bv, 0, 0, 0, emptyList(), false, msg), SettingsReport(sv, msg), notChecked(msg))
     }
 
     companion object {
         const val COOL_K = 4000.0
         const val WARM_K = 8000.0
+
+        /** Exposures (EV) for the preview-match check, including +2 EV. */
+        val PREVIEW_EXPOSURES = listOf(-1.0, 0.0, 1.0, 2.0)
+        const val PREVIEW_EDGE = 1024
     }
 }

@@ -67,6 +67,36 @@ class FinalRenderTest {
             .render(ChunkPlan(jobs, 40, 30), FrameRate(24), target)
     }
 
+    @Test fun stopsWhenTheEngineVersionChangesBetweenChunks() = runBlocking {
+        var installed = "1.0"
+        val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val renderer = FinalRender(
+            { dir ->
+                val inner = engine(dir)
+                object : RawEngine by inner {
+                    override suspend fun detect() = Detection.Installed(installed, Path.of("fake-engine"))
+                }
+            },
+            encoder, DiskSpace { free }, lockedVersion = "1.0",
+        )
+        val events = mutableListOf<RenderEvent>()
+        renderer.render(ChunkPlan(jobs, 40, 30), FrameRate(24), output).collect {
+            events += it
+            if (it is RenderEvent.SegmentReady) installed = "2.0"
+        }
+        val failed = assertIs<RenderEvent.Failed>(events.last())
+        assertTrue("1.0" in failed.reason && "2.0" in failed.reason && "never mixed" in failed.reason, failed.reason)
+        assertEquals(1, calls.size)
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun keepsRenderingWhileTheVersionStaysTheSame() = runBlocking {
+        val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val events = FinalRender(::engine, encoder, DiskSpace { free }, lockedVersion = "1.0")
+            .render(ChunkPlan(jobs, 40, 30), FrameRate(24), output).toList()
+        assertEquals(RenderEvent.Complete(output), events.last())
+    }
+
     @Test fun retriesOnceThenCompletes() = runBlocking {
         faults = mapOf(2 to FakeEngine.Fault.FAIL_ONCE)
         assertEquals(RenderEvent.Complete(output), render(3).last())

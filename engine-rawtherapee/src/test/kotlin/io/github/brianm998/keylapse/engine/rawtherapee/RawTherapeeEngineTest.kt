@@ -72,6 +72,22 @@ class RawTherapeeEngineTest {
         }
     }
 
+    @Test fun onlyProvenControlsAreExposedButCandidatesAreWritten() {
+        val shown = engine().controls("5.13").map { it.key }
+        assertEquals(listOf("Compensation", "Temperature", "Green"), shown)
+        val candidates = engine().candidateControls("5.13").map { it.key }
+        assertContains(candidates, "Exposure/Contrast")
+        assertContains(candidates, "Shadows & Highlights/Shadows")
+        val pp3 = Pp3Writer.write("5.13", mapOf("Exposure/Contrast" to Numeric(25.0), "Shadows & Highlights/Shadows" to Numeric(40.0)), null).lines()
+        val exposure = pp3.indexOf("[Exposure]")
+        assertTrue(pp3.indexOf("Contrast=25") > exposure && pp3.indexOf("Contrast=25") < pp3.indexOf("[White Balance]"))
+        assertTrue(pp3.indexOf("[Shadows & Highlights]") > 0)
+        assertContains(pp3, "Shadows=40")
+        assertContains(pp3, "Enabled=true")
+        assertFailsWith<IllegalArgumentException> { Pp3Writer.write("5.13", mapOf("Exposure/Contrast" to Numeric(500.0)), null) }
+        assertFalse("Contrast=" in Pp3Writer.write("5.13", emptyMap(), null))
+    }
+
     @Test fun batchesAndPartialFailures() = runBlocking {
         val jobs = jobs("normal", "warm", "different", "missing", "garbage", "jpeg", "normal", "short")
         val original = Files.writeString(source.resolve("input 0.ARW.pp3"), "keep")

@@ -1,14 +1,12 @@
 package io.github.brianm998.keylapse.engine.adobe
 
-import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
-import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
 import io.github.brianm998.keylapse.engine.RawEngine
-import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.engine.forVersion
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.SourceFolderGuard
 import kotlinx.coroutines.Dispatchers
@@ -52,11 +50,9 @@ class AdobeEngine(
         }
     }
 
-    override fun controls(version: String) = listOf(
-        ControlSpec("Exposure2012", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR),
-        ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 2000.0, 50000.0, 5500.0, 50.0, InterpolationKind.MIRED),
-        ControlSpec("Tint", SharedControl.TINT, "Tint", -150.0, 150.0, 0.0, 1.0, InterpolationKind.LINEAR),
-    )
+    override fun controls(version: String) = AdobeControls.entries.forVersion(version)
+
+    override fun candidateControls(version: String) = AdobeControls.entries.forVersion(version, includeUntested = true)
 
     override suspend fun canOpen(sample: Path): OpenResult =
         listOf(FrameJob(sample, 0, emptyMap())).let { jobs ->
@@ -162,6 +158,7 @@ class AdobeEngine(
 
     private fun toXmp(settings: Map<String, SettingValue>): XmpFrameSettings {
         fun number(key: String) = (settings[key] as? SettingValue.Numeric)?.value
-        return XmpFrameSettings(number("Exposure2012") ?: 0.0, number("Temperature"), number("Tint") ?: 0.0)
+        val extra = AdobeControls.scalarKeys.mapNotNull { key -> number(key)?.let { key to it } }.toMap()
+        return XmpFrameSettings(number("Exposure2012") ?: 0.0, number("Temperature"), number("Tint") ?: 0.0, extra)
     }
 }
