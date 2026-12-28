@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":process"))
     implementation(project(":video"))
     testImplementation(testFixtures(project(":engine-api")))
+    testImplementation(libs.coroutines.test)
 }
 
 tasks.test {
