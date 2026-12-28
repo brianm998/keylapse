@@ -16,9 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The oldest Apple silicon runner GitHub offers. The app's minimum stays macOS 14.
         include:
           - name: macOS arm64
-            os: macos-14
+            os: macos-15
           - name: Linux x86_64
             os: ubuntu-24.04
           - name: Windows x86_64
@@ -37,7 +38,7 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Test
-        run: ./scripts/test.sh
+        run: ./scripts/test.sh --continue
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -55,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-24.04, windows-2022]
+        os: [macos-15, ubuntu-24.04, windows-2022]
     defaults:
       run:
         shell: bash
@@ -90,7 +91,7 @@ jobs:
       - name: Build and check relocated programs, licences and CLI discovery
         run: |
           python -B packaging/test_bundle.py
-          ./gradlew :app:createDistributable :cli:installDist
+          ./gradlew :app:createDistributable :cli:installDist -Pkeylapse.bundleTools
           python -B packaging/smoke.py
           ./gradlew :video:testBundledVideo
       - name: Retain native sources and build recipes

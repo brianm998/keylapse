@@ -39,7 +39,8 @@ is_macho() { file -b "$1" | grep -q 'Mach-O'; }
 bad=0
 while IFS= read -r -d '' f; do
     is_macho "$f" || continue
-    archs=$(lipo -archs "$f" 2>/dev/null || true)
+    # Apple's lipo by path: an old MacPorts one has no -archs option.
+    archs=$(/usr/bin/lipo -archs "$f" 2>/dev/null || true)
     case " $archs " in *" arm64 "*) ;; *) echo "Not Apple silicon: $f ($archs)" >&2; bad=1 ;; esac
 done < <(find "$APP" -type f -print0)
 [ "$bad" = 0 ] || exit 1

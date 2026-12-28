@@ -14,9 +14,11 @@ def require(condition, message):
 
 def dependencies(program, target):
     if target == "macos-arm64":
-        lines = subprocess.check_output(["otool", "-L", program], text=True).splitlines()[1:]
+        lines = subprocess.check_output(["/usr/bin/otool", "-L", program], text=True).splitlines()[1:]
         libs = [line.strip().split(" (")[0] for line in lines]
         allowed = r"^(/System/Library/|/usr/lib/)"
+        minimum = re.search(r"^\s*minos (\d+)", subprocess.check_output(["/usr/bin/otool", "-l", program], text=True), re.M)
+        require(minimum and int(minimum[1]) <= 14, f"{program} needs a macOS newer than 14")
     elif target == "windows-x64":
         dump = subprocess.check_output(["objdump", "-p", program], text=True)
         libs = re.findall(r"DLL Name: (\S+)", dump)
@@ -26,7 +28,8 @@ def dependencies(program, target):
     else:
         lines = subprocess.check_output(["ldd", program], text=True).splitlines()
         libs = [line.split()[0] for line in lines]
-        allowed = r"^(linux-vdso|/lib\S*/ld-linux|lib(c|m|gcc_s|stdc\+\+|pthread|dl|rt|atomic|z)\.so)"
+        # libmvec is glibc's vector maths, in the same package as libm. The others are on every desktop Linux.
+        allowed = r"^(linux-vdso|/lib\S*/ld-linux|lib(c|m|mvec|gcc_s|stdc\+\+|pthread|dl|rt|atomic|z)\.so)"
     require(libs and all(re.match(allowed, lib, re.I) for lib in libs), f"{program}: {libs}")
 
 

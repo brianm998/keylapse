@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -14,12 +15,28 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 MANIFEST = tomllib.loads((HERE / "tools.toml").read_text())
 BUILD = HERE.parent / "build"
+MACOS_MINIMUM = "14.0"
 
 
 def host():
     cpu = platform.machine().lower()
     return {("Darwin", "arm64"): "macos-arm64", ("Linux", "x86_64"): "linux-x64",
             ("Windows", "amd64"): "windows-x64"}[platform.system(), cpu]
+
+
+def use_host_tools(target):
+    """Make every child build use this system's own tools. Returns the Bash to run."""
+    if target == "macos-arm64":
+        # Old MacPorts or Fink nm, ar and ranlib do not understand arm64 objects. FFmpeg's configure then
+        # misreads the symbol prefix, and linking fails with undefined *_neon symbols.
+        os.environ["PATH"] = os.pathsep.join(["/usr/bin", "/bin", "/usr/sbin", "/sbin", os.environ["PATH"]])
+        # The app's minimum macOS, whatever the build machine runs.
+        os.environ["MACOSX_DEPLOYMENT_TARGET"] = MACOS_MINIMUM
+    # Given a bare name, Windows looks in System32 before PATH and starts the WSL stub instead of MSYS2.
+    bash = shutil.which("bash")
+    if bash is None:
+        raise FileNotFoundError("bash is not on PATH")
+    return bash
 
 
 def digest(path):
@@ -88,6 +105,13 @@ def build_exif(sources, tools, target):
     launcher.chmod(0o755)
 
 
+def make_writable(root):
+    """Perl and some JDKs install read-only files. Gradle cannot copy over those in the next build, or sign them."""
+    for path in root.rglob("*"):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | stat.S_IWUSR)
+
+
 def documents(root, sources, assets, jdk):
     licenses = root / "licenses"
     licenses.mkdir()
@@ -138,6 +162,7 @@ def documents(root, sources, assets, jdk):
 
 def main(jdk, offline):
     target = host()
+    bash = use_host_tools(target)
     cache = BUILD / "tool-cache"
     cache.mkdir(parents=True, exist_ok=True)
     output = BUILD / "native-tools"
@@ -155,10 +180,11 @@ def main(jdk, offline):
             archive = acquire(MANIFEST["sources"][name], cache, offline)
             sources[name] = unpack(archive, work / name)
             shutil.copyfile(archive, assets / archive.name)
-        subprocess.run(["bash", (HERE / "ffmpeg.sh").as_posix(), sources["x265"].as_posix(),
+        subprocess.run([bash, (HERE / "ffmpeg.sh").as_posix(), sources["x265"].as_posix(),
                         sources["ffmpeg"].as_posix(), tools.as_posix(), target], cwd=work, check=True)
         build_exif(sources, tools, target)
         documents(root, sources, assets, jdk)
+        make_writable(root)
         from smoke import verify
         verify(root, target)
 

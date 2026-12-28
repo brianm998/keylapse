@@ -26,6 +26,36 @@ class BundleToolsTest(unittest.TestCase):
                 self.assertIn(pin["version"], pin["url"])
                 self.assertTrue(pin["url"].startswith("https://"))
 
+    def test_bash_is_a_full_path_and_macos_uses_apple_tools(self):
+        with patch.dict(bundle.os.environ, {"PATH": bundle.os.environ["PATH"]}):
+            self.assertTrue(Path(bundle.use_host_tools("linux-x64")).is_absolute())
+        with patch.dict(bundle.os.environ, {"PATH": "/opt/local/bin"}), \
+                patch.object(bundle.shutil, "which", return_value="/bin/bash"):
+            bundle.use_host_tools("macos-arm64")
+            path = bundle.os.environ["PATH"].split(bundle.os.pathsep)
+            self.assertLess(path.index("/usr/bin"), path.index("/opt/local/bin"))
+            self.assertEqual(bundle.os.environ["MACOSX_DEPLOYMENT_TARGET"], "14.0")
+
+    def test_read_only_files_become_writable_and_keep_execute(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "perl/bin/perl"
+            file.parent.mkdir(parents=True)
+            file.write_text("x")
+            file.chmod(0o555)
+            bundle.make_writable(Path(tmp))
+            file.write_text("y")
+            self.assertTrue(bundle.os.access(file, bundle.os.X_OK))
+
+    def test_linux_library_allow_list(self):
+        def check(*names):
+            listing = "".join(f"\t{name} (0x0)\n" for name in names)
+            with patch.object(smoke.subprocess, "check_output", return_value=listing):
+                smoke.dependencies("ffmpeg", "linux-x64")
+        check("linux-vdso.so.1", "libm.so.6", "libmvec.so.1", "libgcc_s.so.1", "libstdc++.so.6", "libc.so.6",
+              "/lib64/ld-linux-x86-64.so.2")
+        with self.assertRaises(RuntimeError):
+            check("libc.so.6", "libx265.so.215")
+
     def archive(self, root, entry):
         file = root / "input.tar.gz"
         with tarfile.open(file, "w:gz") as tar:
