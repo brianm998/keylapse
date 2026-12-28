@@ -219,6 +219,7 @@ class RenderRunner(
         finalRender.render(chunks, request.rate, target, journalDirectory, request.restart).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
+                    out("Final render budget: ${event.requiredBytes} bytes, ${chunks.chunkSize} frames per chunk")
                     runDirectory = event.directory
                     onRunDirectory(event.directory)
                 }
