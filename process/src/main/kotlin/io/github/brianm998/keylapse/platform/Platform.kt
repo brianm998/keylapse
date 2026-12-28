@@ -26,6 +26,7 @@ class Platform(
     val appDirs: AppDirs,
     val cloner: FileCloner,
     val diskSpace: DiskSpace,
+    val apps: AppLookup = UnavailableAppLookup,
 ) {
     companion object {
         /**
@@ -41,13 +42,13 @@ class Platform(
             diskSpace: DiskSpace = FileStoreDiskSpace,
         ): Platform = when (os) {
             OperatingSystem.MACOS -> Platform(
-                os, MacToolLocator(home), MacAppDirs(home), MacFileCloner(commands, guard), diskSpace,
+                os, MacToolLocator(home), MacAppDirs(home), MacFileCloner(commands, guard), diskSpace, MacAppLookup(home),
             )
             OperatingSystem.LINUX -> Platform(
                 os, LinuxToolLocator(home), LinuxAppDirs(home, env), LinuxFileCloner(commands, guard), diskSpace,
             )
             OperatingSystem.WINDOWS -> Platform(
-                os, WindowsToolLocator(home, env), WindowsAppDirs(home, env), WindowsFileCloner(guard), diskSpace,
+                os, WindowsToolLocator(home, env), WindowsAppDirs(home, env), WindowsFileCloner(guard), diskSpace, NotProvenAppLookup,
             )
         }
 

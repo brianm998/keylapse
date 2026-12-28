@@ -41,6 +41,17 @@ class DoctorTest {
         assertFalse(text.contains("WARNING"))
     }
 
+    @Test fun adobeIsListedAsOptionalAndNeverFails() {
+        val adobe = listOf(
+            io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult.NotInstalled(io.github.brianm998.keylapse.engine.AdobeProgram.DNG_CONVERTER, listOf("Spotlight")),
+            io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult.Unsupported(io.github.brianm998.keylapse.engine.AdobeProgram.PHOTOSHOP, "not available on this system"),
+        )
+        val text = DoctorFormatter.format(DoctorInput(OperatingSystem.LINUX, home, all(), arm, adobe))
+        assertEquals(0, text.exitCode)
+        assertTrue(text.text.contains("Adobe DNG Converter: not found (optional)"))
+        assertTrue(text.text.contains("Adobe Photoshop: not available on this system (optional)"))
+    }
+
     @Test fun oneMissing() {
         val r = all().map { if (it.tool == Tool.EXIFTOOL) ToolResult.Missing(Tool.EXIFTOOL, emptyList()) else it }
         val (code, text) = run(r)
