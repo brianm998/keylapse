@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -40,7 +41,12 @@ class DeflickerRunTest {
         val before = jobs.map { it.settings.toMap() }
         val initial = runner.run(jobs, options = DeflickerOptions(tolerance = 2.0))
         assertEquals(0, initial.passes)
-        val result = runner.run(jobs, previous)
+        val events = runner.events(jobs, previous, DeflickerOptions()).toList()
+        val result = (events.last() as DeflickerEvent.Finished).result
+        val progress = events.filterIsInstance<DeflickerEvent.Pass>()
+        assertEquals((1..result.passes).toList(), progress.map { it.number })
+        assertTrue(progress.all { it.rms != null && it.rms >= 0.01 })
+        assertEquals(initial.analysis.before, result.analysis.before)
         assertEquals(initial.analysis.target, result.analysis.target)
         assertTrue(result.passes in 1..5)
         assertTrue(result.gain > 1.5)

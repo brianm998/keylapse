@@ -8,9 +8,31 @@ data class DeflickerAnalysis(
     val window: Int,
     val area: Area?,
     val state: DeflickerState,
+    val reference: RelativeArea? = null,
+    val before: Map<Int, Double> = emptyMap(),
+    val after: Map<Int, Double> = emptyMap(),
+    val skipped: Set<Int> = emptySet(),
+    val passes: Int = 0,
+    val rms: Double? = null,
 ) {
     init {
         require(window > 0)
-        require(target.all { (frame, ev) -> frame > 0 && ev.isFinite() })
+        require(area == null || reference == null)
+        require(passes >= 0 && (rms == null || rms.isFinite() && rms >= 0))
+        require(skipped.all { it > 0 })
+        require(listOf(target, before, after).all { values -> values.all { (frame, ev) -> frame > 0 && ev.isFinite() } })
+    }
+}
+
+/** Fractions of the developed picture, independent of the viewer and engine preview sizes. */
+data class RelativeArea(val left: Double, val top: Double, val right: Double, val bottom: Double) {
+    init {
+        require(left >= 0 && left < right && right <= 1 && top >= 0 && top < bottom && bottom <= 1)
+    }
+
+    fun pixels(width: Int, height: Int): Area {
+        val x = (left * width).toInt().coerceAtMost(width - 1)
+        val y = (top * height).toInt().coerceAtMost(height - 1)
+        return Area(x, y, kotlin.math.ceil(right * width).toInt() - x, kotlin.math.ceil(bottom * height).toInt() - y)
     }
 }
