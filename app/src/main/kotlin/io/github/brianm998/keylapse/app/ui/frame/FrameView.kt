@@ -1,0 +1,92 @@
+package io.github.brianm998.keylapse.app.ui.frame
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.brianm998.keylapse.app.playback.Picture
+import io.github.brianm998.keylapse.app.theme.KeylapseColors
+import io.github.brianm998.keylapse.app.ui.shell.Label
+
+internal class Zoom {
+    var scale by mutableFloatStateOf(1f)
+        private set
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+
+    fun set(value: Float) {
+        val next = value.coerceIn(1f, 16f)
+        offset *= next / scale
+        scale = next
+        pan(Offset.Zero)
+    }
+
+    // Fractions of the fitted image keep the same point in view across resizes.
+    fun pan(delta: Offset) {
+        val bound = (scale - 1) / 2
+        val target = offset + delta
+        offset = Offset(target.x.coerceIn(-bound, bound), target.y.coerceIn(-bound, bound))
+    }
+}
+
+@Composable
+internal fun Action(label: String, selected: Boolean = false, click: () -> Unit) {
+    Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Panel)
+        .clickable(role = Role.Button, onClick = click).padding(horizontal = 9.dp, vertical = 5.dp)) {
+        Label(label, dim = false)
+    }
+}
+
+@Composable
+internal fun ZoomControls(zoom: Zoom) {
+    Action("Fit", zoom.scale == 1f) { zoom.set(1f) }
+    Action("−") { zoom.set(zoom.scale / 2) }
+    Label(" ${zoom.scale.toInt()}× ")
+    Action("+") { zoom.set(zoom.scale * 2) }
+}
+
+@Composable
+internal fun FrameView(viewer: Viewer) {
+    val current by viewer.app.currentFrame.collectAsState()
+    Column {
+        Preview(viewer.picture(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth())
+        Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            ZoomControls(viewer.zoom)
+        }
+    }
+}
+
+@Composable
+internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: String? = null) {
+    Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        picture.bitmap?.let { image ->
+            Image(image, caption, Modifier.aspectRatio(image.width.toFloat() / image.height)
+                .pointerInput(zoom) {
+                    detectDragGestures { change, delta ->
+                        change.consume()
+                        zoom.pan(Offset(delta.x / size.width, delta.y / size.height))
+                    }
+                }.graphicsLayer {
+                    scaleX = zoom.scale
+                    scaleY = zoom.scale
+                    translationX = zoom.offset.x * size.width
+                    translationY = zoom.offset.y * size.height
+                }, contentScale = ContentScale.Fit)
+        }
+        if (caption != null) Box(Modifier.align(Alignment.TopStart).padding(6.dp)
+            .background(KeylapseColors.Canvas).padding(5.dp)) { Label(caption, false) }
+        if (picture.mark != null) Text(picture.mark, color = KeylapseColors.Text, fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(6.dp).background(KeylapseColors.Panel).padding(6.dp))
+    }
+}
