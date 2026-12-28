@@ -18,7 +18,11 @@ brew install openjdk@21 ffmpeg exiftool
 
 Install RawTherapee from [rawtherapee.com](https://www.rawtherapee.com/downloads/).
 
-## Commands
+## Start the desktop app
+
+From the repository root with JDK 21, run `./gradlew :app:run` on macOS or Linux, or `.\gradlew.bat :app:run` in Windows PowerShell. Check the tools in the first-run guide, then choose **Open folder…** or drop a folder of raws onto the window. Choose an export folder outside the photo folder.
+
+## Command-line tools
 
 ```bash
 ./cli/build/install/keylapse/bin/keylapse doctor
