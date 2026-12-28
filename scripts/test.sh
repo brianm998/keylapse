@@ -6,10 +6,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # A JDK's "release" file states its version and architecture.
+# On Windows, JAVA_HOME looks like D:\a\_temp\jdk; Git Bash needs /d/a/_temp/jdk.
 usable() {
-    [ -n "$1" ] && [ -x "$1/bin/java" ] && [ -f "$1/release" ] &&
-        grep -q '^JAVA_VERSION="21[."]' "$1/release" &&
-        { [ "$(uname -s)" != Darwin ] || grep -q '^OS_ARCH="aarch64"' "$1/release"; }
+    local dir="$1"
+    [ -n "$dir" ] || return 1
+    if command -v cygpath >/dev/null 2>&1; then
+        dir="$(cygpath -u "$dir" 2>/dev/null || printf '%s' "$dir")"
+    fi
+    { [ -x "$dir/bin/java" ] || [ -x "$dir/bin/java.exe" ]; } && [ -f "$dir/release" ] &&
+        grep -q '^JAVA_VERSION="21[."]' "$dir/release" &&
+        { [ "$(uname -s)" != Darwin ] || grep -q '^OS_ARCH="aarch64"' "$dir/release"; }
 }
 
 if [ -n "${KEYLAPSE_JAVA_HOME:-}" ] && ! usable "$KEYLAPSE_JAVA_HOME"; then
