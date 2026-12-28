@@ -61,10 +61,13 @@ class CameraMatrixTest {
         assertTrue("Portrait orientation: not tested" in t)
     }
 
-    @Test fun passesWithFakeEngine() = runBlocking {
+    @Test fun fakeFinalsReachTheVerifierAndAreTooSmall() = runBlocking {
         val engine = FakeEngine(tmp.resolve("out"))
         val row = CameraMatrix.check(engine, "1.0", info("Sony", "Fake", "a.arw", null).copy(path = sample()), VerificationStore(tmp.resolve("store")), true, listOf(tmp))
-        assertEquals(CellVerdict.PASS, row.verdict, row.reason)
+        // Open, white balance and orientation pass; the fake's 32x24 finals are too small for the real checks.
+        assertEquals(CellVerdict.FAIL, row.verdict)
+        assertTrue("bit-depth" in row.reason, row.reason)
+        assertFalse("Orientation" in row.reason)
     }
 
     @Test fun unsupportedCameraGivesMessage() = runBlocking {
