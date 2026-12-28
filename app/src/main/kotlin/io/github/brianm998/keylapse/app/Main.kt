@@ -2,10 +2,13 @@ package io.github.brianm998.keylapse.app
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EngineController
+import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.ui.start.NativeFolderChooser
@@ -34,7 +37,7 @@ fun ApplicationScope.KeylapseWindow() {
     val wiring = remember { realWiring() }
     val engines = remember { EngineController(scope, wiring, app) }
     val session = remember { Session(scope, wiring, app, engines) }
-    val shell = remember { ShellContext(session, NativeFolderChooser, wiring.toolProblems) }
+    val exports = remember { ExportController(scope, session) }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val commands = remember {
@@ -51,6 +54,7 @@ fun ApplicationScope.KeylapseWindow() {
         ))
     }
     fun quit() {
+        exports.stopForQuit()
         app.close()
         normal.let {
             try {
@@ -62,7 +66,15 @@ fun ApplicationScope.KeylapseWindow() {
         }
         exitApplication()
     }
-    Window(onCloseRequest = ::quit, state = state, title = "Keylapse") {
+    // Quitting during an export asks first; the question is in the export overlay.
+    Window(onCloseRequest = { if (exports.requestQuit()) quit() }, state = state, title = "Keylapse") {
+        val clipboard = LocalClipboardManager.current
+        val shell = ShellContext(
+            session, NativeFolderChooser, wiring.toolProblems, exports,
+            chooseExportFolder = { NativeFolderChooser.choose("Choose where to save the video") },
+            copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
+            quit = ::quit,
+        )
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(640, 480)
             if (saved?.maximized == true) state.placement = WindowPlacement.Maximized
@@ -80,8 +92,9 @@ fun ApplicationScope.KeylapseWindow() {
                 Menu("Open Recent", enabled = recent.isNotEmpty()) {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
+                Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
-                Item("Quit", onClick = ::quit)
+                Item("Quit", onClick = { if (exports.requestQuit()) quit() })
             }
             commands.groupBy { it.menu }.forEach { (name, items) ->
                 Menu(name) {

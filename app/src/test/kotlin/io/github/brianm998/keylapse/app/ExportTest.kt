@@ -1,0 +1,313 @@
+package io.github.brianm998.keylapse.app
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import io.github.brianm998.keylapse.app.state.Diagnostics
+import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.state.ExportController
+import io.github.brianm998.keylapse.app.state.ExportRun
+import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
+import io.github.brianm998.keylapse.app.ui.export.ExportPreset
+import io.github.brianm998.keylapse.app.ui.export.WidthChoice
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.video.FrameRate
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ExportTest {
+    private val rigs = ArrayList<TestRig>()
+    private fun rig(block: TestRig.() -> Unit = {}) = TestRig().apply(block).also { rigs += it }
+
+    @AfterTest fun clean() = rigs.forEach { it.close() }
+
+    private fun TestRig.names(n: Int) = (1..n).map { "%02d.ARW".format(it) }.toTypedArray()
+
+    /** A rig with [n] photos imported and an export controller whose folder is made ready. */
+    private suspend fun opened(n: Int = 30, block: TestRig.() -> Unit = {}): Pair<TestRig, ExportController> {
+        val r = rig { photos(*names(n)); block() }
+        r.session.importFolder(r.source).join()
+        return r to controllerFor(r)
+    }
+
+    private fun controllerFor(r: TestRig, home: Path = r.root.resolve("home")): ExportController {
+        Files.createDirectories(r.root.resolve("out"))
+        return ExportController(r.scope, r.session, kotlinx.coroutines.Dispatchers.IO, home = home).also {
+            it.open()
+            it.update { f -> f.copy(folder = r.root.resolve("out").toString(), fileName = "clip.mov") }
+        }
+    }
+
+    private suspend fun until(what: String, cond: () -> Boolean) {
+        try {
+            withTimeout(20_000) { while (!cond()) delay(10) }
+        } catch (e: Exception) {
+            error("Timed out waiting for $what")
+        }
+    }
+
+    @Test fun choicesAreByPurposeWithAnEstimatedSizeAndTheLengthOfTheVideo() = runBlocking {
+        val (_, c) = opened()
+        c.update { it.copy(rate = FrameRate(25)) }
+        val s = c.summary.value
+        assertEquals(30, s.frames)
+        assertEquals("30 frames at 25 fps = 1.2 seconds", s.lengthText)
+        val sizes = ExportPreset.entries.map { p -> c.update { it.copy(preset = p) }; c.summary.value.estimatedBytes }
+        assertTrue(sizes.all { it > 0 })
+        assertTrue(sizes[0] < sizes[1] && sizes[1] < sizes[2], "sharing < editing < highest quality: $sizes")
+        // Codec words are only in the technical details.
+        assertTrue(ExportPreset.entries.none { it.title.contains("ProRes", true) || it.purpose.contains("HEVC", true) || it.purpose.contains("ProRes", true) })
+        assertTrue(ExportPreset.SHARING.technical.contains("HEVC"))
+        // Sharing is 1920 wide, never larger than the photo; editing keeps the photo size.
+        c.update { it.copy(preset = ExportPreset.SHARING) }
+        assertEquals(1920, c.summary.value.size!!.width)
+        c.update { it.copy(preset = ExportPreset.EDITING, width = WidthChoice.Fixed(1280)) }
+        assertEquals(1280, c.summary.value.size!!.width)
+        c.update { it.copy(width = WidthChoice.Original) }
+        assertEquals(6000, c.summary.value.size!!.width)
+        // The range changes the length.
+        c.update { it.copy(first = 5, last = 14, rate = FrameRate(24)) }
+        assertEquals(10, c.summary.value.frames)
+        c.update { it.copy(first = 0) }
+        assertFalse(c.summary.value.canStart)
+        c.update { it.copy(first = 5, last = 99) }
+        assertTrue(c.summary.value.problems.any { it.contains("frame range") })
+    }
+
+    @Test fun theFinalBitDepthIsStatedBeforeStarting() = runBlocking {
+        val (r, c) = opened(3)
+        // Not checked: said, and not called 16-bit.
+        c.recompute()
+        assertTrue(c.summary.value.bitDepthText.contains("not checked", true))
+        assertNotNull(c.summary.value.bitDepthWarning)
+        assertTrue(c.summary.value.canStart)
+        r.session.runEngineCheck()!!.join()
+        r.engines.refresh()
+        c.recompute()
+        assertTrue(c.summary.value.bitDepthText.startsWith("Final bit depth: 16-bit"))
+        assertNull(c.summary.value.bitDepthWarning)
+
+        val eight = rig {
+            photos("a.ARW")
+            facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = false, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+        }
+        eight.session.importFolder(eight.source).join()
+        val e = controllerFor(eight)
+        assertTrue(e.summary.value.bitDepthText.contains("8-bit final"))
+        assertTrue(e.summary.value.bitDepthWarning!!.contains("8-bit"))
+        assertNull(e.summary.value.photoshopNotice, "the 8-bit route does not use Photoshop")
+    }
+
+    @Test fun photoshopIsAnnouncedBeforeItStarts() = runBlocking {
+        val r = rig {
+            photos("a.ARW")
+            facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = false, dngConverterInstalled = true, photoshopInstalled = true, photoshopWorking = true)
+        }
+        r.session.importFolder(r.source).join()
+        val c = controllerFor(r)
+        assertTrue(c.summary.value.photoshopNotice!!.contains("open Photoshop"))
+        assertTrue(c.summary.value.canStart || c.summary.value.problems.isNotEmpty())
+    }
+
+    @Test fun theSourceFolderAnExistingFileAndALackOfSpaceAreRefusedBeforeStarting() = runBlocking {
+        val (r, c) = opened(3)
+        c.update { it.copy(folder = r.source.toString()) }
+        assertTrue(c.summary.value.problems.any { it.contains("photo folder") })
+        assertFalse(c.summary.value.canStart)
+        assertNull(c.start(), "nothing starts")
+        assertIs<ExportRun.Idle>(c.run.value)
+        // A folder inside the source folder is refused too.
+        val inside = Files.createDirectories(r.source.resolve("sub"))
+        c.update { it.copy(folder = inside.toString()) }
+        assertTrue(c.summary.value.problems.any { it.contains("photo folder") })
+        Files.delete(inside)
+
+        val out = r.root.resolve("out")
+        Files.writeString(out.resolve("taken.mov"), "x")
+        c.update { it.copy(folder = out.toString(), fileName = "taken.mov") }
+        assertTrue(c.summary.value.problems.any { it.contains("already exists") })
+
+        c.update { it.copy(fileName = "fresh.mov") }
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        r.freeBytes = 1_000
+        c.recompute()
+        assertTrue(c.summary.value.problems.any { it.contains("disk space") })
+        assertFalse(c.summary.value.canStart)
+    }
+
+    @Test fun anExportRunsToTheEndAndWritesTheVideoAndNeverTouchesTheSourceFolder() = runBlocking {
+        val (r, c) = opened(30)
+        val before = r.sourceSnapshot()
+        c.start()!!.join()
+        val done = assertIs<ExportRun.Finished>(c.run.value)
+        assertEquals(30, done.frames)
+        assertTrue(Files.isRegularFile(done.file) && Files.size(done.file) > 0)
+        assertEquals(r.root.resolve("out").toRealPath().resolve("clip.mov"), done.file)
+        assertEquals(before, r.sourceSnapshot())
+        // The 16-bit check ran first, and it is now stated.
+        assertTrue(r.engines.status.value.bitDepth!!.text == "16-bit")
+        // Nothing is left to continue.
+        c.checkForResume()
+        assertNull(c.resumeOffer.value)
+        assertTrue(c.diagnostics().contains("Export started"))
+    }
+
+    @Test fun progressCountsFramesAndCanBeCancelledWhileTheSequenceStaysUsable() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        until("the second chunk") { (c.run.value as? ExportRun.Running)?.done == 25 }
+        val running = c.run.value as ExportRun.Running
+        assertEquals(30, running.total)
+        assertTrue(c.isRunning)
+        // The sequence can be looked at meanwhile.
+        r.app.chooseFrame(7)
+        assertEquals(7, r.app.currentFrame.value)
+        // Quitting asks first.
+        assertFalse(c.requestQuit())
+        assertTrue(c.quitAsk.value)
+        c.stayOpen()
+        c.cancel()
+        job.join()
+        until("the cancel to show") { c.run.value is ExportRun.Cancelled }
+        val cancelled = assertIs<ExportRun.Cancelled>(c.run.value)
+        assertTrue(cancelled.canContinue, "the finished chunk is kept")
+        assertFalse(Files.exists(r.root.resolve("out").resolve("clip.mov")))
+        assertTrue(c.requestQuit(), "nothing runs, so quitting is not asked about")
+    }
+
+    @Test fun afterQuittingTheAppOffersToContinueFromTheLastFinishedChunk() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val first = HashSet<Int>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+            onJobs = { jobs -> if (jobs.first().index > 0) synchronized(first) { first += jobs.map { it.index } } }
+        }
+        val job = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        job.join()
+        assertTrue(first.containsAll((1..25).toList()))
+
+        // The app is opened again: a new controller finds the stopped export.
+        first.clear()
+        r.encoder.beforeEncode = {}
+        val again = controllerFor(r)
+        again.checkForResume()
+        val offer = assertNotNull(again.resumeOffer.value)
+        assertEquals(1, offer.chunks)
+        assertEquals(25, offer.frames)
+        assertEquals(30, offer.total)
+        again.resume()!!.join()
+        val done = assertIs<ExportRun.Finished>(again.run.value)
+        assertEquals(30, done.frames)
+        assertTrue(first.none { it <= 25 }, "the finished chunk is not rendered again: $first")
+        assertTrue(first.containsAll((26..30).toList()))
+    }
+
+    @Test fun leavingAStoppedExportRemovesItAndStopsOfferingIt() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        c.cancel()
+        job.join()
+        val again = controllerFor(r)
+        again.checkForResume()
+        assertNotNull(again.resumeOffer.value)
+        again.discardStopped()
+        assertNull(again.resumeOffer.value)
+        again.checkForResume()
+        assertNull(again.resumeOffer.value)
+    }
+
+    @Test fun missingFramesMakeAnIncompleteResultThatIsNeverSuccess() = runBlocking {
+        val (r, c) = opened(30) { onEngine = { it.inject(7, FakeEngine.Fault.FAIL_ALWAYS); it.inject(28, FakeEngine.Fault.FAIL_ALWAYS) } }
+        c.start()!!.join()
+        val result = assertIs<ExportRun.Incomplete>(c.run.value)
+        assertEquals(listOf(7, 28), result.missing.map { it.index })
+        assertEquals(30, result.total)
+        assertFalse(Files.exists(r.root.resolve("out").resolve("clip.mov")), "nothing is written to the destination")
+        assertTrue(c.diagnostics().contains("Missing frame 7"))
+        c.checkForResume()
+        assertNull(c.resumeOffer.value, "an incomplete export is not offered as something to continue")
+    }
+
+    @Test fun editsMadeDuringAnExportDoNotChangeIt() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val seen = HashMap<Int, SettingValue?>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 1) { gate.complete(Unit) } }
+            onJobs = { jobs -> if (jobs.first().index > 0) synchronized(seen) { jobs.forEach { seen[it.index] = it.settings[FakeEngine.EXPOSURE_KEY] } } }
+        }
+        val job = c.start()!!
+        gate.await()
+        r.app.execute(EditCommand.ChangeBaseValue(ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), SettingValue.Numeric(3.0)))
+        job.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        assertTrue(seen.values.all { (it as SettingValue.Numeric).value == 0.0 }, "the edit made later is not in the export: $seen")
+    }
+
+    @Test fun diagnosticsShortenTheHomeFolderAndCarryNoPhotoMetadata() {
+        val home = "/Users/someone"
+        val text = """
+            Frame 3 $home/Pictures/raw/IMG_0003.ARW failed
+            out|   Metadata:
+            out|     Make            : Acme
+            out|     encoder         : Lavf
+            out| frame=  10 fps=2.0
+            err| Model: Cam One
+            ISO = 400
+            -- done
+        """.trimIndent()
+        val cleaned = Diagnostics.clean(text, listOf(home))
+        assertTrue(cleaned.contains("~/Pictures/raw/IMG_0003.ARW"))
+        assertFalse(cleaned.contains("someone"))
+        assertFalse(cleaned.contains("Acme") || cleaned.contains("Lavf") || cleaned.contains("Cam One") || cleaned.contains("400"))
+        assertTrue(cleaned.contains("frame=  10") && cleaned.contains("-- done"))
+    }
+
+    @Test fun theDialogRendersOfflineForTheChoicesTheProgressAndTheQuitQuestion() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) { encoder.beforeEncode = { if (gate.isCompleted.not()) { gate.complete(Unit); awaitCancellation() } } }
+        val choices = OffscreenRenderer.render("export-choices", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        val closed = OffscreenRenderer.render("export-closed", 700, 900) { KeylapseTheme { androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {} } }
+        assertTrue(choices.pixel(350, 450) != closed.pixel(350, 450) || choices.pixel(100, 100) != closed.pixel(100, 100), "the dialog draws")
+        val job = c.start()!!
+        gate.await()
+        until("running") { c.run.value is ExportRun.Running }
+        OffscreenRenderer.render("export-progress", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        c.requestQuit()
+        OffscreenRenderer.render("export-quit", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        c.stayOpen()
+        c.cancel()
+        job.join()
+    }
+}

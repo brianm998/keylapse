@@ -1,0 +1,716 @@
+package io.github.brianm998.keylapse.app.state
+
+import io.github.brianm998.keylapse.app.playback.PreviewJobs
+import io.github.brianm998.keylapse.app.ui.export.ExportPreset
+import io.github.brianm998.keylapse.app.ui.export.WidthChoice
+import io.github.brianm998.keylapse.app.ui.export.durationText
+import io.github.brianm998.keylapse.app.ui.export.lengthText
+import io.github.brianm998.keylapse.app.ui.export.rateText
+import io.github.brianm998.keylapse.app.ui.export.sizeText
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.project.WorkingFolder
+import io.github.brianm998.keylapse.render.ChunkPlan
+import io.github.brianm998.keylapse.render.DiskSpace
+import io.github.brianm998.keylapse.render.FinalRender
+import io.github.brianm998.keylapse.render.MissingFrame
+import io.github.brianm998.keylapse.render.RenderEvent
+import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.VerificationStore
+import io.github.brianm998.keylapse.video.FrameRate
+import io.github.brianm998.keylapse.video.VideoSize
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.util.Properties
+import kotlin.coroutines.CoroutineContext
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+
+/** What the user chose in the export dialog. */
+data class ExportForm(
+    val preset: ExportPreset = ExportPreset.SHARING,
+    /** First frame, 1-based. */
+    val first: Int = 1,
+    /** Last frame, 1-based; 0 means the last frame of the sequence. */
+    val last: Int = 0,
+    val rate: FrameRate = FrameRate(24),
+    val width: WidthChoice = WidthChoice.PresetDefault,
+    val folder: String = "",
+    val fileName: String = "",
+)
+
+/** What the choices come to, worked out from the open sequence and the engine. [problems] stop the start. */
+data class ExportSummary(
+    val frames: Int = 0,
+    val firstFrame: Int = 1,
+    val lastFrame: Int = 0,
+    val lengthSeconds: Double = 0.0,
+    val lengthText: String = "",
+    val size: VideoSize? = null,
+    val estimatedBytes: Long = 0,
+    /** "16-bit", "8-bit final" or "not checked yet", with what it means. */
+    val bitDepthText: String = "",
+    /** Set when the final bit depth is not a checked 16: said before starting. */
+    val bitDepthWarning: String? = null,
+    val photoshopNotice: String? = null,
+    val technical: String = "",
+    val destination: Path? = null,
+    val problems: List<String> = emptyList(),
+) {
+    val canStart: Boolean get() = problems.isEmpty()
+}
+
+/** Where an export stands. Only one runs at a time. */
+sealed interface ExportRun {
+    data object Idle : ExportRun
+
+    /** Before the first frame: the engine's 16-bit check, or reading the plan. */
+    data class Checking(val what: String) : ExportRun
+
+    data class Running(
+        val done: Int,
+        val total: Int,
+        val failed: List<MissingFrame>,
+        val secondsLeft: Long?,
+        val note: String?,
+        val continued: Boolean,
+    ) : ExportRun {
+        val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+    }
+
+    data class Finished(val file: Path, val frames: Int) : ExportRun
+
+    /** Some frames could not be made. Nothing was written to the destination. [file] is the partial video, if any. */
+    data class Incomplete(val file: Path?, val missing: List<MissingFrame>, val total: Int) : ExportRun
+
+    /** [canContinue]: finished chunks are kept. [canRestart]: the earlier work does not fit and can be discarded. */
+    data class Failed(val reason: String, val canContinue: Boolean = false, val canRestart: Boolean = false) : ExportRun
+
+    data class Cancelled(val canContinue: Boolean, val done: Int) : ExportRun
+}
+
+/** An export that stopped with finished chunks, found when the sequence is opened again. */
+data class ResumeOffer(val form: ExportForm, val chunks: Int, val frames: Int, val total: Int) {
+    val text: String
+        get() = "An export of $total frames was stopped after $frames of them ($chunks finished chunks). " +
+            "Continue from there, or leave it?"
+}
+
+/**
+ * The export of the open sequence. It reads the choices, checks everything it can before rendering, and then runs the
+ * render in the background through [FinalRender]; the views only show [run]. The project is read once at the start, so
+ * edits made while it runs change nothing in it.
+ */
+class ExportController(
+    private val scope: CoroutineScope,
+    private val session: Session,
+    private val ioContext: CoroutineContext = Dispatchers.IO,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val home: Path = Path.of(System.getProperty("user.home")),
+    /** True on macOS, where Photoshop may ask for Automation access. */
+    private val mac: Boolean = System.getProperty("os.name").orEmpty().contains("Mac", ignoreCase = true),
+) {
+    private val app = session.app
+    private val engines = session.engines
+    private val wiring = session.wiring
+
+    private val _form = MutableStateFlow(ExportForm())
+    private val _summary = MutableStateFlow(ExportSummary(problems = listOf("Open a sequence first.")))
+    private val _run = MutableStateFlow<ExportRun>(ExportRun.Idle)
+    private val _dialog = MutableStateFlow(false)
+    private val _offer = MutableStateFlow<ResumeOffer?>(null)
+    private val _quitAsk = MutableStateFlow(false)
+    private val log = ArrayDeque<String>()
+
+    val form: StateFlow<ExportForm> = _form
+    val summary: StateFlow<ExportSummary> = _summary
+    val run: StateFlow<ExportRun> = _run
+    val dialogOpen: StateFlow<Boolean> = _dialog
+    val resumeOffer: StateFlow<ResumeOffer?> = _offer
+    val quitAsk: StateFlow<Boolean> = _quitAsk
+
+    @Volatile
+    private var job: Job? = null
+
+    @Volatile
+    private var journal: Path? = null
+
+    @Volatile
+    private var lastForm: ExportForm? = null
+
+    val isRunning: Boolean get() = _run.value.let { it is ExportRun.Checking || it is ExportRun.Running }
+
+    init {
+        scope.launch { engines.status.collect { recompute() } }
+    }
+
+    // ---- the dialog ----
+
+    fun open() {
+        val seq = app.sequence.value
+        var f = _form.value
+        if (seq != null && f.folder.isBlank()) {
+            val movies = home.resolve("Movies")
+            f = f.copy(folder = (if (Files.isDirectory(movies)) movies else home).toString())
+        }
+        if (seq != null && f.fileName.isBlank()) f = f.copy(fileName = freeName(f.folder, baseName(seq.project)))
+        if (!isRunning && _run.value !is ExportRun.Idle) _run.value = ExportRun.Idle
+        _form.value = f
+        _dialog.value = true
+        recompute()
+    }
+
+    fun close() {
+        _dialog.value = false
+    }
+
+    fun update(change: (ExportForm) -> ExportForm) {
+        _form.value = change(_form.value)
+        recompute()
+    }
+
+    /** Back to the choices after a result has been read. */
+    fun dismissResult() {
+        if (!isRunning) _run.value = ExportRun.Idle
+        recompute()
+    }
+
+    private fun baseName(project: Project) = Path.of(project.sourceFolder).fileName?.toString() ?: "timelapse"
+
+    private fun freeName(folder: String, base: String): String {
+        val dir = runCatching { Path.of(folder) }.getOrNull()
+        var name = "$base.mov"
+        var n = 2
+        while (dir != null && Files.exists(dir.resolve(name), NOFOLLOW_LINKS)) name = "$base $n.mov".also { n++ }
+        return name
+    }
+
+    private fun nativeSize(project: Project, frame: Int): VideoSize {
+        val info = session.details.value?.infos?.get(project.frames.getOrNull(frame - 1)?.name)
+        val w = info?.width
+        val h = info?.height
+        return if (w != null && h != null && w > 0 && h > 0) VideoSize(w, h) else VideoSize(FALLBACK_WIDTH, FALLBACK_HEIGHT)
+    }
+
+    fun recompute() {
+        val project = app.sequence.value?.project
+        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summarize(project, _form.value, engines.status.value)
+    }
+
+    private fun workRoot(project: Project): Path = wiring.workBase.toAbsolutePath().resolve(Session.workName(Path.of(project.sourceFolder)))
+
+    private fun journalDirectory(project: Project, source: Path): Path =
+        workRoot(project).resolve("segments").resolve("final-" + RenderJournal.sha256(source.toString().toByteArray()).take(16))
+
+    private fun requestFile(project: Project): Path = workRoot(project).resolve(REQUEST_FILE)
+
+    private fun nearestExisting(path: Path): Path {
+        var p: Path? = path.toAbsolutePath()
+        while (p != null && !Files.exists(p)) p = p.parent
+        return p ?: path.toAbsolutePath().root ?: path
+    }
+
+    /** Checks the choices against the sequence, the engine, the destination and the disk. Reads files, writes none. */
+    internal fun summarize(project: Project, form: ExportForm, status: EngineStatus): ExportSummary {
+        val problems = ArrayList<String>()
+        val count = project.frames.size
+        val first = form.first
+        val last = if (form.last <= 0) count else form.last
+        val rangeOk = first in 1..count && last in first..count
+        if (!rangeOk) problems += "The frame range must lie within frames 1 to $count, first before last."
+        val frames = if (rangeOk) last - first + 1 else 0
+        val native = nativeSize(project, if (rangeOk) first else 1)
+        val settings = form.preset.settings(native.width, form.width)
+        val size = try {
+            settings.outputSize(native.width, native.height)
+        } catch (e: IllegalArgumentException) {
+            problems += e.message ?: "That size is not possible."
+            null
+        }
+        val seconds = frames.toDouble() * form.rate.denominator / form.rate.numerator
+        val estimated = if (size != null) form.preset.estimatedBytes(size, frames) else 0L
+
+        // The final bit depth, and what the user must know before starting.
+        var depthText = ""
+        var depthWarning: String? = null
+        var photoshop: String? = null
+        val option = status.option
+        if (option == null || status.installed == null) {
+            problems += status.problem ?: "No engine is ready yet."
+        } else {
+            val engine = if (option.engine == EngineKind.ADOBE) "Adobe" else "RawTherapee"
+            when (val depth = status.bitDepth) {
+                BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine ${status.installed.version} passed the check on this machine."
+                BitDepth.EightBit -> {
+                    depthText = "Final bit depth: 8-bit final."
+                    depthWarning = "This is an 8-bit final: the photos are developed to 8 bits before the video is made, " +
+                        "so gradients such as skies can show banding. Install Photoshop for 16-bit."
+                }
+                BitDepth.Checking -> {
+                    depthText = "Final bit depth: being checked."
+                    problems += "The engine's 16-bit check is still running. Start the export when it has finished."
+                }
+                is BitDepth.CheckFailed -> {
+                    depthText = "Final bit depth: not 16-bit."
+                    problems += "$engine ${status.installed.version} did not pass the 16-bit check: ${depth.message}"
+                }
+                BitDepth.NotChecked, null -> {
+                    depthText = "Final bit depth: not checked yet."
+                    depthWarning = "$engine ${status.installed.version} has not been checked on this machine, so it is not called 16-bit yet. " +
+                        "Keylapse checks it on your first photo when the export starts, which takes a moment, and stops if it does not pass."
+                }
+            }
+            if (option.engine == EngineKind.ADOBE && !option.isEightBitFinal) {
+                photoshop = "Keylapse will open Photoshop to render your frames and will keep it busy until the export ends." +
+                    if (mac) " macOS may ask for Automation access." else ""
+            }
+        }
+        status.versionChange?.let { problems += "The engine was updated to ${it.installed.version}. Accept or decline that in the Engine panel before exporting." }
+
+        // Destination: never the source folder, never an existing file.
+        var destination: Path? = null
+        val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
+        if (source == null) {
+            problems += "The source folder is not there, so the photos cannot be rendered."
+        }
+        if (form.folder.isBlank() || form.fileName.isBlank()) {
+            problems += "Choose where to save the video."
+        } else {
+            val folder = runCatching { Path.of(form.folder).toAbsolutePath() }.getOrNull()
+            val name = form.fileName.trim().let { if (it.endsWith(".mov", ignoreCase = true)) it else "$it.mov" }
+            if (folder == null || runCatching { Path.of(name).fileName.toString() }.getOrNull() != name) {
+                problems += "That folder or file name cannot be used."
+            } else if (!Files.isDirectory(folder)) {
+                problems += "The folder $folder does not exist."
+            } else {
+                val real = folder.toRealPath()
+                destination = real.resolve(name)
+                if (source != null && real.startsWith(source)) {
+                    problems += "That is your photo folder. Keylapse never writes there; choose another folder."
+                } else if (Files.exists(destination, NOFOLLOW_LINKS)) {
+                    problems += "$name already exists in that folder and is not replaced. Choose another name."
+                }
+            }
+        }
+
+        // Disk space, before any rendering.
+        if (frames > 0 && size != null) {
+            val plan = ChunkPlan(listOf(FrameJob(Path.of("x"), first, emptyMap())) + (first + 1..last).map { FrameJob(Path.of("x"), it, emptyMap()) }, native.width, native.height)
+            val required = try {
+                DiskSpace.requiredBytes(plan, settings)
+            } catch (e: ArithmeticException) {
+                Long.MAX_VALUE
+            }
+            val work = nearestExisting(workRoot(project))
+            val free = wiring.disk.availableBytes(work)
+            if (free < required) {
+                problems += "Not enough free disk space for the working files: about ${sizeText(required)} are needed on ${tilde(work)} and ${sizeText(free)} are free."
+            }
+            destination?.parent?.let { folder ->
+                val room = wiring.disk.availableBytes(folder)
+                if (room < estimated) problems += "Not enough free disk space for the video: about ${sizeText(estimated)} are needed in ${tilde(folder)} and ${sizeText(room)} are free."
+            }
+        }
+
+        val frameText = if (frames == 0) "" else "$frames frames at ${rateText(form.rate)} fps = ${lengthText(seconds)}"
+        return ExportSummary(
+            frames = frames, firstFrame = first, lastFrame = last, lengthSeconds = seconds, lengthText = frameText,
+            size = size, estimatedBytes = estimated, bitDepthText = depthText, bitDepthWarning = depthWarning,
+            photoshopNotice = photoshop, technical = form.preset.technical, destination = destination, problems = problems,
+        )
+    }
+
+    private fun tilde(path: Path): String = Diagnostics.shorten(path.toString(), listOf(home.toString()))
+
+    // ---- running ----
+
+    /** Starts the export of the current choices from the beginning, discarding any earlier unfinished one. */
+    fun start(): Job? {
+        recompute()
+        return if (_summary.value.canStart) begin(_form.value, restart = true) else null
+    }
+
+    /** Continues the stopped export that [resumeOffer] describes, from its last finished chunk. */
+    fun resume(): Job? = (_offer.value?.form ?: lastForm)?.let { begin(it, restart = false) }
+
+    /** Starts again from the beginning with the choices of the last export; for an earlier export that cannot be continued. */
+    fun restart(): Job? = (lastForm ?: _offer.value?.form)?.let { begin(it, restart = true) }
+
+    private fun begin(form: ExportForm, restart: Boolean): Job? {
+        if (isRunning || app.sequence.value == null) return null
+        lastForm = form
+        _offer.value = null
+        _form.value = form
+        _dialog.value = true
+        _run.value = ExportRun.Checking("Getting ready")
+        val started = scope.launch(ioContext) {
+            try {
+                execute(form, restart)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                note("Failed: ${e.message ?: e.javaClass.simpleName}")
+                _run.value = ExportRun.Failed("The export could not be done: ${e.message ?: e.javaClass.simpleName}", canContinue = hasFinishedChunks())
+            }
+        }
+        started.invokeOnCompletion { if (it is CancellationException) afterCancel() }
+        job = started
+        return started
+    }
+
+    /** Stops the export. Finished chunks stay, so it can be continued. */
+    fun cancel() {
+        job?.cancel()
+    }
+
+    private fun hasFinishedChunks(): Boolean {
+        val dir = journal ?: return false
+        return (RenderJournal.read(dir) as? RenderJournal.Read.Found)?.journal?.chunks?.isNotEmpty() == true
+    }
+
+    private fun afterCancel() {
+        val keep = hasFinishedChunks()
+        val done = (_run.value as? ExportRun.Running)?.done ?: 0
+        if (!keep) discardFiles()
+        note("Cancelled; ${if (keep) "finished chunks are kept" else "nothing was kept"}")
+        _run.value = ExportRun.Cancelled(keep, done)
+    }
+
+    @OptIn(ExperimentalPathApi::class)
+    private fun discardFiles() {
+        val project = app.sequence.value?.project ?: return
+        try {
+            journal?.deleteRecursively()
+            Files.deleteIfExists(requestFile(project))
+        } catch (_: IOException) {
+        }
+        journal = null
+    }
+
+    private suspend fun execute(form: ExportForm, restart: Boolean) {
+        note("Export started${if (restart) "" else " (continuing)"}")
+        val status = engines.refresh()
+        val seq = app.sequence.value ?: return fail("No sequence is open.")
+        val project = seq.project // from here on, edits do not change this export
+        val summary = summarize(project, form, status)
+        if (summary.problems.isNotEmpty()) return fail(summary.problems.joinToString(" "))
+        val option = checkNotNull(status.option)
+        val installed = checkNotNull(status.installed)
+        val target = checkNotNull(summary.destination)
+        val source = Path.of(project.sourceFolder).toRealPath()
+        val work = WorkingFolder.create(wiring.workBase, Session.workName(Path.of(project.sourceFolder)), source)
+        val verifyFolder = work.finals.resolve("verify")
+
+        if (!option.isEightBitFinal && status.bitDepth != BitDepth.Verified16) {
+            _run.value = ExportRun.Checking("Checking ${installed.id} ${installed.version} for 16-bit output on your first photo")
+            val sample = session.sampleFile() ?: return fail("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
+            val record = try {
+                wiring.verifier(VerificationStore(wiring.verificationFolder)).verify(wiring.engineFor(option, verifyFolder), installed.version, sample)
+            } finally {
+                withContext(NonCancellable) { removeTree(verifyFolder) }
+            }
+            engines.refresh()
+            if (!record.passed) {
+                return fail("${installed.id} ${installed.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
+            }
+        }
+
+        val controls = wiring.engineFor(option, verifyFolder).controls(installed.version)
+        val jobFactory = PreviewJobs(project, controls)
+        val jobs = (summary.firstFrame..summary.lastFrame).map { jobFactory.job(it) }
+        val native = nativeSize(project, summary.firstFrame)
+        val plan = ChunkPlan(jobs, native.width, native.height)
+        val settings = form.preset.settings(native.width, form.width)
+        val dir = journalDirectory(project, source)
+        journal = dir
+        writeRequest(requestFile(project), form)
+        val render = FinalRender(
+            { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
+            lockedVersion = installed.version, finalBits = if (option.isEightBitFinal) 8 else 16, export = settings,
+        )
+
+        val failed = ArrayList<MissingFrame>()
+        var done = 0
+        var carried = 0
+        var continued = false
+        var shown: String? = null
+        val started = nanoTime()
+        fun publish() {
+            val fresh = done - carried
+            val left = if (fresh <= 0 || done >= jobs.size) null else ((nanoTime() - started) / 1e9 / fresh * (jobs.size - done)).toLong()
+            _run.value = ExportRun.Running(done, jobs.size, failed.toList(), left, shown, continued)
+        }
+        publish()
+        render.render(plan, form.rate, target, dir, restart).flowOn(ioContext).collect { event ->
+            when (event) {
+                is RenderEvent.Started -> { shown = null; publish() }
+                is RenderEvent.Resumed -> { continued = true; carried = event.frames; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }
+                is RenderEvent.Restarting -> { shown = event.reason; note(event.reason); publish() }
+                is RenderEvent.Retrying -> { shown = "Trying ${event.source.fileName} again: ${event.reason}"; note("Retry ${event.source.fileName}: ${event.reason}"); publish() }
+                is RenderEvent.Skipped -> {
+                    failed += event.frame
+                    done++
+                    note("Frame ${event.frame.index} (${event.frame.source.fileName}) failed: ${event.frame.reason}")
+                    publish()
+                }
+                is RenderEvent.SegmentReady -> { done += event.frames; shown = null; publish() }
+                is RenderEvent.Complete -> {
+                    if (!Files.isRegularFile(event.file, NOFOLLOW_LINKS) || Files.size(event.file) == 0L) {
+                        note("Reported success but ${event.file} is missing or empty")
+                        _run.value = ExportRun.Failed("The export reported success but the video ${tilde(event.file)} is missing or empty. Nothing can be trusted from it.")
+                    } else {
+                        note("Wrote ${event.file}")
+                        _run.value = ExportRun.Finished(event.file, jobs.size)
+                        withContext(NonCancellable) { removeTree(dir); Files.deleteIfExists(requestFile(project)) }
+                    }
+                }
+                is RenderEvent.Incomplete -> {
+                    note("Incomplete: ${event.missing.size} of ${jobs.size} frames could not be made")
+                    _run.value = ExportRun.Incomplete(event.file, event.missing, jobs.size)
+                    withContext(NonCancellable) { Files.deleteIfExists(requestFile(project)) }
+                }
+                is RenderEvent.ResumeRefused -> {
+                    note("Earlier export cannot be continued: ${event.differences.joinToString("; ")}")
+                    _run.value = ExportRun.Failed(
+                        "The earlier export cannot be continued because " + event.differences.joinToString("; ") + ". Nothing was changed.",
+                        canRestart = true,
+                    )
+                }
+                is RenderEvent.Failed -> {
+                    note("Failed: ${event.reason}")
+                    _run.value = ExportRun.Failed(event.reason, canContinue = hasFinishedChunks())
+                }
+            }
+        }
+    }
+
+    private fun fail(reason: String) {
+        note("Not started: $reason")
+        _run.value = ExportRun.Failed(reason)
+    }
+
+    @OptIn(ExperimentalPathApi::class)
+    private fun removeTree(path: Path) {
+        try {
+            path.deleteRecursively()
+        } catch (_: IOException) {
+        }
+    }
+
+    // ---- stopped exports ----
+
+    /** Looks for an export of the open sequence that stopped with finished chunks, and offers to continue it. */
+    fun checkForResume() {
+        val project = app.sequence.value?.project
+        if (project == null || isRunning) {
+            _offer.value = null
+            return
+        }
+        val request = requestFile(project)
+        val form = readRequest(request)
+        val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
+        val found = source?.let { RenderJournal.read(journalDirectory(project, it)) } as? RenderJournal.Read.Found
+        if (form == null || found == null || found.journal.chunks.isEmpty()) {
+            _offer.value = null
+            return
+        }
+        val chunks = found.journal.chunks
+        val last = if (form.last <= 0) project.frames.size else form.last
+        _offer.value = ResumeOffer(form, chunks.size, chunks.sumOf { it.frames + it.missing.size }, last - form.first + 1)
+    }
+
+    /** The user does not want the stopped export: its files are removed. */
+    fun discardStopped() {
+        val project = app.sequence.value?.project ?: return
+        val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
+        journal = source?.let { journalDirectory(project, it) }
+        discardFiles()
+        _offer.value = null
+        if (!isRunning) _run.value = ExportRun.Idle
+    }
+
+    private fun writeRequest(file: Path, form: ExportForm) {
+        val p = Properties()
+        p["preset"] = form.preset.name
+        p["first"] = form.first.toString()
+        p["last"] = form.last.toString()
+        p["rate"] = "${form.rate.numerator}/${form.rate.denominator}"
+        p["width"] = when (val w = form.width) {
+            WidthChoice.PresetDefault -> "default"
+            WidthChoice.Original -> "original"
+            is WidthChoice.Fixed -> w.pixels.toString()
+        }
+        p["folder"] = form.folder
+        p["file"] = form.fileName
+        Files.createDirectories(file.parent)
+        Files.newBufferedWriter(file).use { p.store(it, "Keylapse export request") }
+    }
+
+    private fun readRequest(file: Path): ExportForm? = try {
+        val p = Properties()
+        Files.newBufferedReader(file).use { p.load(it) }
+        ExportForm(
+            preset = ExportPreset.valueOf(p.getProperty("preset")),
+            first = p.getProperty("first").toInt(),
+            last = p.getProperty("last").toInt(),
+            rate = FrameRate.parse(p.getProperty("rate")) ?: error("rate"),
+            width = when (val w = p.getProperty("width")) {
+                "default" -> WidthChoice.PresetDefault
+                "original" -> WidthChoice.Original
+                else -> WidthChoice.Fixed(w.toInt())
+            },
+            folder = p.getProperty("folder"),
+            fileName = p.getProperty("file"),
+        )
+    } catch (e: Exception) {
+        null
+    }
+
+    // ---- quitting ----
+
+    /** True when the app may quit now. During an export it asks first and returns false. */
+    fun requestQuit(): Boolean {
+        if (!isRunning) return true
+        _quitAsk.value = true
+        return false
+    }
+
+    fun stayOpen() {
+        _quitAsk.value = false
+    }
+
+    /** Stops the export for quitting; finished chunks stay so the next start can continue. Waits a few seconds at most. */
+    fun stopForQuit() {
+        val running = job ?: return
+        running.cancel()
+        runBlocking { withTimeoutOrNull(QUIT_WAIT_MILLIS) { running.join() } }
+    }
+
+    // ---- diagnostics ----
+
+    private fun note(text: String) {
+        synchronized(log) {
+            if (log.size == LOG_LIMIT) log.removeFirst()
+            log.addLast(text)
+        }
+    }
+
+    /** The export's own log and the encoder logs, with the home folder shortened and no photo metadata. */
+    fun diagnostics(): String {
+        val out = StringBuilder()
+        out.appendLine("Keylapse export diagnostics")
+        out.appendLine("System: ${System.getProperty("os.name")} ${System.getProperty("os.version")}, Java ${System.getProperty("java.version")}")
+        val status = engines.status.value
+        out.appendLine("Engine: ${status.installed?.let { "${it.id} ${it.version}" } ?: "none"}, final bit depth: ${status.bitDepth?.text ?: "unknown"}")
+        val s = _summary.value
+        _form.value.let { f ->
+            out.appendLine("Choices: ${f.preset.title}, frames ${s.firstFrame} to ${s.lastFrame} at ${rateText(f.rate)} fps, ${s.size?.let { "${it.width}x${it.height}" } ?: "size unknown"}")
+        }
+        out.appendLine("State: ${describe(_run.value)}")
+        (_run.value as? ExportRun.Running)?.failed?.forEach { out.appendLine("Failed frame ${it.index} ${it.source.fileName}: ${it.reason}") }
+        (_run.value as? ExportRun.Incomplete)?.missing?.forEach { out.appendLine("Missing frame ${it.index} ${it.source.fileName}: ${it.reason}") }
+        out.appendLine()
+        out.appendLine("Events:")
+        synchronized(log) { log.forEach { out.appendLine("  $it") } }
+        val dir = journal
+        if (dir != null && Files.isDirectory(dir)) {
+            val logs = try {
+                Files.list(dir).use { s2 -> s2.filter { it.fileName.toString().endsWith(".log") }.sorted().toList() }
+            } catch (e: IOException) {
+                emptyList()
+            }
+            for (file in logs.takeLast(LOG_FILES)) {
+                out.appendLine()
+                out.appendLine("${file.fileName}:")
+                try {
+                    Files.readAllLines(file).takeLast(LOG_LINES).forEach { out.appendLine("  $it") }
+                } catch (e: IOException) {
+                    out.appendLine("  (cannot be read: ${e.message})")
+                }
+            }
+        }
+        return Diagnostics.clean(out.toString(), listOf(home.toString(), System.getProperty("user.home").orEmpty()))
+    }
+
+    private fun describe(run: ExportRun): String = when (run) {
+        ExportRun.Idle -> "not started"
+        is ExportRun.Checking -> "checking: ${run.what}"
+        is ExportRun.Running -> "running, ${run.done} of ${run.total} frames, ${run.failed.size} failed"
+        is ExportRun.Finished -> "finished, ${run.frames} frames"
+        is ExportRun.Incomplete -> "incomplete, ${run.missing.size} of ${run.total} frames missing"
+        is ExportRun.Failed -> "failed: ${run.reason}"
+        is ExportRun.Cancelled -> "cancelled after ${run.done} frames"
+    }
+
+    companion object {
+        const val REQUEST_FILE = "export-request.properties"
+        private const val FALLBACK_WIDTH = 8000
+        private const val FALLBACK_HEIGHT = 6000
+        private const val LOG_LIMIT = 500
+        private const val LOG_FILES = 4
+        private const val LOG_LINES = 200
+        private const val QUIT_WAIT_MILLIS = 5_000L
+
+        /** A line for the progress view: "Frame 40 of 120, about 3 min 5 s left". */
+        fun progressLine(run: ExportRun.Running): String {
+            val left = run.secondsLeft?.let { ", about ${durationText(it)} left" } ?: ""
+            return "${run.done} of ${run.total} frames$left"
+        }
+    }
+}
+
+/** Makes a log safe to paste into a bug report: the home folder is shortened and photo metadata is dropped. */
+object Diagnostics {
+    private val metadataKey = Regex(
+        "^\\s*(make|model|serial\\w*|lens\\w*|gps\\w*|artist|copyright|owner\\w*|datetime\\w*|create_?date|creation_time|" +
+            "iso|exposure\\w*|fnumber|focal\\w*|software|comment|description)\\s*[:=]",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun shorten(text: String, homes: List<String>): String {
+        var out = text
+        for (h in homes.filter { it.length > 1 }.distinct().sortedByDescending { it.length }) {
+            out = out.replace(h, "~")
+            val slashed = h.replace('\\', '/')
+            if (slashed != h) out = out.replace(slashed, "~")
+        }
+        return out
+    }
+
+    /** Removes `Metadata:` blocks (as FFmpeg prints them) and lines that look like photo metadata, then shortens paths. */
+    fun clean(text: String, homes: List<String>): String {
+        val kept = ArrayList<String>()
+        var skipIndent = -1
+        for (line in text.lines()) {
+            val content = line.trimStart().removePrefix("out|").removePrefix("err|")
+            val indent = content.length - content.trimStart().length
+            if (skipIndent >= 0) {
+                if (content.isBlank() || indent > skipIndent) continue
+                skipIndent = -1
+            }
+            val trimmed = content.trim()
+            if (trimmed == "Metadata:" || trimmed == "Side data:") {
+                skipIndent = indent
+                continue
+            }
+            if (metadataKey.containsMatchIn(trimmed)) continue
+            kept += line
+        }
+        return shorten(kept.joinToString("\n"), homes)
+    }
+}
