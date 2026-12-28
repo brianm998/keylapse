@@ -40,11 +40,16 @@ class RenderCommand(
 
     private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
 
+    private val deflicker by option("--deflicker", help = "Measure engine previews and correct exposure before finals.").flag()
+    private val window by option("--deflicker-window", help = "Smoothing window in frames (default 15).")
+    private val area by option("--deflicker-area", help = "x,y,width,height in preview pixels from the top left (640 px long edge).")
+    private val tolerance by option("--deflicker-tolerance", help = "Stop below this RMS error in EV (default 0.01).")
+
     private val restart by option("--restart", help = "Discard an interrupted render of this folder and start again. Default: continue it from the last finished chunk.").flag()
 
     override fun run() {
         val request = try {
-            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine, restart)
+            RenderRequest.parse(folder, out, frames, fps, keyframe, workDir, engine, restart, deflicker, window, area, tolerance)
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)
