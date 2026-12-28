@@ -1,5 +1,8 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.engine.adobe.AdobeApps
+import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
+import io.github.brianm998.keylapse.engine.adobe.Readiness
 import io.github.brianm998.keylapse.platform.CpuArch
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Tool
@@ -17,6 +20,7 @@ data class DoctorInput(
     val home: Path,
     val results: List<ToolResult>,
     val java: JavaInfo,
+    val adobe: List<AdobeLookupResult> = emptyList(),
 )
 
 data class DoctorReport(val text: String, val exitCode: Int)
@@ -53,6 +57,13 @@ object DoctorFormatter {
             }
         }
         lines += ""
+        lines += "Optional (Adobe):"
+        for (r in input.adobe) adobeLines(r, input.home, lines)
+        for (w in AdobeApps.cameraRawWarnings(input.adobe)) {
+            warnings++
+            lines += "WARNING  $w"
+        }
+        lines += ""
         val java = input.java
         lines += "Java: ${java.version}, ${java.arch}, ${shorten(Path.of(java.home), input.home)}"
         if (input.os == OperatingSystem.MACOS && java.isIntel()) {
@@ -66,6 +77,28 @@ object DoctorFormatter {
             else -> "All tools are usable."
         }
         return DoctorReport(lines.joinToString("\n"), if (problems > 0) 1 else 0)
+    }
+
+    private fun adobeLines(r: AdobeLookupResult, home: Path, lines: MutableList<String>) {
+        val name = AdobeApps.label(r.program)
+        when (r) {
+            is AdobeLookupResult.Found -> {
+                val s = r.selected
+                lines += "OK       $name: ${shorten(s.app, home)} (optional)"
+                lines += "         version ${s.version}" + (s.cameraRaw?.let { ", Camera Raw $it" } ?: "")
+                if (r.installs.size > 1) {
+                    lines += "         ${r.installs.size} versions found: " + r.installs.joinToString(", ") { it.version } +
+                        ". The newest is used unless you choose another."
+                }
+                if (r.readiness == Readiness.INSTALLED_NOT_PROVEN) {
+                    lines += "         installed, not yet proven: a test render must pass before it is used."
+                }
+            }
+            is AdobeLookupResult.NotInstalled ->
+                lines += "NONE     $name: not found (optional). Looked in ${r.searched.joinToString(", ")}."
+            is AdobeLookupResult.Unsupported ->
+                lines += "NONE     $name: ${r.reason} (optional)."
+        }
     }
 
     /** Replaces the user's home folder with `~`. */

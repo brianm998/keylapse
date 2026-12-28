@@ -28,16 +28,17 @@ val allowed: Map<String, Set<String>> = mapOf(
     "metadata" to setOf("core", "process"),
     "engine-api" to setOf("core"),
     "engine-rawtherapee" to setOf("engine-api", "process"),
+    "engine-adobe" to setOf("engine-api", "process"),
     "verify" to setOf("engine-api"),
     "video" to setOf("process"),
     "render" to setOf("engine-api", "process", "video"),
     "cli" to setOf(
         "core", "process", "project", "metadata", "engine-api",
-        "engine-rawtherapee", "verify", "video", "render",
+        "engine-rawtherapee", "engine-adobe", "verify", "video", "render",
     ),
     "app" to setOf(
         "core", "process", "project", "metadata", "engine-api",
-        "engine-rawtherapee", "verify", "video", "render",
+        "engine-rawtherapee", "engine-adobe", "verify", "video", "render",
     ),
 )
 
