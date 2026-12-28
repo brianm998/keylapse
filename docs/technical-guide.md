@@ -130,10 +130,15 @@ Height=1280
 
 - The same ARW gave 4248x2840 here and 4240x2832 in Adobe. Never assume dimensions; read them from the output.
 - Tint is `Green`, a multiplier around 1.0.
-- `Version` is tied to the RawTherapee release. Check a current release and adjust the template.
+- `Version` is tied to the RawTherapee release (349 for 5.10, 353 for 5.13). Check a current release and adjust the template.
 - Default rendering is darker and flatter than Adobe's. RawTherapee can use Adobe DCP profiles **[DOCUMENTED]**.
 - It is GPL-licensed. Run it as a separate program that the user installs.
-- Where `rawtherapee-cli` lives in the current Mac release is **[UNTESTED]** (`RT-1`).
+- On a Mac, 5.13 (universal build, macOS 26 or later on Apple silicon) the tool is `/Applications/RawTherapee.app/Contents/MacOS/rawtherapee-cli`. All three commands above, the `-O` option and the exposure and temperature checks (8.2) worked, and the finals passed 8.1 **[TESTED: 5.13, Apple M5 Ultra, macOS 27.2]**; details in [docs/spikes/rawtherapee-mac.md](spikes/rawtherapee-mac.md).
+- 5.13 writes PP3 `Version=353` **[TESTED: 5.13]**; it also read `Version=349` files.
+- The binary is universal and runs as Intel when its parent is Intel; the Intel slice gave slightly different pixels, so launch it natively (`arch -arm64`) **[TESTED: 5.13]**.
+- On a Mac, pass absolute paths (a relative `-p` was not found), always pass `-o` (without it the output lands beside the input), and set `RT_SETTINGS` (works) and `RT_CACHE` to Keylapse's own folders **[TESTED: 5.13]**.
+- Best parallelism on that Mac was about 12 processes, the performance core count, at 0.2 s per 12-megapixel frame **[TESTED: 5.13]**.
+- A first run on a fresh install (Gatekeeper prompts) is **[UNTESTED]**.
 
 ## 4. Adobe
 
