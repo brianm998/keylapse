@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.ToolDiscovery
@@ -18,14 +19,14 @@ fun realDoctorInput(): DoctorInput {
         System.getProperty("os.arch").orEmpty(),
         System.getProperty("java.home").orEmpty(),
     )
-    return DoctorInput(platform.os, home, results, java)
+    return DoctorInput(platform.os, home, results, java, AdobeApps.findAll(platform.apps))
 }
 
 class DoctorCommand(
     private val source: () -> DoctorInput = ::realDoctorInput,
     private val print: (String) -> Unit = ::println,
 ) : CliktCommand(name = "doctor") {
-    override fun help(context: Context) = "Check that RawTherapee, ExifTool, FFmpeg and ffprobe are installed and usable."
+    override fun help(context: Context) = "Check that RawTherapee, ExifTool, FFmpeg and ffprobe are installed and usable. Lists Adobe DNG Converter and Photoshop as optional."
 
     override fun run() {
         val report = DoctorFormatter.format(source())
