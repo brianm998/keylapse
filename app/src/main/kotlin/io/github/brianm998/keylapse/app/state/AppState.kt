@@ -73,6 +73,17 @@ class AppState(
         _playback.value = PlaybackState.STOPPED
     }
 
+    /** Saves unsaved edits and leaves no sequence open. */
+    fun closeSequence() = synchronized(lock) {
+        saver.flush()
+        saver.reset()
+        _history.value = null
+        _sequence.value = null
+        _currentFrame.value = 1
+        _selection.value = Selection()
+        _playback.value = PlaybackState.STOPPED
+    }
+
     /** Saves unsaved edits. Call on closing. */
     fun close() = synchronized(lock) { saver.flush() }
 
