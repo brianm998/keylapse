@@ -1,7 +1,9 @@
 package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.FrameRange
+import io.github.brianm998.keylapse.video.ExportSettings
 import io.github.brianm998.keylapse.video.FrameRate
+import io.github.brianm998.keylapse.video.VideoProfile
 import java.math.BigDecimal
 
 /** What the user asked for, checked for form only. [frames] is null for the whole sequence. */
@@ -16,6 +18,7 @@ data class RenderRequest(
     val engine: io.github.brianm998.keylapse.verify.EngineKind? = null,
     /** `--restart`: discard an interrupted render of this folder instead of continuing it. */
     val restart: Boolean = false,
+    val export: ExportSettings = ExportSettings(),
 ) {
     companion object {
         fun parse(
@@ -27,6 +30,8 @@ data class RenderRequest(
             workDir: String?,
             engine: String? = null,
             restart: Boolean = false,
+            format: String = VideoProfile.PRORES_422_HQ.id,
+            width: String? = null,
         ): RenderRequest = RenderRequest(
             java.nio.file.Path.of(folder),
             java.nio.file.Path.of(out),
@@ -36,6 +41,14 @@ data class RenderRequest(
             workDir?.let { java.nio.file.Path.of(it) },
             engine?.let(::parseEngine),
             restart,
+            ExportSettings(
+                VideoProfile.exports.find { it.id == format }
+                    ?: throw InputError("--format must be one of ${VideoProfile.exports.joinToString { it.id }}"),
+                width?.let {
+                    it.toIntOrNull()?.takeIf { n -> n > 0 && n % 2 == 0 }
+                        ?: throw InputError("--width must be a positive even number")
+                },
+            ),
         )
     }
 }

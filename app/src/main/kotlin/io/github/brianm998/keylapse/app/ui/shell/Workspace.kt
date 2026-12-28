@@ -75,7 +75,11 @@ fun Workspace(
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
-                        RightPanel((right - 6).dp, layout, update)
+                        val status = shell?.session?.engines?.status?.collectAsState()?.value
+                        val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
+                        val current = shell?.session?.app?.currentFrame?.collectAsState()?.value ?: 1
+                        val preview = viewer?.picture(current)?.bitmap
+                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session.app, controls, preview) })
                     }
                 }
                 Playback(viewer)

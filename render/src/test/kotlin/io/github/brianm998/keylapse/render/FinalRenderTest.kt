@@ -122,6 +122,57 @@ class FinalRenderTest {
         assertEquals(listOf(25, 1), events.filterIsInstance<RenderEvent.SegmentReady>().map { it.frames })
     }
 
+    @Test fun hevcChecksTheWholeMasterAndResumesAfterFailedVerification() = runBlocking {
+        val plan = ChunkPlan((1..26).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }, 32, 24)
+        val journal = root.resolve("journal")
+        val export = ExportSettings(VideoProfile.HEVC, 64)
+        assertEquals(32L * 24 * (6 * 25 + 4 * 26) + 64L * 48 * 26, DiskSpace.requiredBytes(plan, export))
+        var joins = 0
+        var attempts = 0
+        val codec = object : RenderEncoder {
+            override suspend fun hevcUnavailableReason(): String? = null
+
+            private fun prores(expected: ExpectedVideo, target: Path): VideoOutcome {
+                assertEquals(VideoProfile.PRORES_4444, expected.profile)
+                return VideoOutcome.Done(
+                    Files.writeString(target, "4444"),
+                    StreamInfo("prores", "yuv444p12le", 32, 24, FrameRate(24), expected.frames, "bt709", "bt709", "bt709", "tv"),
+                )
+            }
+
+            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = prores(expected, target)
+
+            override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
+                joins++
+                assertEquals(listOf(25, 1), segments.map { it.frames })
+                return prores(expected, target)
+            }
+
+            override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome {
+                assertEquals("4444", Files.readString(master))
+                assertEquals(ExpectedVideo(VideoProfile.HEVC, 64, 48, FrameRate(24), 26), expected)
+                return VideoOutcome.Done(
+                    Files.writeString(target, "hevc"),
+                    StreamInfo("hevc", "yuv420p10le", 64, 48, FrameRate(24), 26, "bt709", "bt709", "bt709", "tv",
+                        if (++attempts == 1) "hev1" else "hvc1"),
+                )
+            }
+        }
+        fun run(settings: ExportSettings) = FinalRender(::engine, codec, export = settings)
+            .render(plan, FrameRate(24), output, journal)
+        assertTrue("hvc1" in assertIs<RenderEvent.Failed>(run(export).last()).reason)
+        assertTrue(Files.exists(journal.resolve("master.mov")))
+        assertFalse(Files.exists(output))
+        assertIs<RenderEvent.ResumeRefused>(run(export.copy(width = 128)).last())
+        assertIs<RenderEvent.ResumeRefused>(run(export.copy(profile = VideoProfile.PRORES_4444)).last())
+        assertEquals(RenderEvent.Complete(output), run(export).last())
+        assertEquals(2, calls.size)
+        assertEquals(2, attempts)
+        assertEquals(1, joins)
+        assertFalse(Files.exists(journal.resolve("master.mov")))
+        assertEquals("hevc", Files.readString(output))
+    }
+
     @Test fun verifiesAndReleasesEachChunkBeforeTheNext() = runBlocking {
         val events = render(51).toList()
         assertEquals(RenderEvent.Complete(output), events.last())

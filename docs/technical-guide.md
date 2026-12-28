@@ -323,7 +323,7 @@ ffmpeg -framerate 24 -start_number 0 -i f%03d.tif -frames:v 25 \
 - FFmpeg must read the TIFFs as `rgb48le`; `rgb24` means depth was lost. Always give an explicit `format=`.
 - Dimensions must be even for 4:2:0. Crop or scale before `format`.
 - The TIFFs use the sRGB curve and the video is tagged Rec. 709, which can shift apparent contrast slightly.
-- Hardware encoders (`prores_videotoolbox`, `hevc_videotoolbox`) are **[UNTESTED]** (`VID-3`).
+- Hardware encoders (`prores_videotoolbox`, `hevc_videotoolbox`) **[TESTED]** on the default arm64 Mac, macOS 27.2, FFmpeg 9.1. See the [comparison](results/hardware-encoders.md) (`VID-3`).
 - FFmpeg's licence depends on its build; including `libx265` makes it GPL.
 
 A 16-bit TIFF takes `width x height x 6` bytes: about 72 MB at 12 MP. Render 25 to 50 frames, encode a segment, verify its frame count, delete the TIFFs, then join:

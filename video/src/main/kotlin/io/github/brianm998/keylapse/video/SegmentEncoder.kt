@@ -16,6 +16,10 @@ class SegmentEncoder(
     runner: ProcessRunner = ProcessRunner(),
 ) {
     private val prober = Prober(ffprobe, runner)
+    init {
+        require(profile.codecName == "prores") { "Only ProRes can be encoded and joined in segments" }
+    }
+
     private val job = FfmpegJob(prober, runner)
 
     suspend fun encode(
@@ -32,8 +36,8 @@ class SegmentEncoder(
          */
         eightBitFinals: Boolean = false,
     ): VideoOutcome {
-        if (width <= 0 || height <= 0 || width % 2 != 0) return VideoOutcome.Failed("Size ${width}x$height must be positive with an even width")
-        if (profile.pixelFormat.contains("420") && height % 2 != 0) return VideoOutcome.Failed("Height must be even for 4:2:0")
+        if (width <= 0 || height <= 0) return VideoOutcome.Failed("Size must be positive")
+        if (profile == VideoProfile.PRORES_422_HQ && width % 2 != 0) return VideoOutcome.Failed("Width must be even for 4:2:2")
         images.all.firstOrNull { !Files.isRegularFile(it) }?.let { return VideoOutcome.Failed("Missing image $it") }
         val source = prober.probe(images.first, countFrames = false, log)
             ?: return VideoOutcome.Failed("Could not probe ${images.first}")
