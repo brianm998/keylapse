@@ -19,6 +19,8 @@ data class ControlSpec(
     val interpolation: InterpolationKind,
     /** The name used on the command line. Defaults to the shared control's name, else the label in lower case. */
     val cliName: String = shared?.name?.lowercase() ?: label.lowercase().replace(' ', '-'),
+    /** The panel group this slider belongs to; controls with the same name share a collapsible group. Null means the default group. */
+    val group: String? = null,
 ) {
     init {
         require(key.isNotBlank()) { "control key must not be blank" }

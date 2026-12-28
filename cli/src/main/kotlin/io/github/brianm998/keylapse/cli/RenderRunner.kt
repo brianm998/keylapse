@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.Clamp
 import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
@@ -15,6 +16,12 @@ import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.metadata.ImportIssue
 import io.github.brianm998.keylapse.metadata.IssueKind
+import io.github.brianm998.keylapse.project.EngineRef
+import io.github.brianm998.keylapse.project.ExportSettings
+import io.github.brianm998.keylapse.project.FrameRecord
+import io.github.brianm998.keylapse.project.PreviewSettings
+import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.project.WorkingFolderException
 import io.github.brianm998.keylapse.render.ChunkPlan
@@ -22,11 +29,17 @@ import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.render.deflicker.DeflickerRun
+import io.github.brianm998.keylapse.render.preview.PreviewCache
+import io.github.brianm998.keylapse.verify.BitDepthVerdict
 import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.verify.SettingsVerdict
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -35,6 +48,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
+import kotlin.math.roundToInt
 
 private object EightBit {
     const val LABEL = io.github.brianm998.keylapse.verify.EngineChoice.EIGHT_BIT_LABEL
@@ -120,33 +134,83 @@ class RenderRunner(
         val controls = probe.controls(installed.version)
         val plan = planSettings(request, sequence.size, controls)
 
-        val jobs = range.first.rangeTo(range.last).map { n ->
-            val settings = LinkedHashMap<String, SettingValue>()
-            val resolved = resolveFrame(plan.layers, n, plan.keys, plan.ranges)
-            plan.clamps += resolved.clamps
-            for ((id, value) in resolved.values) settings[plan.engineKeys.getValue(id)] = value
-            FrameJob(source.resolve(sequence.frame(n).fileName), n, settings)
+        fun jobsFor(layer: DeflickerLayer): List<FrameJob> {
+            val layers = SettingsLayers(plan.layers.base, plan.layers.keyframes, plan.layers.holyGrail, layer)
+            return (range.first..range.last).map { n ->
+                val settings = LinkedHashMap<String, SettingValue>()
+                val resolved = resolveFrame(layers, n, plan.keys, plan.ranges)
+                plan.clamps += resolved.clamps
+                for ((id, value) in resolved.values) settings[plan.engineKeys.getValue(id)] = value
+                FrameJob(source.resolve(sequence.frame(n).fileName), n, settings)
+            }
         }
-        if (plan.clamps.isNotEmpty()) reportClamps(plan.clamps)
+        val baseline = jobsFor(plan.layers.deflicker)
 
         val first = sequence.frame(range.first)
-        out("Rendering frames ${range.first}-${range.last} (${jobs.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}${selected.option?.label?.let { " ($it)" } ?: ""}")
+        out("Rendering frames ${range.first}-${range.last} (${baseline.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}${selected.option?.label?.let { " ($it)" } ?: ""}")
 
         if (selected.eightBit) {
             // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
         } else {
-            if (!checkEngine(wiring, store, probe, installed.version, jobs.first().source, verifyDirectory)) return EXIT_FAILED
+            if (!checkEngine(wiring, store, probe, installed.version, samplesOf(baseline.map { it.source }), verifyDirectory)) return EXIT_FAILED
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
         }
 
+        val sourceId = RenderJournal.sha256(source.toString().toByteArray()).take(16)
+        val jobs = request.deflicker?.let { options ->
+            out("Deflicker measuring engine previews (window ${options.window} frames)")
+            if (work.previews.toRealPath().startsWith(source) || work.settings.toRealPath().startsWith(source)) {
+                throw InputError("Deflicker working files must be outside the source folder")
+            }
+            val scratch = Files.createTempDirectory(work.previews, "measure-")
+            val result = try {
+                val cacheDir = Files.createDirectories(work.previews.resolve("cache")).toRealPath()
+                if (cacheDir.startsWith(source)) throw InputError("The preview cache must be outside the source folder")
+                val cache = PreviewCache(cacheDir, 2L * 1024 * 1024 * 1024)
+                DeflickerRun(selected.engineFor(scratch), installed.version, cache).run(baseline, options = options)
+            } finally {
+                removeRunDirectory(scratch)
+            }
+            for ((index, reason) in result.skipped) err("Deflicker skipped frame $index: $reason")
+            val rms = result.rms ?: throw WiringException("Deflicker found no usable previews. Check the reference area.")
+            val summary = "Deflicker after ${result.passes} passes: RMS $rms EV (tolerance ${options.tolerance} EV)"
+            if (rms >= options.tolerance || result.clamped.isNotEmpty()) {
+                err("Warning: $summary, missed by ${maxOf(0.0, rms - options.tolerance)} EV. Keeping the best measured settings.")
+                if (result.clamped.isNotEmpty()) err("Exposure clamped on frames ${result.clamped.joinToString()}")
+            } else out(summary)
+            val snapshot = Project(
+                sourceFolder = source.toString(),
+                frames = sequence.frames.map {
+                    val path = source.resolve(it.fileName)
+                    FrameRecord(it.fileName, Files.size(path), Files.getLastModifiedTime(path).toMillis())
+                },
+                engine = EngineRef(probe.id, installed.version),
+                base = plan.layers.base,
+                keyframesByEngine = mapOf(probe.id to plan.layers.keyframes),
+                deflicker = result.layer,
+                analysis = result.analysis,
+                preview = PreviewSettings(640, 640),
+                export = ExportSettings(
+                    (request.rate.numerator.toDouble() / request.rate.denominator).roundToInt(),
+                    "prores", if (selected.eightBit) 8 else 16,
+                ),
+            )
+            val file = work.settings.resolve("deflicker-$sourceId.keylapse.json")
+            val context = currentCoroutineContext()
+            ProjectFile.save(file, snapshot) { context.ensureActive() }
+            out("Saved deflicker project to $file")
+            plan.clamps.clear()
+            jobsFor(result.layer)
+        } ?: baseline
+        if (plan.clamps.isNotEmpty()) reportClamps(plan.clamps)
         val chunks = ChunkPlan(jobs, first.width ?: FALLBACK_WIDTH, first.height ?: FALLBACK_HEIGHT)
         val missing = ArrayList<MissingFrame>()
         var exit = EXIT_OK
         var done = 0
         val started = nanoTime()
         var runDirectory: Path? = null
-        val journalDirectory = work.segments.resolve("final-" + RenderJournal.sha256(source.toString().toByteArray()).take(16))
+        val journalDirectory = work.segments.resolve("final-$sourceId")
         var completed = false
         val finalRender = FinalRender(
             selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version,
@@ -237,6 +301,10 @@ class RenderRunner(
                 perControl.getOrPut(name) { mutableListOf() } += Keyframe(k.frame, SettingValue.Numeric(value))
             }
         }
+        if (request.deflicker != null) {
+            if ("exposure" !in byName) throw InputError("--deflicker requires an exposure control")
+            perControl.getOrPut("exposure") { mutableListOf() }
+        }
         val keys = ArrayList<ControlKey>()
         val lists = ArrayList<Keyframes>()
         val ranges = LinkedHashMap<String, ClosedFloatingPointRange<Double>>()
@@ -246,7 +314,7 @@ class RenderRunner(
             val key = ControlKey(name, spec.interpolation, SettingValue.Numeric(spec.default))
             keys += key
             try {
-                lists += Keyframes(key, list)
+                if (list.isNotEmpty()) lists += Keyframes(key, list)
             } catch (e: IllegalArgumentException) {
                 throw InputError(e.message.orEmpty())
             }
@@ -260,17 +328,24 @@ class RenderRunner(
      * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
      * checks and stores the result. Returns false, after explaining, when they do not pass.
      */
-    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, sample: Path, directory: Path): Boolean {
+    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, samples: List<Path>, directory: Path): Boolean {
         val verifier: EngineVerifier = wiring.verifier(store)
-        var record = store.lookup(engine.id, version)
-        if (record == null || !record.passed) {
+        var found = store.lookup(engine.id, version)
+        if (found == null || !found.passed) {
             out("Checking ${engine.id} $version for the first time: 16-bit output and working settings (four test renders)")
             try {
-                record = withContext(Dispatchers.IO) { verifier.verify(engine, version, sample) }
+                // A frame that is blown out or black cannot show 16 bits or a setting at work, and says nothing
+                // about the engine. Try the next sample then; a real failure stops at once.
+                for (sample in samples) {
+                    val result = withContext(Dispatchers.IO) { verifier.verify(engine, version, sample) }
+                    found = result
+                    if (result.bitDepth != BitDepthVerdict.INCONCLUSIVE && result.settings != SettingsVerdict.INCONCLUSIVE) break
+                }
             } finally {
                 withContext(NonCancellable) { removeRunDirectory(directory) }
             }
         }
+        val record = found!!
         if (record.passed) return true
         err("Error: ${engine.id} $version did not pass its checks on this machine, so no render was started.")
         err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
@@ -321,6 +396,10 @@ class RenderRunner(
         private const val MAX_LISTED = 10
         private const val FALLBACK_WIDTH = 8000
         private const val FALLBACK_HEIGHT = 6000
+
+        /** The first, middle and last frame of the render, which the engine check tries in turn. */
+        fun samplesOf(sources: List<Path>): List<Path> =
+            listOf(sources.first(), sources[sources.size / 2], sources.last()).distinct()
 
         fun plain(v: Double): String = if (v == Math.rint(v) && Math.abs(v) < 1e9) v.toLong().toString() else "%.3f".format(java.util.Locale.ROOT, v).trimEnd('0')
 

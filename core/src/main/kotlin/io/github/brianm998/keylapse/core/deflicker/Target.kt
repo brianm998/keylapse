@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.core.deflicker
 import kotlin.math.exp
 
 /**
+ * NaN marks a missing observation. Ignore it without closing the gap in time.
  * Smooth target curve from the first measurement (EV per frame).
  *
  * Chosen smoother: Gaussian-weighted local linear regression. A plain Gaussian average
@@ -24,6 +25,7 @@ fun smoothTarget(measured: DoubleArray, window: Int): DoubleArray {
         var sxx = 0.0
         var sxy = 0.0
         for (j in maxOf(0, i - reach)..minOf(n - 1, i + reach)) {
+            if (measured[j].isNaN()) continue
             val d = (j - i).toDouble()
             val w = exp(-d * d / (2 * sigma * sigma))
             sw += w

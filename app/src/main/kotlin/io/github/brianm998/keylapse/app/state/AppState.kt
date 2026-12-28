@@ -68,6 +68,7 @@ class AppState(
         saver.reset()
         _history.value = History(project)
         _sequence.value = OpenSequence(file, project)
+        anchor = 1
         _currentFrame.value = 1
         _selection.value = Selection()
         _playback.value = PlaybackState.STOPPED
@@ -97,9 +98,23 @@ class AppState(
             return EditResult.Rejected(e.message ?: "invalid edit")
         }
         if (result === h.project) return EditResult.NoChange
-        publish(h.record(command, result, clock.millis(), mergeWindowMillis))
+        val window = when {
+            !gesture -> mergeWindowMillis
+            gestureFirst -> Long.MIN_VALUE
+            else -> Long.MAX_VALUE
+        }
+        if (gesture) gestureFirst = false
+        publish(h.record(command, result, clock.millis(), window))
         EditResult.Applied
     }
+
+    private var gesture = false
+    private var gestureFirst = false
+
+    /** Until [endGesture], every edit with the same merge key (a slider drag) is one undo step, however long it takes. */
+    fun beginGesture() = synchronized(lock) { gesture = true; gestureFirst = true }
+
+    fun endGesture() = synchronized(lock) { gesture = false; gestureFirst = false }
 
     fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) publish(it.undo()) } }
 
@@ -110,11 +125,25 @@ class AppState(
         _history.value?.let { if (index != it.position) publish(it.jumpTo(index)) }
     }
 
-    /** Makes [frame] current and the only selected frame. */
-    fun chooseFrame(frame: Int) = synchronized(lock) {
+    private var anchor = 1
+
+    fun chooseFrame(frame: Int) = selectFrame(frame, extend = false, toggle = false)
+
+    /** Shift keeps the last click as anchor, including when a range shrinks or reverses. */
+    fun selectFrame(frame: Int, extend: Boolean, toggle: Boolean) = synchronized(lock) {
         val n = clampFrame(frame)
+        val old = _selection.value.frames
+        val range = minOf(anchor, n)..maxOf(anchor, n)
+        val frames = when {
+            extend && toggle -> old + range
+            extend -> range.toSet()
+            toggle && n in old -> old - n
+            toggle -> old + n
+            else -> setOf(n)
+        }
+        if (!extend) anchor = n
         _currentFrame.value = n
-        _selection.value = Selection(setOf(n))
+        _selection.value = Selection(frames)
     }
 
     /** Moves the current frame (playback, scrubbing) without touching the selection. */

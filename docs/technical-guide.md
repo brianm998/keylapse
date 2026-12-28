@@ -69,7 +69,7 @@ sealed interface FrameResult {
 - Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, engine ID and version, layers, preview and export settings. Save atomically.
 - Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
-- Implemented in the `project` module: `ProjectFile` (schema version 2, atomic save via temp file and rename, newer versions refused), `Migration` (version 1 to 2), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
+- Implemented in the `project` module: `ProjectFile` (schema version 3, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 3), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
 ## 3. RawTherapee
@@ -91,6 +91,8 @@ Whole folder, each frame with its own sidecar **[TESTED]**:
 ```bash
 rawtherapee-cli -q -Y -t -b16 -s -o outDir -c inDir
 ```
+
+`rawtherapee-cli -v` and `--version` print the banner but exit with 255 and 2; run with no arguments, it prints the banner (`RawTherapee, version 5.13, command line.`) and exits 0, so that is the version probe **[TESTED: 5.13, Apple M5 Ultra, macOS 27.2]**. `keylapse doctor` reported 5.13 as broken before this was found; the other systems and 5.10 are **[UNTESTED]** for the no-argument probe.
 
 `-c` (input) must be last. `-s` uses the sidecar `frame.ARW.pp3` (full file name plus `.pp3`). `-p` is repeatable, and later files override earlier ones. `-Y` overwrites.
 
@@ -345,6 +347,8 @@ ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
 ```
 
 8-bit data padded to 16 gave 139 levels and `padded = True` **[TESTED]**.
+
+The check needs a frame with mid-tones. A frame clipped white by the sensor renders as one flat colour (1 level per channel) and the verdict is INCONCLUSIVE **[TESTED: first 90 or so frames of the owner's FX3 sequence, RawTherapee 5.13]**. `keylapse render` therefore tries the first, middle and last frame of the render in turn and stops only on a FAIL or when all three are inconclusive.
 
 **8.2 Settings apply.** Render one raw at 0 and +1 EV, and at two temperatures. Outputs must differ in the right direction.
 

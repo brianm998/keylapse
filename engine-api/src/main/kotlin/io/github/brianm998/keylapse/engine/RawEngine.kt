@@ -35,11 +35,61 @@ sealed interface FrameResult {
     data class Failed(override val index: Int, val reason: String, val retryable: Boolean) : FrameResult
 }
 
-/** A fast, rough rendering for live slider feedback, working on linear RGB triples. */
-fun interface ApproximatePreview {
-    fun adjust(rgb: FloatArray, settings: Map<String, SettingValue>): FloatArray
+/**
+ * A fast, rough model of what a change of settings does to a rendered preview, for live sliders.
+ * It only describes the change as per-channel gains on linear RGB; the app applies them to the last real preview.
+ */
+interface ApproximatePreview {
+    /** True when a change of the control with engine key [key] can be approximated. */
+    fun approximates(key: String): Boolean
+
+    /**
+     * Linear RGB gains (red, green, blue) that turn a picture rendered with [rendered] into
+     * one rendered with [current]. Settings are by engine key; a missing key means the control's default.
+     */
+    fun gains(rendered: Map<String, SettingValue>, current: Map<String, SettingValue>): FloatArray
+
+    /** Applies [gains] to linear RGB triples; the input is not changed. */
+    fun adjust(rgb: FloatArray, rendered: Map<String, SettingValue>, current: Map<String, SettingValue>): FloatArray {
+        val g = gains(rendered, current)
+        return FloatArray(rgb.size) { rgb[it] * g[it % 3] }
+    }
 }
 
+/**
+ * Exposure, white balance and tint as gains. Exposure is a power of two of the EV change times [exposureGain]
+ * (about 1.0 when the engine's exposure is linear light); temperature moves red against blue in mireds;
+ * [tintGain] gives the green gain for a tint change.
+ */
+class LinearGainApproximation(
+    private val exposureKey: String,
+    private val temperatureKey: String,
+    private val tintKey: String,
+    private val defaults: Map<String, Double>,
+    private val exposureGain: Double,
+    private val tintGain: (rendered: Double, current: Double) -> Double,
+) : ApproximatePreview {
+    private val keys = setOf(exposureKey, temperatureKey, tintKey)
+
+    override fun approximates(key: String) = key in keys
+
+    private fun value(settings: Map<String, SettingValue>, key: String): Double =
+        (settings[key] as? SettingValue.Numeric)?.value ?: defaults.getValue(key)
+
+    override fun gains(rendered: Map<String, SettingValue>, current: Map<String, SettingValue>): FloatArray {
+        val exposure = Math.pow(2.0, exposureGain * (value(current, exposureKey) - value(rendered, exposureKey)))
+        // A higher temperature setting makes the picture warmer: more red, less blue.
+        val mired = 1_000_000.0 / value(rendered, temperatureKey) - 1_000_000.0 / value(current, temperatureKey)
+        val warm = Math.exp(MIRED_LOG_GAIN * mired)
+        val green = tintGain(value(rendered, tintKey), value(current, tintKey))
+        return floatArrayOf((exposure * warm).toFloat(), (exposure * green).toFloat(), (exposure / warm).toFloat())
+    }
+
+    private companion object {
+        /** Natural-log channel gain per mired of white-balance shift; a rough fit, replaced by the real render at rest. */
+        const val MIRED_LOG_GAIN = 0.0008
+    }
+}
 interface RawEngine {
     /** "adobe", "rawtherapee", ... */
     val id: String
