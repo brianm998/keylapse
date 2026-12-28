@@ -84,6 +84,14 @@ internal class LivePreview(
         }
     }
 
+    /** The drag ended and a real picture is shown again: go back to the last real one, without approximation. */
+    fun release() {
+        cancelPending()
+        val base = real
+        current = realSettings
+        state.value = LiveFrame(base, LiveMark.REAL)
+    }
+
     private fun cancelPending() {
         generation++
         pending?.cancel()

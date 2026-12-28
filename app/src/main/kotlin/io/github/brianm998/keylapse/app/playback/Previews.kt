@@ -50,6 +50,7 @@ internal suspend fun watchPreviews(
     projects: StateFlow<Project>,
     viewport: StateFlow<Viewport>,
     open: (Project) -> Pair<RawEngine, PreviewCache>,
+    onEngine: (ApproximatePreview?, List<ControlSpec>) -> Unit = { _, _ -> },
     publish: (Map<Int, PreviewStatus>) -> Unit,
 ) = coroutineScope {
     val project = projects.value
@@ -71,6 +72,7 @@ internal suspend fun watchPreviews(
     val resolved = PreviewQueue(this, locked, version, cache, project.edge)
     val before = PreviewQueue(this, locked, version, cache, project.edge, maxParallel = 1)
     val controls = engine.controls(version)
+    onEngine(engine.approximatePreview(), controls)
     launch {
         projects.collect { p ->
             val jobs = PreviewJobs(p, controls)

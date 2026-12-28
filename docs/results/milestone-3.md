@@ -21,11 +21,13 @@ The test chose **Editing** and stopped the export as the engine received its sec
 
 **Scrolling missed the target on the first run** at 156.40 ms p95. Subsequent runs measured 6.98, 5.24, 7.48 and 4.91 ms. The cause of the variation is unknown. `ThumbnailTest` moves the strip 48 pixels and grid 24 pixels per draw in an 800 × 540 scene with 2,000 cached 160 × 90 JPEGs. It discards 30 warm-up draws and measures 120. `PlaybackTest` checks alternating image pixels for 48 presentations before its paced run.
 
-`RightPanelTest.sliderDragResponse` measures 60 moves after 10 warm-ups, including two Compose draws per move. `LivePreviewTest` measures 20 CPU updates after five warm-ups. **[UNTESTED] Time to a visibly updated photo.** The desktop slider still lacks the connection to the marked approximation described in [s4407](../stages/s4407.md). A follow-up was filed. The component timings cannot establish that the photo keeps up with a drag.
+`RightPanelTest.sliderDragResponse` measures 60 moves after 10 warm-ups, including two Compose draws per move. `LivePreviewTest` measures 20 CPU updates after five warm-ups. **[TESTED] Pointer to a marked approximate photo, offscreen.** `LiveDragWorkspaceTest` presses a real exposure slider in an offscreen right panel, moves it, and measures until the frame shows the picture marked `approximate`. The measurement covers the pointer event, the decode of the real 320 × 240 preview on the first move, the CPU approximation and the Compose draws. Result on `Pronghorn.local` (the coordinator Mac, same run as the other numbers): median 39.0 ms over two moves (`live-drag-latency.txt`). Two moves are too few for a percentile, and the 10 ms polling pause in the test loop is part of the figure. The real render was held at a gate the whole time, so the figure does not include the engine. See [s4415](../stages/s4415.md).
+
+**[UNTESTED] Pointer to photo with a real 1920 × 1280 preview.** The drag test uses the fake engine's small previews. No run with the owner's raw sequence has been made, so the response at full preview size is known only from the component timings above (0.90 ms for the approximation) plus a JPEG decode at drag start that has not been timed. `scripts/exit/s4415-real.sh` was not added.
 
 ## Reproduce
 
-Run `./scripts/test.sh` from the repository root. The generated export needs FFmpeg and ffprobe. The app tests read the optional raw folder from the environment or fallback file above. See `app/build/test-results/test/` for scroll and slider output and `app/build/test-renders/` for `playback.txt`, `live-approximation-ms.txt` and the three `desktop-*.png` captures. Only the generated test writes these captures.
+Run `./scripts/test.sh` from the repository root. The generated export needs FFmpeg and ffprobe. The app tests read the optional raw folder from the environment or fallback file above. See `app/build/test-results/test/` for scroll and slider output and `app/build/test-renders/` for `playback.txt`, `live-approximation-ms.txt`, `live-drag-latency.txt` and the three `desktop-*.png` captures. Only the generated test writes these captures.
 
 ## Try by hand
 
