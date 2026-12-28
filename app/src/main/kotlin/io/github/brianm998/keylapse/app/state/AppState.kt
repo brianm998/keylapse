@@ -1,8 +1,6 @@
 package io.github.brianm998.keylapse.app.state
 
 import io.github.brianm998.keylapse.project.Project
-import io.github.brianm998.keylapse.core.Sequence
-import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.project.ProjectFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,12 +15,7 @@ enum class ViewMode { FRAME, GRID, COMPARE }
 enum class PlaybackState { STOPPED, PLAYING }
 
 /** The sequence that is open: the project file and its current content. */
-data class OpenSequence(
-    val file: Path,
-    val project: Project,
-    val metadata: Sequence? = null,
-    val previews: PreviewQueue? = null,
-) {
+data class OpenSequence(val file: Path, val project: Project) {
     val frameCount: Int get() = project.frames.size
 }
 
@@ -70,12 +63,23 @@ class AppState(
     val saveStatus: StateFlow<SaveStatus> get() = saver.status
 
     /** Opens [project], saved at [file]. Anything unsaved in the previous sequence is saved first. */
-    fun open(file: Path, project: Project, metadata: Sequence? = null, previews: PreviewQueue? = null) = synchronized(lock) {
+    fun open(file: Path, project: Project) = synchronized(lock) {
         saver.flush()
         saver.reset()
         _history.value = History(project)
-        _sequence.value = OpenSequence(file, project, metadata, previews)
+        _sequence.value = OpenSequence(file, project)
         anchor = 1
+        _currentFrame.value = 1
+        _selection.value = Selection()
+        _playback.value = PlaybackState.STOPPED
+    }
+
+    /** Saves unsaved edits and leaves no sequence open. */
+    fun closeSequence() = synchronized(lock) {
+        saver.flush()
+        saver.reset()
+        _history.value = null
+        _sequence.value = null
         _currentFrame.value = 1
         _selection.value = Selection()
         _playback.value = PlaybackState.STOPPED

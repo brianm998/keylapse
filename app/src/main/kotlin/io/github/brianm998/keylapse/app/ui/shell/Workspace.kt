@@ -5,6 +5,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
+import io.github.brianm998.keylapse.app.thumbs.rememberPreviews
 import io.github.brianm998.keylapse.app.ui.strip.ThumbnailStrip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -17,7 +18,14 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.ToolProblem
+import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.ViewMode
+import io.github.brianm998.keylapse.app.ui.left.LeftPanel
+import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
+import io.github.brianm998.keylapse.app.ui.start.FolderChooser
+import io.github.brianm998.keylapse.app.ui.start.StartScreen
+import io.github.brianm998.keylapse.app.ui.start.folderDrop
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import java.awt.Cursor
@@ -39,32 +47,42 @@ internal fun PanelLayout.fit(first: Area, second: Area, space: Int): Pair<Int, I
     return left to space - left
 }
 
+/** What the workspace needs to open and show a real sequence. Without it the workspace is the empty shell. */
+class ShellContext(val session: Session, val chooser: FolderChooser, val toolProblems: List<ToolProblem>)
+
 @Composable
 fun Workspace(
     mode: ViewMode = ViewMode.FRAME,
     layout: PanelLayout = PanelLayout(),
     select: (ViewMode) -> Unit = {},
-    app: AppState? = null,
     update: (PanelLayout) -> Unit = {},
+    shell: ShellContext? = null,
+    app: AppState? = shell?.session?.app,
 ) {
     KeylapseTheme {
-        val browser = app?.let { rememberBrowser(it) }
+        val sequence = app?.sequence?.collectAsState()?.value
+        val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
+        val queue = shell?.session?.let { rememberPreviews(it, sequence) }
+        val browser = app?.let { rememberBrowser(it, queue, metadata) }
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
             .onKeyEvent(browser::navigate).focusable()
-        BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background)) {
+        val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
+        BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
             val horizontal = maxWidth.value.toInt() - 320
             val vertical = maxHeight.value.toInt() - 40 - 34 - 180
             val (left, right) = layout.fit(Area.LEFT, Area.RIGHT, horizontal)
             val (curves, strip) = layout.fit(Area.CURVES, Area.STRIP, vertical)
             Column(Modifier.fillMaxSize()) {
-                TopBar(mode, select, app?.sequence?.collectAsState()?.value?.file?.fileName?.toString())
+                TopBar(mode, select, sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() } ?: "No sequence")
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (left > 0) {
-                        LeftPanel((left - 6).dp, layout, update)
+                        if (shell == null) LeftPanel((left - 6).dp, layout, update)
+                        else SessionLeftPanel((left - 6).dp, layout, update, shell)
                         Handle(Area.LEFT, left, horizontal - right, layout, update)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
-                        views.getValue(mode).Content(browser)
+                        if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems)
+                        else views.getValue(mode).Content(browser)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)

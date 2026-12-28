@@ -97,13 +97,13 @@ class ThumbnailTest {
         }
         val app = AppState(backgroundScope)
         app.open(dir.resolve("test.keylapse"), Project(source.toString(),
-            jobs.map { FrameRecord(it.source.fileName.toString(), 0, 0) }, EngineRef(engine.id, "1")), previews = queue)
+            jobs.map { FrameRecord(it.source.fileName.toString(), 0, 0) }, EngineRef(engine.id, "1")))
         lateinit var browser: FrameBrowser
         val row = LazyListState()
         val grid = LazyGridState()
         val scene = ImageComposeScene(800, 540, Density(1f)) {
             KeylapseTheme {
-                browser = rememberBrowser(app)!!
+                browser = rememberBrowser(app, queue)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
                     Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
                     ThumbnailStrip(browser, 80.dp, row)

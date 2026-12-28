@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":metadata"))
     implementation(project(":engine-api"))
     implementation(project(":engine-rawtherapee"))
+    implementation(project(":engine-adobe"))
     implementation(project(":verify"))
     implementation(project(":video"))
     implementation(project(":render"))

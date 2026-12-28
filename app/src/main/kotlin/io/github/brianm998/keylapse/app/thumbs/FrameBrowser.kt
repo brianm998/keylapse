@@ -15,6 +15,8 @@ import io.github.brianm998.keylapse.app.state.Selection
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.core.FrameInfo
+import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.app.state.OpenSequence
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.shell.Label
@@ -27,6 +29,8 @@ import kotlinx.coroutines.withContext
 internal class FrameBrowser(
     val app: AppState,
     sequence: OpenSequence,
+    val queue: PreviewQueue?,
+    metadata: Map<String, FrameInfo>,
     currentState: State<Int>,
     selectionState: State<Selection>,
     keyframeState: State<Set<Int>>,
@@ -35,16 +39,14 @@ internal class FrameBrowser(
     val selection by selectionState
     val keyframes by keyframeState
     val count = sequence.frameCount
-    val queue = sequence.previews
     val cache = ThumbnailCache()
     val focus = FocusRequester()
     var strip by mutableStateOf(emptySet<Int>())
     var grid by mutableStateOf(emptySet<Int>())
     var columns = 1
     var size by mutableFloatStateOf(152f)
-    private val metadata = sequence.metadata?.frames?.associateBy { it.fileName }
     val steps = buildSet {
-        if (metadata != null) {
+        if (metadata.isNotEmpty()) {
             val frames = sequence.project.frames
             for (i in 1 until count) {
                 if (exposureStep(metadata[frames[i - 1].name], metadata[frames[i].name])) add(i + 1)
@@ -70,7 +72,11 @@ internal class FrameBrowser(
 }
 
 @Composable
-internal fun rememberBrowser(app: AppState): FrameBrowser? {
+internal fun rememberBrowser(
+    app: AppState,
+    queue: PreviewQueue? = null,
+    metadata: Map<String, FrameInfo> = emptyMap(),
+): FrameBrowser? {
     val sequence = app.sequence.collectAsState().value ?: return null
     if (sequence.frameCount == 0) return null
     val current = app.currentFrame.collectAsState()
@@ -79,8 +85,8 @@ internal fun rememberBrowser(app: AppState): FrameBrowser? {
     val keyframes = rememberUpdatedState(remember(keys) {
         keys.byControl.values.flatMap { track -> track.frames.map { it.frame } }.toSet()
     })
-    val browser = remember(app, sequence.file, sequence.project.frames, sequence.metadata, sequence.previews) {
-        FrameBrowser(app, sequence, current, selection, keyframes)
+    val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue) {
+        FrameBrowser(app, sequence, queue, metadata, current, selection, keyframes)
     }
     LaunchedEffect(browser) {
         browser.focus.requestFocus()

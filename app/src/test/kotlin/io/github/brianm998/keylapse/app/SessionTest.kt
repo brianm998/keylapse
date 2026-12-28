@@ -1,0 +1,252 @@
+package io.github.brianm998.keylapse.app
+
+import io.github.brianm998.keylapse.app.state.BitDepth
+import io.github.brianm998.keylapse.app.state.ImportState
+import io.github.brianm998.keylapse.app.state.IssueText
+import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.metadata.ExifRecord
+import io.github.brianm998.keylapse.metadata.IssueKind
+import io.github.brianm998.keylapse.project.ProjectFile
+import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.app.thumbs.runPreviews
+import io.github.brianm998.keylapse.app.thumbs.ThumbnailCache
+import io.github.brianm998.keylapse.project.PreviewSettings
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SessionTest {
+    private val rigs = ArrayList<TestRig>()
+    private fun rig(block: TestRig.() -> Unit = {}) = TestRig().apply(block).also { rigs += it }
+
+    @AfterTest fun clean() = rigs.forEach { it.close() }
+
+    @Test fun importedSequenceRendersIntoTheWorkingCache() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        val before = r.sourceSnapshot()
+        r.session.importFolder(r.source).join()
+        val opened = assertNotNull(r.app.sequence.value)
+        r.app.open(opened.file, opened.project.copy(preview = PreviewSettings(640, 480)))
+        val sequence = assertNotNull(r.app.sequence.value)
+        val ready = kotlinx.coroutines.CompletableDeferred<io.github.brianm998.keylapse.render.preview.PreviewQueue>()
+        val worker = launch {
+            r.session.runPreviews(sequence, assertNotNull(r.engines.status.value.option)) { ready.complete(it) }
+        }
+        try {
+            withTimeout(10000) {
+                val queue = ready.await()
+                val status = queue.status(2).first { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
+                val jpeg = assertIs<PreviewStatus.Ready>(status).file
+                assertTrue(jpeg.startsWith(r.wiring.workBase))
+                assertEquals(320, ThumbnailCache().load(jpeg)?.width)
+            }
+        } finally {
+            worker.cancelAndJoin()
+        }
+        assertEquals(before, r.sourceSnapshot())
+    }
+
+    @Test fun importsAFolderAndOpensTheSequenceWithItsEngine() = runBlocking {
+        val r = rig { photos("b.ARW", "a.ARW", "c.ARW") }
+        val before = r.sourceSnapshot()
+        r.session.importFolder(r.source).join()
+        assertEquals(ImportState.Finished(3), r.session.importState.value)
+        val seq = assertNotNull(r.app.sequence.value)
+        assertEquals(3, seq.frameCount)
+        assertEquals("rawtherapee", seq.project.engine.id)
+        assertEquals("1.0", seq.project.engine.version)
+        assertTrue(Files.isRegularFile(seq.file), "the project is saved in the working folder")
+        assertTrue(seq.file.startsWith(r.root.resolve("work")), "and not in the source folder")
+        val saved = ProjectFile.load(seq.file)
+        assertEquals(seq.project.frames, saved.frames)
+        assertEquals(seq.project.engine, saved.engine)
+        assertEquals(before, r.sourceSnapshot(), "the source folder is untouched")
+        assertEquals(listOf(seq.file), r.session.recent.value.map { it.file })
+    }
+
+    @Test fun mixedCamerasSizesAndUnreadableFilesAreListedAndDoNotBlockTheRest() = runBlocking {
+        val r = rig {
+            photos("a.ARW", "b.ARW", "c.ARW", "d.ARW", "e.ARW")
+            records = { f, i ->
+                when (f.fileName.toString()) {
+                    "b.ARW" -> invented("b.ARW", i, camera = "Two")
+                    "c.ARW" -> invented("c.ARW", i, width = 4000, height = 3000)
+                    "d.ARW" -> ExifRecord("d.ARW", error = "File format error")
+                    else -> invented(f.fileName.toString(), i)
+                }
+            }
+        }
+        r.session.importFolder(r.source).join()
+        assertEquals(4, r.app.sequence.value!!.frameCount, "the unreadable file is left out, the rest opens")
+        val issues = r.session.details.value!!.issues
+        assertEquals(setOf(IssueKind.UNREADABLE, IssueKind.MIXED_CAMERA, IssueKind.MIXED_SIZE), issues.map { it.kind }.toSet())
+        val text = IssueText.explain(issues).joinToString("\n") { it.title + "\n" + it.lines.joinToString("\n") }
+        assertTrue("1 file could not be read and is left out" in text, text)
+        assertTrue("d.ARW: File format error" in text, text)
+        assertTrue("different camera" in text && "different picture size" in text, text)
+    }
+
+    @Test fun progressIsReportedPerBatch() = runBlocking {
+        val seen = ArrayList<ImportState>()
+        lateinit var batched: TestRig
+        batched = TestRig(batchSize = 2, onRead = { seen += batched.session.importState.value })
+        rigs += batched
+        batched.photos("a.ARW", "b.ARW", "c.ARW", "d.ARW", "e.ARW")
+        batched.session.importFolder(batched.source).join()
+        assertEquals(listOf(2, 2, 1), batched.reads)
+        assertEquals(listOf(0, 2, 4), seen.map { (it as ImportState.Running).done })
+        assertTrue(batched.session.importState.value is ImportState.Finished)
+        assertEquals(1f, ImportState.Running("x", 5, 5).fraction)
+        assertEquals(0.4f, ImportState.Running("x", 2, 5).fraction)
+    }
+
+    @Test fun cancellingStopsTheImportAndLeavesNothingOpen() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.onRead = { awaitCancellation() }
+        val before = r.sourceSnapshot()
+        val job = r.session.importFolder(r.source)
+        assertTrue(r.session.importState.value is ImportState.Running)
+        assertTrue(r.session.isBusy)
+        r.session.cancel()
+        job.join()
+        assertEquals(ImportState.Cancelled, r.session.importState.value)
+        assertNull(r.app.sequence.value)
+        assertEquals(before, r.sourceSnapshot())
+    }
+
+    @Test fun anEmptyFolderAndAMissingEngineAreExplained() = runBlocking {
+        val r = rig()
+        r.session.importFolder(r.source).join()
+        val empty = assertIs<ImportState.Failed>(r.session.importState.value)
+        assertTrue("No raw photos were found" in empty.message, empty.message)
+        r.photos("a.ARW")
+        r.facts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = false, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false)
+        r.session.importFolder(r.source).join()
+        val none = assertIs<ImportState.Failed>(r.session.importState.value)
+        assertTrue("No engine is available" in none.message && "where to get them" in none.message, none.message)
+        assertNull(r.app.sequence.value)
+        assertEquals("RawTherapee", r.wiring.toolProblems.single().tool)
+    }
+
+    @Test fun reopeningReportsChangedMissingAndNewFilesAndKeepsUnreadableOnesOut() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW", "c.ARW") }
+        r.session.importFolder(r.source).join()
+        val file = r.app.sequence.value!!.file
+        r.app.closeSequence()
+        // b is changed, c is gone, d is new, e is new but cannot be read.
+        r.source.resolve("b.ARW").toFile().writeText("a longer file than before")
+        Files.delete(r.source.resolve("c.ARW"))
+        r.photos("d.ARW", "e.ARW")
+        r.records = { f, i -> if (f.fileName.toString() == "e.ARW") ExifRecord("e.ARW", error = "broken") else invented(f.fileName.toString(), i) }
+        r.session.openProject(file).join()
+        val report = assertNotNull(r.session.sourceReport.value)
+        assertEquals(listOf("c.ARW"), report.missing)
+        assertEquals(listOf("b.ARW"), report.changed)
+        assertEquals(listOf("d.ARW"), report.added)
+        val text = report.sentences(null).joinToString("\n")
+        assertTrue("no longer in the source folder: c.ARW" in text && "changed since the project was saved: b.ARW" in text, text)
+        assertEquals(3, r.app.sequence.value!!.frameCount)
+    }
+
+    @Test fun reopeningWithTheSourceFolderGoneSaysSo() = runBlocking {
+        val r = rig { photos("a.ARW") }
+        r.session.importFolder(r.source).join()
+        val file = r.app.sequence.value!!.file
+        r.app.closeSequence()
+        r.source.toFile().deleteRecursively()
+        r.session.openProject(file).join()
+        assertTrue(r.session.sourceReport.value!!.folderMissing)
+        assertTrue("is not there" in r.session.sourceReport.value!!.sentences("x").single())
+        assertNotNull(r.app.sequence.value)
+    }
+
+    @Test fun anotherEngineVersionShowsTheWarningAndItsChoices() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        val file = r.app.sequence.value!!.file
+        r.app.closeSequence()
+        r.version = "2.0"
+        r.session.openProject(file).join()
+        val change = assertNotNull(r.engines.status.value.versionChange)
+        assertTrue("locked to rawtherapee 1.0" in change.warning && "2.0" in change.warning, change.warning)
+        r.engines.acceptVersionChange()
+        assertNull(r.engines.status.value.versionChange)
+        assertEquals("2.0", r.app.sequence.value!!.project.engine.version)
+        // Declining closes the project.
+        r.app.closeSequence()
+        r.version = "1.0"
+        r.session.openProject(file).join()
+        assertNotNull(r.engines.status.value.versionChange)
+        r.engines.declineVersionChange()
+        assertNull(r.app.sequence.value)
+        assertNull(r.engines.status.value.versionChange)
+    }
+
+    @Test fun sixteenBitIsShownOnlyAfterAStoredCheckPassed() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        assertEquals(BitDepth.NotChecked, r.engines.status.value.bitDepth)
+        assertEquals("not checked yet", r.engines.status.value.bitDepth!!.text)
+        r.session.runEngineCheck()!!.join()
+        r.engines.refresh()
+        assertEquals(BitDepth.Verified16, r.engines.status.value.bitDepth)
+        assertEquals("16-bit", r.engines.status.value.bitDepth!!.text)
+        // Another version has no stored check, so it is not 16-bit.
+        r.version = "1.1"
+        assertEquals(BitDepth.NotChecked, r.engines.refresh().bitDepth)
+    }
+
+    @Test fun theEightBitRouteIsLabelledAndNeverSixteen() = runBlocking {
+        val r = rig {
+            photos("a.ARW")
+            facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = false, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+        }
+        r.session.importFolder(r.source).join()
+        assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
+        assertEquals(BitDepth.EightBit, r.engines.status.value.bitDepth)
+        assertEquals("8-bit final", r.engines.status.value.bitDepth!!.text)
+    }
+
+    @Test fun theEngineChoiceListsDefaultAndWhyOthersAreUnavailable() = runBlocking {
+        val r = rig()
+        val status = r.engines.refresh(followProject = false)
+        val rt = status.rows.single { it.kind == EngineKind.RAWTHERAPEE }
+        val adobe = status.rows.single { it.kind == EngineKind.ADOBE }
+        assertTrue(rt.available && rt.isDefault && rt.selected)
+        assertFalse(adobe.available)
+        assertFalse(adobe.selected)
+        assertTrue("not offered on linux" in adobe.note, adobe.note)
+        r.facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = false, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false)
+        val none = r.engines.refresh(followProject = false)
+        assertTrue(none.rows.none { it.available })
+        assertTrue("RawTherapee is not installed" in none.rows.single { it.kind == EngineKind.RAWTHERAPEE }.note)
+        assertNotNull(none.problem)
+    }
+
+    @Test fun choosingAnotherEngineLocksTheOpenProjectToIt() = runBlocking {
+        val r = rig {
+            photos("a.ARW")
+            facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+        }
+        r.session.importFolder(r.source).join()
+        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        r.engines.choose(EngineKind.ADOBE)
+        assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
+        assertEquals(BitDepth.EightBit, r.engines.status.value.bitDepth)
+        assertEquals("Change engine to adobe 1.0", r.app.history.value!!.labels.last())
+    }
+}

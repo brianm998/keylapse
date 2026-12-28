@@ -1,0 +1,155 @@
+package io.github.brianm998.keylapse.app
+
+import io.github.brianm998.keylapse.engine.AdobeProgram
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.adobe.AdobeApps
+import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
+import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
+import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
+import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
+import io.github.brianm998.keylapse.metadata.ExifToolReader
+import io.github.brianm998.keylapse.metadata.MetadataSource
+import io.github.brianm998.keylapse.platform.OperatingSystem
+import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.platform.Tool
+import io.github.brianm998.keylapse.platform.ToolDiscovery
+import io.github.brianm998.keylapse.platform.ToolResult
+import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.EngineOption
+import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.verify.VerificationStore
+import kotlinx.coroutines.flow.Flow
+import java.nio.file.Path
+
+/** A program Keylapse needs that is missing or broken, in words for the user. */
+data class ToolProblem(val tool: String, val why: String, val whereToGet: String)
+
+/** A needed program is not there. The message is meant for the user. */
+class MissingToolException(message: String) : Exception(message)
+
+/**
+ * The parts the app is built from: the one place that knows which engines and metadata reader exist, as
+ * `keylapse` has its own in the command line. Tests build their own with a fake engine and invented metadata.
+ */
+class Wiring(
+    /** Makes the metadata reader for a working folder. Throws [MissingToolException] when ExifTool is not there. */
+    val metadata: (workDir: Path) -> MetadataSource,
+    /** What the machine has, given the stored check results. */
+    val facts: (VerificationStore) -> EngineFacts,
+    /** Makes the engine for an option; its output goes into the given folder. */
+    val engineFor: (EngineOption, Path) -> RawEngine,
+    /** Where checked engine versions are remembered. */
+    val verificationFolder: Path,
+    /** Where the working folders of sequences go; always outside the source folders. */
+    val workBase: Path,
+    /** The list of recently opened projects. */
+    val recentFile: Path,
+    val toolProblems: List<ToolProblem> = emptyList(),
+    val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
+)
+
+internal object ToolHelp {
+    fun whereToGet(tool: Tool, os: OperatingSystem): String = when (tool) {
+        Tool.RAWTHERAPEE -> when (os) {
+            OperatingSystem.MACOS -> "download RawTherapee from https://rawtherapee.com/downloads/ (Apple silicon build)"
+            OperatingSystem.LINUX -> "install the rawtherapee package (for example sudo apt install rawtherapee), or see https://rawtherapee.com/downloads/"
+            OperatingSystem.WINDOWS -> "download RawTherapee from https://rawtherapee.com/downloads/"
+        }
+        Tool.EXIFTOOL -> when (os) {
+            OperatingSystem.MACOS -> "brew install exiftool, or https://exiftool.org/"
+            OperatingSystem.LINUX -> "install libimage-exiftool-perl (sudo apt install libimage-exiftool-perl), or https://exiftool.org/"
+            OperatingSystem.WINDOWS -> "download the Windows executable from https://exiftool.org/"
+        }
+        Tool.FFMPEG, Tool.FFPROBE -> when (os) {
+            OperatingSystem.MACOS -> "brew install ffmpeg (includes ffprobe), or https://ffmpeg.org/download.html"
+            OperatingSystem.LINUX -> "install the ffmpeg package (sudo apt install ffmpeg), or https://ffmpeg.org/download.html"
+            OperatingSystem.WINDOWS -> "download FFmpeg from https://ffmpeg.org/download.html and put ffmpeg.exe and ffprobe.exe on PATH"
+        }
+    }
+
+    fun why(tool: Tool): String = when (tool) {
+        Tool.RAWTHERAPEE -> "It develops the raw photos. Without it, and without Adobe DNG Converter, no engine is available."
+        Tool.EXIFTOOL -> "It reads the capture time, camera and size of each photo, so a folder cannot be opened without it."
+        Tool.FFMPEG -> "It makes the video, so exporting is not possible without it."
+        Tool.FFPROBE -> "It checks the finished video, so exporting is not possible without it."
+    }
+}
+
+/** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
+private class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
+    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = adobe.renderEightBitFinals(jobs)
+}
+
+private fun hostOf(os: OperatingSystem) = when (os) {
+    OperatingSystem.MACOS -> HostSystem.MACOS
+    OperatingSystem.LINUX -> HostSystem.LINUX
+    OperatingSystem.WINDOWS -> HostSystem.WINDOWS
+}
+
+/** Finds the tools on this machine. A missing tool does not stop the app: it is listed in [Wiring.toolProblems]. */
+fun realWiring(): Wiring {
+    val platform = Platform.current()
+    val results = ToolDiscovery(platform.os, platform.tools).findAll(pathVariable = System.getenv("PATH"))
+    val problems = ArrayList<ToolProblem>()
+
+    fun find(tool: Tool): Path? = when (val r = results.firstOrNull { it.tool == tool }) {
+        is ToolResult.Found -> r.path
+        is ToolResult.Broken -> {
+            problems += ToolProblem(tool.id, "${tool.id} at ${r.path} does not work: ${r.reason}. ${ToolHelp.why(tool)}", ToolHelp.whereToGet(tool, platform.os))
+            null
+        }
+        else -> {
+            problems += ToolProblem(tool.id, "${tool.id} was not found. ${ToolHelp.why(tool)}", ToolHelp.whereToGet(tool, platform.os))
+            null
+        }
+    }
+
+    val rawTherapee = find(Tool.RAWTHERAPEE)
+    val exiftool = find(Tool.EXIFTOOL)
+    find(Tool.FFMPEG)
+    find(Tool.FFPROBE)
+    val adobe = AdobeApps.findAll(platform.apps)
+    fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
+    val dng = install(AdobeProgram.DNG_CONVERTER)
+    val photoshop = install(AdobeProgram.PHOTOSHOP)
+    val host = hostOf(platform.os)
+
+    return Wiring(
+        metadata = { dir ->
+            ExifToolReader(
+                dir,
+                (exiftool ?: throw MissingToolException("ExifTool was not found. Get it: ${ToolHelp.whereToGet(Tool.EXIFTOOL, platform.os)}")).toString(),
+            )
+        },
+        facts = { store ->
+            EngineFacts(
+                host = host,
+                rawTherapeeInstalled = rawTherapee != null,
+                dngConverterInstalled = dng != null,
+                photoshopInstalled = photoshop != null,
+                // Working means a stored check passed for this Photoshop version on this machine.
+                photoshopWorking = photoshop != null && store.lookup("adobe", photoshop.version)?.passed == true,
+            )
+        },
+        engineFor = { option, dir ->
+            when (option.engine) {
+                EngineKind.RAWTHERAPEE -> RawTherapeeEngine(workDir = dir, executable = checkNotNull(rawTherapee))
+                EngineKind.ADOBE -> {
+                    val engine = AdobeEngine(
+                        install = dng, workDir = dir, exiftool = listOfNotNull(exiftool?.toString()), platform = platform,
+                        photoshop = if (option.isEightBitFinal) null else photoshop?.let { PhotoshopFinals(it, notifyUser = {}) },
+                    )
+                    if (option.isEightBitFinal) EightBitFinalEngine(engine) else engine
+                }
+            }
+        },
+        verificationFolder = platform.appDirs.dataDir.resolve("verification"),
+        workBase = platform.appDirs.cacheDir,
+        recentFile = platform.appDirs.dataDir.resolve("recent-projects.txt"),
+        toolProblems = problems,
+    )
+}
