@@ -55,7 +55,7 @@ class MacAppDirs(home: Path) : AppDirs {
     override val cacheDir: Path = home.resolve("Library").resolve("Caches").resolve("Keylapse")
 }
 
-class LinuxAppDirs(home: Path, env: Map<String, String>) : AppDirs {
+class LinuxAppDirs(home: Path, private val env: Map<String, String>) : AppDirs {
     private fun base(name: String, fallback: Path): Path =
         env[name]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: fallback
 

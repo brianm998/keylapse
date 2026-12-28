@@ -71,7 +71,7 @@ class ToolDiscovery(
      * is reported as broken rather than silently replaced.
      */
     fun find(tool: Tool, userPath: Path? = null, pathVariable: String? = null): ToolResult {
-        val searched = mutableListOf<Path>()
+        val searched = ArrayList<Path>()
         val names = locator.executableNames(tool)
 
         fun candidates(dirs: List<Path>) = dirs.flatMap { d -> names.map { d.resolve(it) } }
@@ -88,7 +88,7 @@ class ToolDiscovery(
         var firstBroken: ToolResult.Broken? = null
         for ((source, paths) in stages) {
             for (p in paths) {
-                searched += p
+                searched.add(p)
                 if (!env.isExecutableFile(p)) continue
                 when (val r = probe(tool, p, source)) {
                     is ToolResult.Found -> return r
