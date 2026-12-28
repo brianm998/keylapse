@@ -141,7 +141,7 @@ The sum is clamped to the engine's range, and clamping is reported. The holy gra
 
 The owner has a local Sony FX3 sequence: 832 ARW frames, 4288x2848 by metadata, taken over almost 8 hours from evening into night **[TESTED: metadata read with ExifTool]**. All frames are 30 s at f/2.8 and auto white balance. The first 148 are at a constant ISO 100, the next ones climb to ISO 8000, and later frames switch often between ISO 6400 and 8000.
 
-- Frames 1 to 100 are the Milestone 1 test, because their exposure settings are constant.
+- Frames 1 to 100 are the Milestone 1 test, because their exposure settings are constant. Their picture is not: the first 90 or so are clipped white by the sensor, because the sun was still up, and the scene darkens quickly after that **[TESTED: RawTherapee 5.13 on the coordinator Mac, task 4367]**. The format checks use all 100 frames. The direction of exposure and temperature is judged on frames 121 to 148 (ISO 100, mid-tones) against an unedited render. See docs/results/milestone-1.md.
 - The later frames contain camera exposure steps of about a third of a stop. They are good material for deflicker and holy grail, and will show visible jumps until those exist.
 - Because the camera chose white balance per frame, Milestone 1 tests should set an explicit temperature.
 

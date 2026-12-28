@@ -22,7 +22,9 @@ import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.verify.BitDepthVerdict
 import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.verify.SettingsVerdict
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -136,7 +138,7 @@ class RenderRunner(
             // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
         } else {
-            if (!checkEngine(wiring, store, probe, installed.version, jobs.first().source, verifyDirectory)) return EXIT_FAILED
+            if (!checkEngine(wiring, store, probe, installed.version, samplesOf(jobs.map { it.source }), verifyDirectory)) return EXIT_FAILED
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
         }
 
@@ -260,17 +262,24 @@ class RenderRunner(
      * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
      * checks and stores the result. Returns false, after explaining, when they do not pass.
      */
-    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, sample: Path, directory: Path): Boolean {
+    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, samples: List<Path>, directory: Path): Boolean {
         val verifier: EngineVerifier = wiring.verifier(store)
-        var record = store.lookup(engine.id, version)
-        if (record == null || !record.passed) {
+        var found = store.lookup(engine.id, version)
+        if (found == null || !found.passed) {
             out("Checking ${engine.id} $version for the first time: 16-bit output and working settings (four test renders)")
             try {
-                record = withContext(Dispatchers.IO) { verifier.verify(engine, version, sample) }
+                // A frame that is blown out or black cannot show 16 bits or a setting at work, and says nothing
+                // about the engine. Try the next sample then; a real failure stops at once.
+                for (sample in samples) {
+                    val result = withContext(Dispatchers.IO) { verifier.verify(engine, version, sample) }
+                    found = result
+                    if (result.bitDepth != BitDepthVerdict.INCONCLUSIVE && result.settings != SettingsVerdict.INCONCLUSIVE) break
+                }
             } finally {
                 withContext(NonCancellable) { removeRunDirectory(directory) }
             }
         }
+        val record = found!!
         if (record.passed) return true
         err("Error: ${engine.id} $version did not pass its checks on this machine, so no render was started.")
         err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
@@ -321,6 +330,10 @@ class RenderRunner(
         private const val MAX_LISTED = 10
         private const val FALLBACK_WIDTH = 8000
         private const val FALLBACK_HEIGHT = 6000
+
+        /** The first, middle and last frame of the render, which the engine check tries in turn. */
+        fun samplesOf(sources: List<Path>): List<Path> =
+            listOf(sources.first(), sources[sources.size / 2], sources.last()).distinct()
 
         fun plain(v: Double): String = if (v == Math.rint(v) && Math.abs(v) < 1e9) v.toLong().toString() else "%.3f".format(java.util.Locale.ROOT, v).trimEnd('0')
 
