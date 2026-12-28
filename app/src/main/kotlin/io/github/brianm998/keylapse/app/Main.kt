@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
+import io.github.brianm998.keylapse.app.ui.about.AboutDialog
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
@@ -40,6 +41,7 @@ fun ApplicationScope.KeylapseWindow() {
     val wiring = remember { realWiring() }
     val engines = remember { EngineController(scope, wiring, app) }
     val guide = remember { GuidePreference(Platform.current().appDirs.dataDir) }
+    var showAbout by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(guide.firstStart()) }
     val entries = remember { guideEntries(wiring.facts(VerificationStore(wiring.verificationFolder))) }
     var checking by remember { mutableStateOf<GuideEntry?>(null) }
@@ -114,8 +116,15 @@ fun ApplicationScope.KeylapseWindow() {
                 }
             }
             Menu(guideText("help")) {
+                Item("About Keylapse", onClick = { showAbout = true })
                 Item(guideText("menu"), onClick = { showGuide = true })
             }
+        }
+        if (showAbout) {
+            DialogWindow(
+                onCloseRequest = { showAbout = false }, title = "About Keylapse",
+                state = rememberDialogState(width = 680.dp, height = 540.dp),
+            ) { AboutDialog(wiring.tools) }
         }
         if (showGuide) {
             DialogWindow(

@@ -38,7 +38,7 @@ object DoctorFormatter {
                 is ToolResult.Found -> {
                     val intel = r.intelOnly
                     lines += "OK       ${r.tool.id}: ${shorten(r.path, input.home)}"
-                    lines += "         version ${r.version}, ${archText(r.architectures)}"
+                    lines += "         version ${r.version}, ${archText(r.architectures)}, ${r.source}"
                     if (intel) {
                         warnings++
                         lines += "WARNING  ${r.tool.id} is an Intel build. Install the Apple silicon build: ${whereToGet(r.tool, input.os)}"

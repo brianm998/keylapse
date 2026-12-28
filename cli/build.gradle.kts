@@ -49,3 +49,18 @@ tasks.register<Test>("milestone2Real") {
     systemProperty("keylapse.real.report", state.resolve("milestone-2.md").path)
     testLogging { showStandardStreams = true }
 }
+
+distributions.main {
+    contents {
+        from(rootProject.layout.buildDirectory.dir("native-tools/resources").map { it.asFile.listFiles().orEmpty() }) {
+            into("resources")
+            filesMatching(listOf("tools/ffmpeg", "tools/ffprobe", "tools/exiftool", "tools/exiftool_files/perl/bin/perl")) {
+                permissions { unix("0755") }
+            }
+            includeEmptyDirs = false
+        }
+    }
+}
+tasks.configureEach {
+    if (name in setOf("installDist", "distZip", "distTar")) dependsOn(":bundleTools")
+}

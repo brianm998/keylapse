@@ -19,7 +19,7 @@ import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.Tool
-import io.github.brianm998.keylapse.platform.ToolDiscovery
+import io.github.brianm998.keylapse.platform.discoverTools
 import io.github.brianm998.keylapse.platform.ToolResult
 import io.github.brianm998.keylapse.render.DiskSpace
 import io.github.brianm998.keylapse.render.ProResEncoder
@@ -76,7 +76,7 @@ internal fun hostOf(os: OperatingSystem) = when (os) {
  */
 fun realWiring(): Wiring {
     val platform = Platform.current()
-    val results = ToolDiscovery(platform.os, platform.tools).findAll(pathVariable = System.getenv("PATH"))
+    val results = platform.discoverTools(cliResources())
 
     fun find(tool: Tool): Path? = when (val r = results.firstOrNull { it.tool == tool }) {
         is ToolResult.Found -> r.path

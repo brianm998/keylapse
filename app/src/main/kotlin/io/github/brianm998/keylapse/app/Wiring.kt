@@ -22,7 +22,7 @@ import io.github.brianm998.keylapse.video.VideoOutcome
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.Tool
-import io.github.brianm998.keylapse.platform.ToolDiscovery
+import io.github.brianm998.keylapse.platform.discoverTools
 import io.github.brianm998.keylapse.platform.ToolResult
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
@@ -60,6 +60,7 @@ class Wiring(
     /** Makes the videos. Without FFmpeg it is [NoEncoder], which fails every export with the reason. */
     val encoder: RenderEncoder = NoEncoder("FFmpeg was not found, so no video can be made."),
     val disk: DiskSpace = DiskSpace.SYSTEM,
+    val tools: List<ToolResult> = emptyList(),
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -109,7 +110,7 @@ private fun hostOf(os: OperatingSystem) = when (os) {
 /** Finds the tools on this machine. A missing tool does not stop the app: it is listed in [Wiring.toolProblems]. */
 fun realWiring(): Wiring {
     val platform = Platform.current()
-    val results = ToolDiscovery(platform.os, platform.tools).findAll(pathVariable = System.getenv("PATH"))
+    val results = platform.discoverTools()
     val problems = ArrayList<ToolProblem>()
 
     fun find(tool: Tool): Path? = when (val r = results.firstOrNull { it.tool == tool }) {
@@ -135,6 +136,7 @@ fun realWiring(): Wiring {
     val host = hostOf(platform.os)
 
     return Wiring(
+        tools = results,
         metadata = { dir ->
             ExifToolReader(
                 dir,

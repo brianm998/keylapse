@@ -20,11 +20,14 @@ class FfmpegEncodeTest {
     @TempDir
     lateinit var dir: Path
 
+    private val ffmpeg = System.getProperty("keylapse.ffmpeg", "ffmpeg")
+    private val ffprobe = System.getProperty("keylapse.ffprobe", "ffprobe")
+    private val packaged = System.getProperty("keylapse.ffmpeg") != null
     private val rate = FrameRate(24)
     private val w = 2048
     private val h = 64
 
-    private fun available(): Boolean = listOf("ffmpeg", "ffprobe").all {
+    private fun available(): Boolean = listOf(ffmpeg, ffprobe).all {
         try {
             val p = ProcessBuilder(it, "-version").redirectErrorStream(true).start()
             p.inputStream.readAllBytes()
@@ -34,10 +37,13 @@ class FfmpegEncodeTest {
         }
     }
 
-    private fun need() = assumeTrue(available(), "ffmpeg and ffprobe are not installed")
+    private fun need() {
+        if (packaged) assertTrue(available(), "Packaged FFmpeg pair unavailable")
+        else assumeTrue(available(), "ffmpeg and ffprobe are not installed")
+    }
 
     private fun ff(vararg args: String) {
-        val p = ProcessBuilder(listOf("ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y") + args)
+        val p = ProcessBuilder(listOf(ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-y") + args)
             .redirectErrorStream(true).start()
         val out = p.inputStream.readAllBytes().decodeToString()
         assertEquals(0, p.waitFor(), out)
@@ -70,7 +76,7 @@ class FfmpegEncodeTest {
 
     private fun levels(file: Path) = row(file).toSet().size
 
-    private fun encoder() = SegmentEncoder("ffmpeg", "ffprobe")
+    private fun encoder() = SegmentEncoder(ffmpeg, ffprobe)
 
     @Test
     fun `a gradient keeps well over 256 luma levels`() = runBlocking {
@@ -84,7 +90,7 @@ class FfmpegEncodeTest {
         val hq = levels(out)
         assertTrue(hq > 320, "levels: $hq")
         val master = dir.resolve("master.mov")
-        val encoder4444 = SegmentEncoder("ffmpeg", "ffprobe", VideoProfile.PRORES_4444)
+        val encoder4444 = SegmentEncoder(ffmpeg, ffprobe, VideoProfile.PRORES_4444)
         log("4444").use { assertIs<VideoOutcome.Done>(encoder4444.encode(seq, rate, w, h, master, it)) }
         assertTrue(levels(master) > hq)
         assertEquals(emptyList(), Files.list(dir.resolve(".")).use { s -> s.filter { it.fileName.toString().endsWith(".part") }.toList() })
@@ -93,13 +99,15 @@ class FfmpegEncodeTest {
     @Test
     fun `HEVC from an odd 4444 master keeps more than 8 bits and the QuickTime tag`() = runBlocking {
         need()
-        val hevc = HevcEncoder("ffmpeg", "ffprobe")
-        assumeTrue(hevc.unavailableReason() == null, "Needs 10-bit libx265")
+        val hevc = HevcEncoder(ffmpeg, ffprobe)
+        val reason = hevc.unavailableReason()
+        if (packaged) assertEquals(null, reason)
+        else assumeTrue(reason == null, "Needs 10-bit libx265")
         val seq = makeTiffs("gradient", 4, "rgb48le")
         val master = dir.resolve("master.mov")
         val output = dir.resolve("share.mov")
         log("share").use { log ->
-            val encoder = SegmentEncoder("ffmpeg", "ffprobe", VideoProfile.PRORES_4444)
+            val encoder = SegmentEncoder(ffmpeg, ffprobe, VideoProfile.PRORES_4444)
             assertIs<VideoOutcome.Done>(encoder.encode(seq, rate, w + 1, h + 1, master, log))
             val expected = ExportSettings(VideoProfile.HEVC).output(w + 1, h + 1, rate, 4)
             val result = assertIs<VideoOutcome.Done>(hevc.encode(master, expected, output, log))
@@ -115,11 +123,11 @@ class FfmpegEncodeTest {
         need()
         val seq = makeTiffs("comparison", 24, "rgb48le")
         val master = dir.resolve("prores-4444.mov")
-        val prober = Prober("ffprobe")
+        val prober = Prober(ffprobe)
         val unavailable = mutableListOf<String>()
         for (profile in VideoProfile.exports) {
             val hevc = profile == VideoProfile.HEVC
-            if (hevc && HevcEncoder("ffmpeg", "ffprobe").unavailableReason() != null) {
+            if (hevc && HevcEncoder(ffmpeg, ffprobe).unavailableReason() != null) {
                 unavailable += "libx265"
                 continue
             }
@@ -176,10 +184,10 @@ class FfmpegEncodeTest {
             assertIs<VideoOutcome.Done>(encoder().encode(seq, rate, w, h, single, l))
             assertIs<VideoOutcome.Done>(encoder().encode(seq.copy(count = 3), rate, w, h, s1, l))
             assertIs<VideoOutcome.Done>(encoder().encode(seq.copy(startNumber = 4, count = 3), rate, w, h, s2, l))
-            val j = Joiner("ffmpeg", "ffprobe").join(listOf(Segment(s1, 3), Segment(s2, 3)), rate, w, h, joined, l)
+            val j = Joiner(ffmpeg, ffprobe).join(listOf(Segment(s1, 3), Segment(s2, 3)), rate, w, h, joined, l)
             assertEquals(6, assertIs<VideoOutcome.Done>(j).info.decodedFrames)
             // A wrong total is caught.
-            val wrong = Joiner("ffmpeg", "ffprobe").join(listOf(Segment(s1, 3), Segment(s2, 4)), rate, w, h, dir.resolve("wrong.mov"), l)
+            val wrong = Joiner(ffmpeg, ffprobe).join(listOf(Segment(s1, 3), Segment(s2, 4)), rate, w, h, dir.resolve("wrong.mov"), l)
             assertIs<VideoOutcome.Failed>(wrong)
             assertTrue(!Files.exists(dir.resolve("wrong.mov")))
         }
