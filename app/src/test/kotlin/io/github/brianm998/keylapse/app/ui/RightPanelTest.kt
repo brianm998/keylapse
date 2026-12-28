@@ -1,0 +1,175 @@
+package io.github.brianm998.keylapse.app.ui
+
+import io.github.brianm998.keylapse.app.OffscreenRenderer
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.ui.right.*
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.project.EngineRef
+import io.github.brianm998.keylapse.project.FrameRecord
+import io.github.brianm998.keylapse.project.Project
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.test.*
+
+private class StepClock(var millis: Long = 0) : Clock() {
+    override fun getZone() = ZoneOffset.UTC
+    override fun withZone(zone: java.time.ZoneId?) = this
+    override fun instant(): Instant = Instant.ofEpochMilli(millis)
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RightPanelTest {
+    // An engine that does not exist, with controls no real engine has.
+    private val glow = ControlSpec("Glo", null, "Glow", 0.0, 10.0, 2.0, 0.5, InterpolationKind.LINEAR, group = "Light")
+    private val haze = ControlSpec("Haz", null, "Haze", -1.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR, group = "Light")
+    private val warmth = ControlSpec("War", null, "Warmth", 1000.0, 9000.0, 5000.0, 100.0, InterpolationKind.MIRED, group = "Colour")
+    private val plain = ControlSpec("Pla", null, "Plain", 0.0, 1.0, 0.5, 0.1, InterpolationKind.LINEAR)
+    private val specs = listOf(glow, haze, warmth, plain)
+
+    private fun project(deflicker: DeflickerLayer = DeflickerLayer()) = Project(
+        sourceFolder = "src",
+        frames = (1..20).map { FrameRecord("f$it.raw", 1, 1) },
+        engine = EngineRef("invented", "1"),
+        deflicker = deflicker,
+    )
+
+    @Test fun showsEveryControlTheEngineListsInItsGroups() {
+        val model = ControlsModel(project(), specs, 1)
+        assertEquals(listOf("Light", "Colour", DEFAULT_GROUP), model.groups.map { it.name })
+        assertEquals(specs, model.groups.flatMap { it.controls })
+        for (spec in specs) assertEquals(spec.default, model.state(spec).value)
+    }
+
+    @Test fun interfaceCodeNamesNoControl() {
+        val names = Regex("exposure|temperature|tint|contrast|highlights|shadows|vibrance|saturation|clarity", RegexOption.IGNORE_CASE)
+        val root = Path.of("src/main/kotlin/io/github/brianm998/keylapse/app/ui")
+        val files = listOf(root.resolve("right"), root.resolve("shell/RightPanel.kt")).flatMap { p ->
+            if (Files.isDirectory(p)) Files.list(p).use { it.toList() } else listOf(p)
+        }
+        assertTrue(files.size >= 4)
+        for (f in files) assertNull(names.find(Files.readString(f))?.value, "control name in $f")
+    }
+
+    private fun rig(clock: StepClock = StepClock()): AppState =
+        AppState(TestScope(), clock, 1_000, ioContext = kotlin.coroutines.EmptyCoroutineContext, saveFile = { _, _ -> })
+            .also { it.open(Path.of("p.keylapse"), project()) }
+
+    private fun AppState.model(frame: Int, selected: Int = 1) = ControlsModel(sequence.value!!.project, specs, frame, selected)
+
+    @Test fun changeOnKeyframeEditsAndElsewhereAddsOne() {
+        val app = rig()
+        app.execute(app.model(5).setValue(glow, 4.0))
+        var s = app.model(5).state(glow)
+        assertTrue(s.isKeyframe)
+        assertEquals(4.0, s.value)
+        app.execute(app.model(5).setValue(glow, 6.0))
+        assertEquals(listOf(5), app.sequence.value!!.project.keyframes.byControl["Glo"]!!.frames.map { it.frame })
+        assertEquals(6.0, app.model(5).state(glow).value)
+        app.execute(app.model(15).setValue(glow, 2.0))
+        assertTrue(app.model(15).state(glow).isKeyframe)
+        // between: interpolated, with neighbours
+        s = app.model(10).state(glow)
+        assertFalse(s.isKeyframe)
+        assertEquals(5, s.previousKeyframe)
+        assertEquals(15, s.nextKeyframe)
+        assertEquals(4.0, s.value, 1e-9)
+        // delete
+        app.execute(app.model(15).toggleKeyframe(glow))
+        assertFalse(app.model(15).state(glow).isKeyframe)
+        app.execute(app.model(5).toggleKeyframe(glow))
+        assertNull(app.sequence.value!!.project.keyframes.byControl["Glo"])
+        assertEquals(2.0, app.model(5).state(glow).value)
+    }
+
+    @Test fun resetSetsDefaultAndKeyframeToggleKeepsValue() {
+        val app = rig()
+        app.execute(app.model(3).setValue(haze, 0.7))
+        app.execute(app.model(3).reset(haze))
+        assertEquals(0.0, app.model(3).state(haze).value)
+        app.execute(app.model(8).toggleKeyframe(haze))
+        assertEquals(0.0, app.model(8).state(haze).value)
+        assertTrue(app.model(8).state(haze).isKeyframe)
+    }
+
+    @Test fun oneDragIsOneUndoStepAndTheNextDragIsAnother() {
+        val clock = StepClock()
+        val app = rig(clock)
+        for (drag in 1..2) {
+            app.beginGesture()
+            for (i in 1..6) {
+                clock.millis += 3_000 // slower than the merge window
+                app.execute(app.model(4).setValue(glow, i + drag * 0.5))
+            }
+            app.endGesture()
+            clock.millis += 100
+        }
+        assertEquals(2, app.history.value!!.entries.size)
+        app.undo()
+        assertEquals(6.5, app.model(4).state(glow).value)
+        app.undo()
+        assertFalse(app.model(4).state(glow).isKeyframe)
+    }
+
+    @Test fun clampedValueShowsRequestedAndUsed() {
+        val shared = ControlSpec("Lum", SharedControl.EXPOSURE, "Level", -1.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR)
+        val p = project(DeflickerLayer(mapOf(3 to 0.25)))
+            .copy(base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.9))))
+        val s = ControlsModel(p, listOf(shared), 3).state(shared)
+        assertEquals(1.15, s.clamp!!.requested, 1e-9)
+        assertEquals(1.0, s.clamp!!.used, 1e-9)
+        assertEquals("Clamped: requested 1.15, used 1", s.clampText)
+        assertNull(ControlsModel(p, listOf(shared), 4).state(shared).clamp)
+    }
+
+    @Test fun saysWhichFrameIsEditedWithSeveralSelected() {
+        val model = ControlsModel(project(), specs, 7, selectedCount = 3)
+        assertEquals("Editing frame 7 only (3 frames selected)", model.editNote)
+        assertEquals("Editing frame 7", ControlsModel(project(), specs, 7).editNote)
+    }
+
+    @Test fun mireNeverStoresNonPositive() {
+        val app = rig()
+        app.execute(app.model(2).setValue(warmth, -5.0))
+        assertEquals(1000.0, app.model(2).state(warmth).value, 1e-6)
+    }
+
+    @Test fun histogramCountsChannelsAndLuminance() = runBlocking {
+        val h = HistogramData.of(2, 2, intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt()))
+        assertEquals(2, h.red[255]); assertEquals(2, h.red[0])
+        assertEquals(2, h.green[255]); assertEquals(2, h.blue[255])
+        assertEquals(1, h.luminance[255]); assertEquals(1, h.luminance[54])
+        assertEquals(4, h.luminance.sum())
+        assertEquals("From the 8-bit preview", HistogramData.LABEL)
+    }
+
+    @Test fun anOutdatedHistogramIsCancelled() = runBlocking {
+        val big = IntArray(4000 * 4000)
+        val job = launch(Dispatchers.Default, CoroutineStart.LAZY) { HistogramData.of(4000, 4000, big) }
+        job.start()
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+    }
+
+    @Test fun rendersGroupsOffscreen() {
+        val model = ControlsModel(project(), specs, 1)
+        val r = OffscreenRenderer.render("right-panel-controls", 360, 700) {
+            io.github.brianm998.keylapse.app.theme.KeylapseTheme {
+                ControlsPanel(model) { SliderActions({}, {}, {}, {}, {}, {}) }
+            }
+        }
+        assertTrue(Files.size(r.file) > 0)
+    }
+}
