@@ -12,7 +12,6 @@ import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.RawEngine
-import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.metadata.ImportIssue
 import io.github.brianm998.keylapse.metadata.IssueKind
@@ -192,13 +191,13 @@ class RenderRunner(
 
     /** Checks the keyframes against the sequence and the engine's controls, before any rendering. */
     private fun planSettings(request: RenderRequest, frames: Int, specs: List<ControlSpec>): Plan {
-        val byName = SharedControl.entries.associate { it.name.lowercase() to specs.firstOrNull { s -> s.shared == it } }
+        val byName = specs.associateBy { it.cliName }
         val perControl = LinkedHashMap<String, MutableList<Keyframe>>()
         for (k in request.keyframes) {
             if (k.frame > frames) throw InputError("--keyframe at frame ${k.frame} is outside the sequence of $frames frames")
             for ((name, value) in k.values) {
                 val spec = byName[name]
-                    ?: throw InputError("This engine has no '$name' control; it offers ${specs.joinToString { it.label.lowercase() }}")
+                    ?: throw InputError("This engine has no '$name' control; it offers ${specs.joinToString { it.cliName }}")
                 if (value < spec.min || value > spec.max) {
                     throw InputError("--keyframe at frame ${k.frame}: $name=${plain(value)} is outside the range ${plain(spec.min)} to ${plain(spec.max)} this engine accepts")
                 }
@@ -210,7 +209,7 @@ class RenderRunner(
         val ranges = LinkedHashMap<String, ClosedFloatingPointRange<Double>>()
         val engineKeys = LinkedHashMap<String, String>()
         for ((name, list) in perControl) {
-            val spec = byName.getValue(name)!!
+            val spec = byName.getValue(name)
             val key = ControlKey(name, spec.interpolation, SettingValue.Numeric(spec.default))
             keys += key
             try {

@@ -37,7 +37,9 @@ class RawTherapeeEngine internal constructor(
 
     override val id = "rawtherapee"
 
-    override fun controls(version: String) = Pp3Writer.controls
+    override fun controls(version: String) = RawTherapeeControls.entries.forVersion(version)
+
+    override fun candidateControls(version: String) = RawTherapeeControls.entries.forVersion(version, includeUntested = true)
 
     override suspend fun detect(): Detection = withContext(Dispatchers.IO) {
         try {

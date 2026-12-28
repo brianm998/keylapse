@@ -8,8 +8,14 @@ data class KeyframeArgument(val frame: Int, val values: Map<String, Double>)
 
 /** Parses `--keyframe "1:exposure=0,temperature=5200"`. Decimals always use a dot, whatever the locale. */
 object KeyframeParser {
-    /** The control names a keyframe may set. They are the shared controls of every engine. */
-    val CONTROL_NAMES = listOf("exposure", "temperature", "tint")
+    /**
+     * Every name a keyframe may set: the shared controls, Adobe's own scalar controls and RawTherapee's
+     * (which start with `rt-`). Which of them an engine accepts is decided against that engine's controls,
+     * so a name of the other engine is rejected there and never converted.
+     */
+    val CONTROL_NAMES = listOf("exposure", "temperature", "tint") +
+        listOf("contrast", "highlights", "shadows", "whites", "blacks", "clarity", "dehaze", "vibrance", "saturation") +
+        listOf("rt-brightness", "rt-contrast", "rt-saturation", "rt-black", "rt-highlights", "rt-shadows", "rt-vibrance")
 
     private val NUMBER = Regex("""[+-]?(\d+(\.\d*)?|\.\d+)""")
 

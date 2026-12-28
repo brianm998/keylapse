@@ -97,4 +97,17 @@ class XmpWriterTest {
         assertFailsWith<IllegalArgumentException> { XmpWriter().write("a.ARW", dir, XmpFrameSettings(0.0), userSidecar = user) }
         assertEquals(invented, Files.readString(user))
     }
+
+    @Test fun scalarControlsAreWrittenFromTheDataAndOthersAreRefused() {
+        val dir = Files.createTempDirectory("keylapse-xmp-scalars")
+        val out = XmpWriter().write("a.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Contrast2012" to 25.4, "Shadows2012" to -60.0)))
+        val text = Files.readString(out)
+        assertTrue("crs:Contrast2012=\"25\"" in text, text)
+        assertTrue("crs:Shadows2012=\"-60\"" in text, text)
+        assertTrue("crs:Whites2012=\"0\"" in text)
+        assertFailsWith<IllegalArgumentException> { XmpWriter().write("b.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Contrast2012" to 101.0))) }
+        assertFailsWith<IllegalArgumentException> { XmpWriter().write("b.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Compensation" to 1.0))) }
+        assertEquals(listOf("Exposure2012", "Temperature", "Tint"), AdobeEngine(null, dir).controls("1.0").map { it.key })
+        assertTrue("Whites2012" in AdobeEngine(null, dir).candidateControls("1.0").map { it.key })
+    }
 }
