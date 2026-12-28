@@ -1,5 +1,11 @@
 package io.github.brianm998.keylapse.app.ui
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.OffscreenRenderer
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -45,6 +51,42 @@ class RightPanelTest {
         engine = EngineRef("invented", "1"),
         deflicker = deflicker,
     )
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun sliderDragResponse(@org.junit.jupiter.api.io.TempDir dir: Path) = runBlocking {
+        val app = AppState(this)
+        app.open(dir.resolve("slider.keylapse"), project())
+        val scene = ImageComposeScene(320, 140, Density(1f)) {
+            KeylapseTheme {
+                val model = ControlsModel(app.sequence.collectAsState().value!!.project, specs, 1)
+                ControlSlider(model.state(glow), model, SliderActions(
+                    { app.execute(model.setValue(glow, it)) }, app::beginGesture, app::endGesture,
+                    {}, {}, {},
+                ))
+            }
+        }
+        try {
+            repeat(4) { scene.render().close() }
+            scene.sendPointerEvent(PointerEventType.Press, Offset(65f, 52f))
+            val values = mutableSetOf<Double>()
+            val samples = List(70) { i ->
+                val x = 40f + 24f * (i % 10)
+                val start = System.nanoTime()
+                scene.sendPointerEvent(PointerEventType.Move, Offset(x, 52f))
+                // Charge both draws, including the one that picks up the state flow.
+                repeat(2) { scene.render().close() }
+                val elapsed = System.nanoTime() - start
+                values += ControlsModel(app.sequence.value!!.project, specs, 1).state(glow).value
+                elapsed / 1e6
+            }.drop(10).sorted()
+            scene.sendPointerEvent(PointerEventType.Release, Offset(256f, 52f))
+            assertTrue(values.size >= 8, "slider did not follow the drag: $values")
+            println("Offscreen slider, pointer to redraw, median = ${samples[30]} ms, p95 = ${samples[56]} ms")
+        } finally {
+            scene.close()
+            app.close()
+        }
+    }
 
     @Test fun showsEveryControlTheEngineListsInItsGroups() {
         val model = ControlsModel(project(), specs, 1)
