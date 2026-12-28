@@ -47,3 +47,55 @@ jobs:
             **/build/reports/
             **/build/test-results/
           if-no-files-found: ignore
+
+  native:
+    name: Native tools (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-24.04, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    env:
+      KEYLAPSE_PYTHON: python
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install macOS build tools
+        if: runner.os == 'macOS'
+        run: brew install ninja pkgconf
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ninja-build pkg-config perl
+      - name: Install MinGW-w64 build tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\bash.exe -lc "pacman -S --needed --noconfirm make diffutils mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-pkgconf"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
+          "C:\msys64\usr\bin" >> $env:GITHUB_PATH
+          "MSYSTEM=MINGW64" >> $env:GITHUB_ENV
+      - name: Build and check relocated programs, licences and CLI discovery
+        run: |
+          python -B packaging/test_bundle.py
+          ./gradlew :app:createDistributable :cli:installDist
+          python -B packaging/smoke.py
+          ./gradlew :video:testBundledVideo
+      - name: Retain native sources and build recipes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-sources-${{ matrix.os }}
+          path: build/native-tools/sources
+          if-no-files-found: error
