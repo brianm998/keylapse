@@ -43,8 +43,11 @@ data class VideoProfile(
     val tags: ColorTags,
     /** The scale filter's colour options, before `format=`. */
     val scaleOptions: String,
-    /** The pixel format the source images must have, or the encode is refused. */
-    val requiredSourceFormat: String = "rgb48le",
+    /**
+     * The pixel formats the source images may have, or the encode is refused. Either byte order
+     * of 16-bit RGB is accepted: byte order does not change depth.
+     */
+    val acceptedSourceFormats: Set<String> = setOf("rgb48le", "rgb48be"),
     val extension: String = "mov",
 ) {
     companion object {
@@ -64,7 +67,7 @@ data class VideoProfile(
         val HEVC = PRORES_422_HQ.copy(
             id = "hevc", codecName = "hevc", pixelFormat = "yuv420p10le",
             codecArgs = listOf("-c:v", "libx265", "-crf", "16", "-tag:v", "hvc1"),
-            requiredSourceFormat = PRORES_4444.pixelFormat,
+            acceptedSourceFormats = setOf(PRORES_4444.pixelFormat),
         )
         val exports = listOf(PRORES_422_HQ, PRORES_4444, HEVC)
     }

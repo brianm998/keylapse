@@ -32,7 +32,8 @@ class SegmentEncoder(
         overwrite: Boolean = false,
         /**
          * True only when the engine declares that its finals are 8-bit (the DNG Converter route
-         * without Photoshop). Then rgb24 is accepted as well as rgb48le. Otherwise 8-bit is refused.
+         * without Photoshop). Then rgb24 is accepted as well as the 16-bit formats
+         * (rgb48le and rgb48be). Otherwise 8-bit is refused.
          */
         eightBitFinals: Boolean = false,
     ): VideoOutcome {
@@ -41,7 +42,7 @@ class SegmentEncoder(
         images.all.firstOrNull { !Files.isRegularFile(it) }?.let { return VideoOutcome.Failed("Missing image $it") }
         val source = prober.probe(images.first, countFrames = false, log)
             ?: return VideoOutcome.Failed("Could not probe ${images.first}")
-        val accepted = listOfNotNull(profile.requiredSourceFormat, if (eightBitFinals) EIGHT_BIT_FORMAT else null)
+        val accepted = profile.acceptedSourceFormats + listOfNotNull(if (eightBitFinals) EIGHT_BIT_FORMAT else null)
         if (source.pixelFormat !in accepted) {
             return VideoOutcome.Failed(
                 "Refused: ${images.first.fileName} is ${source.pixelFormat ?: "unknown"}, not ${accepted.joinToString(" or ")}",

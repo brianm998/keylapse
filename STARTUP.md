@@ -206,7 +206,7 @@ Acceptance criteria:
 - Frames 1 to 100 of the FX3 sequence render to one ProRes 422 HQ file with exactly 100 frames at 24 fps, pixel format `yuv422p10le` and Rec. 709 tags, as shown by `ffprobe`.
 - Exposure and temperature move smoothly in the requested direction. Interpolation never overshoots, temperature is interpolated in mireds, and values hold before the first and after the last keyframe.
 - The RawTherapee finals pass the bit-depth check (guide 8.1), and the settings check (guide 8.2) shows exposure and temperature taking effect. Padded 8-bit output is rejected in a test.
-- FFmpeg reads the finals as `rgb48le`.
+- FFmpeg reads the finals as 16-bit RGB, `rgb48le` or `rgb48be` (byte order does not change depth).
 - Names, sizes, modification times and checksums in the source folder are identical before and after a render.
 - TIFFs are deleted only after their segment's frame count is verified, and free disk space is checked before starting.
 - Process-runner tests cover a hang, a failure reported as success, heavy output, cancellation, and paths with spaces and quotes.
