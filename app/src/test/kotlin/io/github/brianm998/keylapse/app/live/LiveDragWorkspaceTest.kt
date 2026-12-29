@@ -66,7 +66,7 @@ class LiveDragWorkspaceTest {
     @Test
     fun dragShowsMarkedApproximationThenTheMatchingRealRender(@TempDir out: Path) = runBlocking {
         rig.onPreviews = { jobs ->
-            val gated = if (gating) jobs.firstOrNull() else null
+            val gated = if (gating) (jobs.firstOrNull { it.index == 1 } ?: jobs.firstOrNull()) else null
             if (gated != null) withContext(NonCancellable) { gates.computeIfAbsent(gated.settings) { CompletableDeferred() }.await() }
         }
         rig.photos(*(1..3).map { "f$it.ARW" }.toTypedArray())
@@ -111,8 +111,9 @@ class LiveDragWorkspaceTest {
             var value = settings()
             suspend fun move(x: Float) {
                 val start = System.nanoTime()
+                val old = settings()[FakeEngine.EXPOSURE_KEY]
                 scene.sendPointerEvent(PointerEventType.Move, Offset(x, slider.y))
-                pump(scene) { shown?.mark == "approximate" }
+                pump(scene) { shown?.mark == "approximate" && settings()[FakeEngine.EXPOSURE_KEY] != old }
                 samples += (System.nanoTime() - start) / 1e6
                 value = settings()
             }
@@ -134,7 +135,8 @@ class LiveDragWorkspaceTest {
             pump(scene) { gates.containsKey(second) || v.statuses[1] == PreviewStatus.Waiting }
             // The older render comes back after the newer edit and must not replace anything.
             gates.getValue(first).complete(Unit)
-            repeat(30) { pump(scene) { true }; delay(10) }
+            pump(scene) { v.statuses[1] != PreviewStatus.Rendering || gates.containsKey(second) }
+            repeat(10) { pump(scene) { true }; delay(10) }
             assertEquals("approximate", shown?.mark)
             assertNull(file(v, 1), "the older render must not be published for the newer settings")
             scene.sendPointerEvent(PointerEventType.Release, Offset(830f, slider.y))
@@ -142,7 +144,7 @@ class LiveDragWorkspaceTest {
             assertEquals("approximate", shown?.mark, "the approximation stays until the real render is ready")
             // The matching real render clears the mark and the real picture is shown.
             gates.getOrPut(second) { CompletableDeferred() }.complete(Unit)
-            pump(scene) { shown?.mark == null && file(v, 1).let { it != null && it != calmFile } }
+            pump(scene) { shown?.mark == null && v.picture(1).bitmap != null && file(v, 1).let { it != null && it != calmFile } }
             val real = decoded(v, 1)
             assertEquals(LiveImages.decode(file(v, 1)!!).pixels.toList(), real.pixels.toList())
             assertNotEquals(calm.pixels.toList(), real.pixels.toList())
