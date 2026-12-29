@@ -200,7 +200,7 @@ class AppStateTest {
         assertEquals(EditResult.Applied, r.state.execute(EditCommand.ApplySuggestedKeyframes(controls, frames, EditCommand.SuggestMode.ADD)))
         assertEquals(resolved(before), resolved(r.project))
         assertEquals("Add 4 suggested keyframes", r.state.history.value!!.entries.last().name)
-        assertEquals(3, r.state.history.value!!.entries.size)
+        assertEquals(2, r.state.history.value!!.entries.size)
         r.state.undo()
         assertNull(r.keyframeFrames())
         r.state.redo()
