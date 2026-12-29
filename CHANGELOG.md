@@ -22,6 +22,8 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 ### Changed
 
+- Dragging exposure, temperature or tint in Boost mode now shows an estimate made from the normal picture (gains first, then an approximate vibrance and saturation boost) instead of gains on the already clipped boosted picture. Its numbers are starting guesses, [UNTESTED] against real renders.
+
 - On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [UNTESTED] on screen; folder mode was read in JDK 20 sources only.
 
 ### Known limits

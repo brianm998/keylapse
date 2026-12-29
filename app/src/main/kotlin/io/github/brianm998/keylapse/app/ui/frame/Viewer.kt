@@ -51,7 +51,10 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun beginDrag() {
         val project = app.sequence.value?.project ?: return
         val frame = app.currentFrame.value
-        val preview = LivePreview(scope, approximation, render = { error("Real renders come from the preview queue") })
+        // In Boost the estimate starts from the normal picture and boosts it itself; the real boosted
+        // render arrives from the queue when the slider rests.
+        val boost = if (boostActive) approximation?.boostModel() else null
+        val preview = LivePreview(scope, approximation, boost = boost, render = { error("Real renders come from the preview queue") })
         val settings = PreviewJobs(project, controls).job(frame).settings
         val mine = ++generation
         live = preview
