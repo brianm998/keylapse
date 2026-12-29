@@ -289,9 +289,15 @@ class Milestone2RealChecks {
         // A document open before the run. It is a small scratch image; the owner's own documents are included in the snapshot.
         val prior = scratch.resolve("prior-document.png")
         ImageIO.write(BufferedImage(64, 64, BufferedImage.TYPE_INT_RGB).also { for (x in 0 until 64) for (y in 0 until 64) it.setRGB(x, y, x * 4 shl 16 or (y * 4)) }, "png", prior.toFile())
-        osascript("-e", "on run argv", "-e", """tell application id "${AdobeApps.PHOTOSHOP_BUNDLE_ID}" to open (POSIX file (item 1 of argv))""", "-e", "end run", prior.toString())
-        val stateBefore = photoshopState()
-        ensure("prior-document.png" in stateBefore) { "the scratch document did not open in Photoshop: $stateBefore" }
+        val stateBefore = run {
+            var state = ""
+            PhotoshopScratchOpen.prepare {
+                osascript(*PhotoshopScratchOpen.arguments(AdobeApps.PHOTOSHOP_BUNDLE_ID, prior.toString()).toTypedArray())
+                state = photoshopState()
+                ensure("prior-document.png" in state) { "the scratch document did not open in Photoshop: $state" }
+            }
+            state
+        }
 
         val log = StringBuilder()
         val store = VerificationStore(wiring.verificationFolder)
