@@ -73,7 +73,7 @@ def verify(root, target):
             require(not {"--enable-nonfree", "--enable-libx264"}.intersection(flags), str(flags))
         encoders = run("ffmpeg", "-encoders")
         require(not re.search(r"^ V..... +\S*264", encoders, re.M), "Unexpected H.264 encoder")
-        for codec in ["libx265", "prores_ks"] + (["prores_videotoolbox"] if target == "macos-arm64" else []):
+        for codec in ["libx265", "prores_ks", "mjpeg"] + (["prores_videotoolbox"] if target == "macos-arm64" else []):
             require(codec in encoders, codec)
         if target == "windows-x64":
             perl_dependencies(tools / "exiftool_files/perl")
@@ -84,6 +84,13 @@ def verify(root, target):
                 "ExifTool failed to read the TIFF without host tools")
         fmt = run("ffprobe", "-v", "error", "-show_entries", "stream=pix_fmt", image)
         require("pix_fmt=rgb48le" in fmt, fmt)
+        for name, pix_fmt, expected in (("sample frame.jpg", "yuvj444p", "yuvj444p"),
+                                        ("sample frame 8-bit.tif", "rgb24", "rgb24")):
+            out = Path(tmp) / name
+            run("ffmpeg", "-nostdin", "-i", image, "-frames:v", "1", "-pix_fmt", pix_fmt, out)
+            require(out.is_file() and out.stat().st_size > 0, f"{name} was not written")
+            info = run("ffprobe", "-v", "error", "-show_entries", "stream=width,height,pix_fmt", out)
+            require({"width=80", "height=48", "pix_fmt=" + expected} <= set(info.split()), f"{name}: {info}")
 
 
 def distributions():
