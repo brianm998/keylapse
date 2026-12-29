@@ -107,8 +107,8 @@ class RightPanelTest {
                 val app = rig()
                 fun model(frame: Int) = ControlsModel(app.sequence.value!!.project, controls, frame, 1)
                 val groups = model(5).groups
-                assertEquals(listOf(DEFAULT_GROUP, "Color"), groups.map { it.name }, name)
-                assertEquals(colour, groups.last().controls.map { it.cliName }, name)
+                assertEquals(listOf(DEFAULT_GROUP, "Color", "Tone") + if (name == "adobe") listOf("Presence") else emptyList(), groups.map { it.name }, name)
+                assertEquals(colour, groups.single { it.name == "Color" }.controls.map { it.cliName }, name)
                 for (cli in colour.drop(2)) {
                     val spec = controls.single { it.cliName == cli }
                     val low = spec.min / 4
