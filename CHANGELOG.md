@@ -16,6 +16,10 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 - Vibrance and Saturation sliders for both engines, in a **Color** group with Temperature and Tint. Command-line names `vibrance` and `saturation` (Adobe) and `rt-vibrance` and `rt-saturation` (RawTherapee). An export interrupted by an older version is refused with a reason and must be started again.
 
+### Changed
+
+- On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [UNTESTED] on screen; folder mode was read in JDK 20 sources only.
+
 ### Known limits
 
 - Photoshop finals, Windows Adobe support, signing and notarizing are untested: see the checklist.
