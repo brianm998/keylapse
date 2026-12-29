@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.thumbs.resolvedSettings
+import io.github.brianm998.keylapse.app.thumbs.rememberShown
 import io.github.brianm998.keylapse.core.FrameInfo
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
@@ -69,6 +70,7 @@ internal fun CurvesStrip(
     val current = app.currentFrame.collectAsState().value
     val project = sequence.project
     val count = sequence.frameCount
+    val shown by rememberShown(app)
     val options = app.deflicker.controls.collectAsState().value.options
     val luminance = rememberLuminance(if (project.analysis == null) queue else null, options.reference,
         maxOf(project.preview.width, project.preview.height))
@@ -109,23 +111,29 @@ internal fun CurvesStrip(
                 }
             }
         }
+        // The curves use the thumbnails' frames, so a click chooses the frame drawn there.
+        val latest = rememberUpdatedState(shown)
         Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(app, pitch, count) {
-            fun axis() = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
+            fun axis() = latest.value.takeIf { it.size > 0 }?.let {
+                FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, it)
+            }
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
                 down.consume()
-                app.setCurrentFrame(axis().frameAt(down.position.x))
+                axis()?.let { app.setCurrentFrame(it.frameAt(down.position.x)) }
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
-                    if (change.pressed) app.setCurrentFrame(axis().frameAt(change.position.x))
+                    if (change.pressed) axis()?.let { app.setCurrentFrame(it.frameAt(change.position.x)) }
                 } while (change.pressed)
             }
         }) {
-            val axis = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
+            val axis = shown.takeIf { it.size > 0 }
+                ?.let { FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, it) }
             drawCurves(series.filter { it.id !in off }, series, axis, current)
-            for (frame in skipped) {
+            if (axis != null) for (frame in skipped) {
+                if (frame !in axis.shown) continue
                 val center = Offset(axis.center(frame), size.height / 2)
                 for (delta in listOf(Offset(5f, 5f), Offset(-5f, 5f))) {
                     drawLine(palette[4], center - delta, center + delta, 2f)
@@ -135,15 +143,17 @@ internal fun CurvesStrip(
     }
 }
 
-private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: FrameAxis, current: Int) {
+private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: FrameAxis?, current: Int) {
     val pad = 6f
     val h = size.height - 2 * pad
     for (g in 0..2) {
         val y = pad + h * g / 2f
         drawLine(Color(0x22FFFFFF), Offset(0f, y), Offset(size.width, y), 1f)
     }
+    if (axis == null) return
+    // The current frame is hidden by the filter: no line, rather than a line between thumbnails.
     val x = axis.center(current)
-    drawLine(KeylapseColors.Text, Offset(x, 0f), Offset(x, size.height), 1f)
+    if (!x.isNaN()) drawLine(KeylapseColors.Text, Offset(x, 0f), Offset(x, size.height), 1f)
     for (s in shown) {
         val i = all.indexOf(s)
         val color = palette[i % palette.size]
@@ -157,8 +167,9 @@ private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: F
         }
         for (frame in s.keyframes) {
             val v = s.unit(frame)
-            if (!v.isNaN()) {
-                val c = Offset(axis.center(frame), y(v.toFloat()))
+            val cx = axis.center(frame)
+            if (!v.isNaN() && !cx.isNaN()) {
+                val c = Offset(cx, y(v.toFloat()))
                 drawCircle(KeylapseColors.Graph, 4.5f, c)
                 drawCircle(color, 4.5f, c, style = Stroke(2f))
             }

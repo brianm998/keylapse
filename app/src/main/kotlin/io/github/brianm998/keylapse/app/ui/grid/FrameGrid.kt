@@ -18,49 +18,57 @@ import io.github.brianm998.keylapse.app.ui.shell.Label
 @Composable
 internal fun FrameGrid(browser: FrameBrowser, state: LazyGridState = rememberLazyGridState()) {
     val current = browser.current
+    val shown = browser.shown
     LaunchedEffect(state, browser) {
         snapshotFlow {
-            val items = state.layoutInfo.visibleItemsInfo
-            items.map { it.index + 1 }.toSet() to (items.maxOfOrNull { it.column + 1 } ?: 1)
+            val shown = browser.shown
+            val items = state.layoutInfo.visibleItemsInfo.filter { it.index < shown.size }
+            items.map { shown.frameAt(it.index) }.toSet() to (items.maxOfOrNull { it.column + 1 } ?: 1)
         }.collect { (visible, columns) ->
             browser.grid = visible
             browser.columns = columns
         }
     }
     DisposableEffect(browser) { onDispose { browser.grid = emptySet(); browser.columns = 1 } }
-    LaunchedEffect(current, browser.size, browser) {
+    // Scrolls to the shown frame nearest to the current one, and again whenever the shown list changes.
+    LaunchedEffect(current, browser.size, browser, shown) {
+        val target = shown.nearestPosition(current)
+        if (target < 0) return@LaunchedEffect
         val info = state.layoutInfo
-        val item = info.visibleItemsInfo.find { it.index == current - 1 }
+        val item = info.visibleItemsInfo.find { it.index == target }
         if (item == null || item.offset.y < 0 || item.offset.y + item.size.height > info.viewportEndOffset) {
-            state.requestScrollToItem(current - 1)
+            state.requestScrollToItem(target)
         }
     }
     Column(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(GridCells.Adaptive(browser.size.dp), Modifier.weight(1f), state = state) {
-            items(browser.count, key = { it + 1 }) { index ->
-                val frame = index + 1
-                browser.Tile(frame, Modifier.aspectRatio(1.5f).pointerInput(browser, frame) {
-                    var previous: PointerInputChange? = null
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val modifiers = currentEvent.keyboardModifiers
-                        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                        up.consume()
-                        browser.focus.requestFocus()
-                        val last = previous
-                        if (!modifiers.isShiftPressed && !modifiers.isCtrlPressed && !modifiers.isMetaPressed &&
-                            last != null && down.uptimeMillis - last.uptimeMillis <= viewConfiguration.doubleTapTimeoutMillis &&
-                            (down.position - last.position).getDistance() <= viewConfiguration.touchSlop) {
-                            browser.app.chooseFrame(frame)
-                            browser.app.setViewMode(ViewMode.FRAME)
-                        } else {
-                            browser.app.selectFrame(frame, modifiers.isShiftPressed,
-                                modifiers.isCtrlPressed || modifiers.isMetaPressed)
+        Box(Modifier.weight(1f)) {
+            LazyVerticalGrid(GridCells.Adaptive(browser.size.dp), Modifier.fillMaxSize(), state = state) {
+                items(shown.size, key = { shown.frameAt(it) }) { index ->
+                    val frame = shown.frameAt(index)
+                    browser.Tile(frame, Modifier.aspectRatio(1.5f).pointerInput(browser, frame) {
+                        var previous: PointerInputChange? = null
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            val modifiers = currentEvent.keyboardModifiers
+                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            up.consume()
+                            browser.focus.requestFocus()
+                            val last = previous
+                            if (!modifiers.isShiftPressed && !modifiers.isCtrlPressed && !modifiers.isMetaPressed &&
+                                last != null && down.uptimeMillis - last.uptimeMillis <= viewConfiguration.doubleTapTimeoutMillis &&
+                                (down.position - last.position).getDistance() <= viewConfiguration.touchSlop) {
+                                browser.app.chooseFrame(frame)
+                                browser.app.setViewMode(ViewMode.FRAME)
+                            } else {
+                                browser.app.selectFrame(frame, modifiers.isShiftPressed,
+                                    modifiers.isCtrlPressed || modifiers.isMetaPressed)
+                            }
+                            previous = up
                         }
-                        previous = up
-                    }
-                })
+                    })
+                }
             }
+            if (shown.size == 0) NoKeyframes(browser, Modifier.fillMaxSize())
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("Thumbnail size")

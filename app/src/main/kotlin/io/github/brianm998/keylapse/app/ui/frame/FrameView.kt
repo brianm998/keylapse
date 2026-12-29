@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.playback.Picture
@@ -41,9 +43,10 @@ internal class Zoom {
 }
 
 @Composable
-internal fun Action(label: String, selected: Boolean = false, click: () -> Unit) {
+internal fun Action(label: String, selected: Boolean = false, role: Role = Role.Button, click: () -> Unit) {
     Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Panel)
-        .clickable(role = Role.Button, onClick = click).padding(horizontal = 9.dp, vertical = 5.dp)) {
+        .semantics { this.selected = selected }
+        .clickable(role = role, onClick = click).padding(horizontal = 9.dp, vertical = 5.dp)) {
         Label(label, dim = false)
     }
 }

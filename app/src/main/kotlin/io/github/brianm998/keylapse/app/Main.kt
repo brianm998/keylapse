@@ -12,7 +12,7 @@ import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
-import io.github.brianm998.keylapse.app.ui.start.NativeFolderChooser
+import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.app.ui.firstrun.*
@@ -83,9 +83,10 @@ fun ApplicationScope.KeylapseWindow() {
     // Quitting during an export asks first; the question is in the export overlay.
     Window(onCloseRequest = { if (exports.requestQuit()) quit() }, state = state, title = "Keylapse") {
         val clipboard = LocalClipboardManager.current
+        val folderChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
         val shell = ShellContext(
-            session, NativeFolderChooser, wiring.toolProblems, exports,
-            chooseExportFolder = { NativeFolderChooser.choose("Choose where to save the video") },
+            session, folderChooser, wiring.toolProblems, exports,
+            chooseExportFolder = { folderChooser.choose("Choose where to save the video") },
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
         )
@@ -102,7 +103,7 @@ fun ApplicationScope.KeylapseWindow() {
             val recent by session.recent.collectAsState()
             val busy by session.importState.collectAsState()
             Menu("File") {
-                Item("Open Folder…", onClick = { NativeFolderChooser.choose()?.let { session.importFolder(it) } })
+                Item("Open Folder…", onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
                 Menu("Open Recent", enabled = recent.isNotEmpty()) {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
