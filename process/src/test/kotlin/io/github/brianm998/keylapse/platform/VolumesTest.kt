@@ -17,10 +17,11 @@ class VolumesTest {
     private fun names(v: Volumes) = v.mounted().map { it.fileName.toString() }
 
     @Test fun aCardIsAVolumeWithADcimFolderAtItsTopInAnyCase() {
-        assertTrue(isCard(dir("a", "DCIM")))
-        assertTrue(isCard(dir("b", "dcim")))
-        assertTrue(isCard(dir("c", "Dcim")))
-        assertFalse(isCard(dir("d", "photos", "DCIM")))
+        dir("a", "DCIM"); dir("b", "dcim"); dir("c", "Dcim"); dir("d", "photos", "DCIM")
+        assertTrue(isCard(dir("a")))
+        assertTrue(isCard(dir("b")))
+        assertTrue(isCard(dir("c")))
+        assertFalse(isCard(dir("d")))
         Files.writeString(dir("e").resolve("DCIM"), "a file, not a folder")
         assertFalse(isCard(dir("e")))
         assertFalse(isCard(root.resolve("missing")))
