@@ -83,6 +83,7 @@ class CardImportTest {
     private suspend fun CardImportController.scanned(card: Path) {
         setSource(card)
         until("the scan") { scan.value is CardScanState.Ready }
+        recompute()
     }
 
     private fun snapshot(root: Path): List<String> = Files.walk(root).use { s ->
