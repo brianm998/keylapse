@@ -7,3 +7,8 @@ base = "develop"
 # task catches up with the base and at landing. The result is dropped if conflict
 # markers remain or a landed line was removed.
 agent_resolver = true
+
+
+[[tier]]
+name = "batch"
+suites = ["gradle"]
