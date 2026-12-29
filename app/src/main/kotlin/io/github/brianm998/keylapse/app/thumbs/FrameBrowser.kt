@@ -67,6 +67,9 @@ internal class FrameBrowser(
     val focus = FocusRequester()
     var strip by mutableStateOf(emptySet<Int>())
     var grid by mutableStateOf(emptySet<Int>())
+
+    /** Frames some dialog shows, so their previews are made too. */
+    var extra by mutableStateOf(emptySet<Int>())
     var columns = 1
     /** The frames the Keyframes view shows now, for the preview queues and for the arrow keys; null when it is closed. */
     var overview by mutableStateOf(emptySet<Int>())
@@ -156,7 +159,7 @@ internal fun rememberBrowser(
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
             try {
-                snapshotFlow { current.value to (browser.strip + browser.grid + browser.overview) }
+                snapshotFlow { current.value to (browser.strip + browser.grid + browser.overview + browser.extra) }
                     .conflate().collect { (frame, visible) -> browser.onViewport(frame, visible) }
             } finally {
                 browser.onViewport(null, emptySet())
