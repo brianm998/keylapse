@@ -63,9 +63,9 @@ class SuggestRun(
     suspend fun run(
         jobs: List<FrameJob>,
         options: SuggestOptions = SuggestOptions(),
-        progress: suspend (SuggestProgress) -> Unit = {},
         /** Camera exposure (EV at ISO 100) per job, NaN where unknown; null when there is no metadata. */
         exposure: DoubleArray? = null,
+        progress: suspend (SuggestProgress) -> Unit = {},
     ): SuggestResult = withContext(Dispatchers.IO) {
         require(jobs.isNotEmpty() && jobs.zipWithNext().all { (a, b) -> b.index == a.index + 1 }) { "jobs must be consecutive" }
         val offset = jobs.first().index
