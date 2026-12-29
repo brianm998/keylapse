@@ -29,7 +29,7 @@ import io.github.brianm998.keylapse.render.deflicker.measurePreview
 import kotlin.system.measureNanoTime
 import kotlin.test.*
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class CurvesTest {
     private val wb = ControlKey("wb", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
     private val spec = ControlSpec("Temperature", null, "WB", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.MIRED, cliName = "wb")
