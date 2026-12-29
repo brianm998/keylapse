@@ -148,6 +148,20 @@ tasks.register<Test>("renderMockups") {
     outputs.upToDateWhen { false }
 }
 
+// The `keylapse` command (packaging/launchers) runs the package's own java, which Compose leaves out of the runtime
+// by default. Compose 1.8.2 has no public setting for it. Only the Linux and Windows packages offer that command.
+if (!System.getProperty("os.name").startsWith("Mac")) {
+    tasks.matching { it.name == "createRuntimeImage" }.configureEach {
+        val strip = javaClass.getMethod("getStripNativeCommands\$compose").invoke(this)
+        @Suppress("UNCHECKED_CAST")
+        (strip as Property<Boolean>).set(false)
+        doLast {
+            val java = outputs.files.asFileTree.matching { include("**/bin/java", "**/bin/java.exe") }
+            check(!java.isEmpty) { "The packaged runtime has no java command, which `keylapse` needs" }
+        }
+    }
+}
+
 // Compose shares resource preparation with :app:run. Only packaging requests acquisition.
 tasks.configureEach {
     if (name == "prepareAppResources") mustRunAfter(":bundleTools", stageAppResources)
