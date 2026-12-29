@@ -8,10 +8,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request cancels the run it replaces.
+# On develop a running run finishes, because pushes land faster than the six jobs
+# do; only the newest push waits behind it. Elsewhere a newer push cancels the
+# run it replaces.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
   test:
