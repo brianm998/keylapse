@@ -48,7 +48,7 @@ The Gradle libraries above are not typed in by hand in the shipped notices: `./g
 |---|---|---|
 | FFmpeg core (`libavcodec` etc.) | LGPL-2.1-or-later; GPL parts when `--enable-gpl` | Yes |
 | `libx265` | GPL-2.0-or-later | Yes (required, HEVC) |
-| Native `prores_ks` / `prores_aw` encoders, `hevc_videotoolbox`, `prores_videotoolbox` (macOS only) | LGPL part of FFmpeg; VideoToolbox is an Apple system framework used at run time | Yes (VideoToolbox is part of the operating system, not shipped) |
+| Native `prores_ks` / `prores_aw` / `mjpeg` (JPEG) encoders, `hevc_videotoolbox`, `prores_videotoolbox` (macOS only) | LGPL part of FFmpeg; VideoToolbox is an Apple system framework used at run time | Yes (VideoToolbox is part of the operating system, not shipped) |
 | `libx264` | GPL-2.0-or-later | Optional. Leave out unless the owner wants H.264; it adds a second patent question. |
 | `zlib`, `libiconv` / system libraries | permissive / system | Yes |
 | `libfdk-aac` | not GPL-compatible, makes the build non-redistributable | **No** |

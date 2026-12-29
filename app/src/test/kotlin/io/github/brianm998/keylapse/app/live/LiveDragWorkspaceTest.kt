@@ -95,10 +95,11 @@ class LiveDragWorkspaceTest {
         }
         val samples = ArrayList<Double>()
         try {
-            pump(scene) { viewer?.let { file(it, 1) != null && it.picture(1).bitmap != null && it.picture(1).mark == null } == true }
+            // All three frames: a render still running here would add to the cache later, or be held at a gate nobody opens.
+            pump(scene) {
+                viewer?.let { v -> (1..3).all { file(v, it) != null } && v.picture(1).bitmap != null && v.picture(1).mark == null } == true
+            }
             val v = viewer!!
-            // The other frames render in the background; their files must not arrive after the count below.
-            pump(scene) { (1..3).all { file(v, it) != null } }
             val calm = decoded(v, 1)
             val calmFile = file(v, 1)
             val cacheBefore = jpegs()
@@ -111,7 +112,7 @@ class LiveDragWorkspaceTest {
             suspend fun move(x: Float) {
                 val start = System.nanoTime()
                 scene.sendPointerEvent(PointerEventType.Move, Offset(x, slider.y))
-                pump(scene) { shown?.mark != null && shown?.mark != "Rendering…" && shown?.mark != "Queued" }
+                pump(scene) { shown?.mark == "approximate" }
                 samples += (System.nanoTime() - start) / 1e6
                 value = settings()
             }
@@ -120,6 +121,8 @@ class LiveDragWorkspaceTest {
             assertEquals("approximate", shown?.mark, "approximation before the engine returns")
             assertEquals(LiveMark.APPROXIMATE, v.live!!.frame.value.mark)
             assertNotEquals(calm.pixels.toList(), LiveImages.read(shown!!.bitmap!!.asSkiaBitmap(), calm.width, calm.height).pixels.toList())
+            // The queue works on other threads: wait until the engine has been asked for the new settings.
+            pump(scene) { gates.containsKey(first) && v.statuses[1] == PreviewStatus.Rendering }
             // Nothing was cached or finalised for the approximation, and the real render is still held.
             assertEquals(cacheBefore, jpegs())
             assertNull(file(v, 1), "the real render for the new settings is still held")
@@ -127,8 +130,10 @@ class LiveDragWorkspaceTest {
             val second = value
             assertNotEquals(first[FakeEngine.EXPOSURE_KEY], second[FakeEngine.EXPOSURE_KEY])
             assertEquals("approximate", shown?.mark)
+            // Wait until the queue has the newer edit: rendering it, or waiting for the slot the older render holds.
+            pump(scene) { gates.containsKey(second) || v.statuses[1] == PreviewStatus.Waiting }
             // The older render comes back after the newer edit and must not replace anything.
-            gates[first]?.complete(Unit)
+            gates.getValue(first).complete(Unit)
             repeat(30) { pump(scene) { true }; delay(10) }
             assertEquals("approximate", shown?.mark)
             assertNull(file(v, 1), "the older render must not be published for the newer settings")
