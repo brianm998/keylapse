@@ -39,6 +39,7 @@ Choose **File → Open Folder…** or drop the folder onto the window. Select th
 1. Select the first frame in the strip. Adjust a slider such as **Exposure** to create a keyframe for that setting.
 2. Select a later frame and adjust the same slider. Keylapse fills in the values between the two keyframes and holds the end values outside them. For a gradual brightening, try 0 EV at the start and +1 EV at the end.
 3. Use the arrows beside a slider to revisit its keyframes. Toggle its keyframe indicator to add the current value or remove that keyframe. Even with several frames selected, sliders edit the current frame.
+   The **Color** group holds **Temperature**, **Tint**, **Vibrance** and **Saturation**; **Exposure** is in the first group. Vibrance and Saturation start at 0, which leaves the picture as it was. [TESTED] Both sliders change the render in RawTherapee 5.13 and through Adobe DNG Converter 19.1 (see docs/results/controls.md). [UNTESTED] Photoshop finals for these two sliders.
 4. Play the sequence to judge the transition. Use **Grid** to find outliers and **Compare** to check two frames side by side.
 
 ## Check for flicker
@@ -51,7 +52,7 @@ Look for rapid brightness jumps during playback. Compare the luminance curve abo
 
 Choose **Export** and try a short range first. At 24 frames per second, 240 photos give ten seconds of video. Pick **Sharing** for a compact HEVC copy, **Editing** for ProRes 422 HQ, or **Highest quality** for a larger ProRes 4444 master. Choose the width, frame rate and a new movie name outside the source folder. Review the size estimate and select **Start export**. The video codec’s bit depth cannot recover shades lost in an 8-bit final frame.
 
-If you need to quit, choose **Stop and quit**. Keylapse keeps finished chunks. Reopen the same project with **File → Open Recent** and select **Continue**. Leave the originals, project, engine and export settings unchanged so saved chunks can be reused. If they no longer match, start a fresh export. Check any missing-frame report before sharing a movie.
+If you need to quit, choose **Stop and quit**. Keylapse keeps finished chunks. Reopen the same project with **File → Open Recent** and select **Continue**. Leave the originals, project, engine and export settings unchanged so saved chunks can be reused. If they no longer match, start a fresh export. An export stopped before **Vibrance** and **Saturation** were added cannot be continued: Keylapse says the settings differ, changes nothing, and offers to start again, so frames made with different settings never end up in one video. Check any missing-frame report before sharing a movie.
 
 ## Find your files and manage disk space
 

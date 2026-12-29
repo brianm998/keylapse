@@ -27,7 +27,7 @@ application {
 
 tasks.test {
     systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -48,6 +48,16 @@ tasks.register<Test>("milestone2Real") {
     systemProperty("keylapse.real.state", state.resolve("state.tsv").path)
     systemProperty("keylapse.real.report", state.resolve("milestone-2.md").path)
     testLogging { showStandardStreams = true }
+}
+
+// Deliberately outside check: the slider check on real files (scripts/real-checks.sh --sliders). No Photoshop, nothing on screen.
+tasks.register<Test>("slidersReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("sliders-real") }
+    outputs.upToDateWhen { false }
+    systemProperty("keylapse.real.sliders", layout.buildDirectory.dir("sliders").get().asFile.resolve("sliders.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 // Deliberately outside check: deflicker with the real engines on the coordinator Mac. It takes a long time.

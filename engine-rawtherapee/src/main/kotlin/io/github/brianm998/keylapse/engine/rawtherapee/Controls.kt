@@ -16,10 +16,12 @@ internal data class Pp3Field(val section: String, val field: String, val enabler
  * Command-line names start with `rt-` so a name of the Adobe engine is never read as a RawTherapee one.
  */
 internal object RawTherapeeControls {
+    private const val COLOR = "Color"
+
     val shared = listOf(
         ControlEntry(ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR), proof = ControlProof.PASSED),
     )
 
     /** Spec key (unique, "Section/Field") to its PP3 place. */
@@ -33,16 +35,16 @@ internal object RawTherapeeControls {
         "Vibrance/Pastels" to Pp3Field("Vibrance", "Pastels", true),
     )
 
-    private fun scalar(key: String, label: String, cli: String, min: Double, max: Double) =
-        ControlEntry(ControlSpec(key, null, label, min, max, 0.0, 1.0, InterpolationKind.LINEAR, cli), VersionRange(), ControlProof.UNTESTED)
+    private fun scalar(key: String, label: String, cli: String, min: Double, max: Double, group: String? = null, proof: ControlProof = ControlProof.UNTESTED) =
+        ControlEntry(ControlSpec(key, null, label, min, max, 0.0, 1.0, InterpolationKind.LINEAR, cli, group), VersionRange(), proof)
 
     val entries: List<ControlEntry> = shared + listOf(
         scalar("Exposure/Brightness", "Brightness", "rt-brightness", -100.0, 100.0),
         scalar("Exposure/Contrast", "Contrast", "rt-contrast", -100.0, 100.0),
-        scalar("Exposure/Saturation", "Saturation", "rt-saturation", -100.0, 100.0),
+        scalar("Vibrance/Pastels", "Vibrance", "rt-vibrance", -100.0, 100.0, COLOR, ControlProof.PASSED),
+        scalar("Exposure/Saturation", "Saturation", "rt-saturation", -100.0, 100.0, COLOR, ControlProof.PASSED),
         scalar("Exposure/Black", "Black point", "rt-black", 0.0, 2000.0),
         scalar("Shadows & Highlights/Highlights", "Shadows/Highlights: highlights", "rt-highlights", 0.0, 100.0),
         scalar("Shadows & Highlights/Shadows", "Shadows/Highlights: shadows", "rt-shadows", 0.0, 100.0),
-        scalar("Vibrance/Pastels", "Vibrance", "rt-vibrance", -100.0, 100.0),
     )
 }

@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** "works" brightens the picture; "ignored" is accepted and does nothing; "tiny" changes only the noise level; frames carry [noise] jitter. */
-private class SliderEngine(private val dir: Path, private val noise: Int = 0) : RawEngine {
+private class SliderEngine(private val dir: Path, private val noise: Int = 0, private val eightBit: Boolean = false) : RawEngine {
     override val id = "slider"
     private val all = listOf(
         ControlSpec("ev", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR),
@@ -43,7 +43,8 @@ private class SliderEngine(private val dir: Path, private val noise: Int = 0) : 
             (base + if (i % 7 == job.index % 7) noise else 0).coerceIn(1, 65534)
         }
         val f = dir.resolve("f${job.index}.tif")
-        TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 8)
+        if (eightBit) TiffWriter.write8(f, w, h, 3, IntArray(s.size) { s[it] / 257 }, rowsPerStrip = 8)
+        else TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 8)
         FrameResult.Ok(job.index, f, true) as FrameResult
     }.toTypedArray())
 }
@@ -62,6 +63,16 @@ class SliderCheckTest {
         assertTrue("did not change" in results.getValue("ignored").message)
         // A change of one code value in 65535 is below the floor, whatever the noise.
         assertEquals(SettingsVerdict.FAIL, results.getValue("tiny").verdict)
+    }
+
+    @Test fun readsEightBitTiffsFromTheEightBitRoute() = runBlocking {
+        val engine = SliderEngine(dir, eightBit = true)
+        val results = SliderCheck.run(engine, "1", sample, engine.candidateControls("1")) { engine.renderFinals(it) }.associateBy { it.control.key }
+        assertEquals(SettingsVerdict.PASS, results.getValue("works").verdict)
+        assertEquals(SettingsVerdict.FAIL, results.getValue("ignored").verdict)
+        // The same samples scale to the same range as a 16-bit file of the same picture.
+        val eight = dir.resolve("e.tif").also { TiffWriter.write8(it, 4, 2, 3, IntArray(24) { 255 }) }
+        assertEquals(65535.0, SliderCheck.blocks(eight).first())
     }
 
     @Test fun aChangeInsideRepeatNoiseDoesNotPass() {

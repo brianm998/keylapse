@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.TiffReader
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import java.nio.file.Files
 import java.nio.file.Path
@@ -44,7 +45,18 @@ object SliderCheck {
         return stepped.coerceIn(c.min, c.max).let { if (it == c.default) end else it }
     }
 
-    suspend fun run(engine: RawEngine, version: String, sample: Path, controls: List<ControlSpec> = engine.candidateControls(version)): List<ControlResult> {
+    /**
+     * [render] makes the finals; it defaults to the engine's own. A run that cannot use the engine's 16-bit route
+     * (Adobe without Photoshop) passes its 8-bit route, and [blocks] then reads those 8-bit TIFFs scaled to 16-bit range.
+     * That is for this check only: the bit-depth check never reads an 8-bit file as 16-bit.
+     */
+    suspend fun run(
+        engine: RawEngine,
+        version: String,
+        sample: Path,
+        controls: List<ControlSpec> = engine.candidateControls(version),
+        render: suspend (List<FrameJob>) -> Flow<FrameResult> = { engine.renderFinals(it) },
+    ): List<ControlResult> {
         val defaults = controls.associate { it.key to SettingValue.Numeric(it.default) as SettingValue }
         val tested = controls.filter { it.shared == null }
         val jobs = ArrayList<FrameJob>()
@@ -52,7 +64,7 @@ object SliderCheck {
         jobs += FrameJob(sample, 1, defaults)
         tested.forEachIndexed { i, c -> jobs += FrameJob(sample, i + 2, defaults + (c.key to SettingValue.Numeric(testValue(c)))) }
         val results = try {
-            engine.renderFinals(jobs).toList().associateBy { it.index }
+            render(jobs).toList().associateBy { it.index }
         } catch (e: Exception) {
             return tested.map { ControlResult(it, testValue(it), SettingsVerdict.INCONCLUSIVE, null, null, "The engine stopped while rendering: ${e.message}") }
         }
@@ -97,21 +109,23 @@ object SliderCheck {
         return sum / a.size / MAX
     }
 
-    /** Mean of every channel in a GRID x GRID grid of blocks. */
+    /** Mean of every channel in a GRID x GRID grid of blocks. 8-bit files are scaled to 0..65535. */
     fun blocks(path: Path): DoubleArray {
         val info = TiffReader.readInfo(path)
         val channels = info.channels
         val sums = DoubleArray(GRID * GRID * channels)
         val counts = LongArray(GRID * GRID)
         var index = 0L
-        TiffReader.streamSamples16(path) { buf, n ->
+        val scale = if (info.bitsPerSample == 8) MAX / 255.0 else 1.0
+        val read = if (info.bitsPerSample == 8) TiffReader::streamSamples8 else TiffReader::streamSamples16
+        read(path, 65536) { buf, n ->
             for (i in 0 until n) {
                 val pixel = (index + i) / channels
                 val ch = ((index + i) % channels).toInt()
                 val x = (pixel % info.width).toInt()
                 val y = (pixel / info.width).toInt()
                 val block = (y * GRID / info.height) * GRID + (x * GRID / info.width)
-                sums[block * channels + ch] += buf[i].toDouble()
+                sums[block * channels + ch] += buf[i] * scale
                 if (ch == 0) counts[block]++
             }
             index += n
