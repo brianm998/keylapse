@@ -49,8 +49,11 @@ internal class PreviewMeasure(private val queue: PreviewQueue, private val edge:
     }
 }
 
-/** Decode only engine previews. Convert the reference using each file's actual dimensions. */
-fun measurePreview(file: Path, edge: Int, reference: RelativeArea? = null, area: Area? = null): Luminance {
+/** A preview decoded to sRGB samples in 0..1, three per pixel, row by row. */
+internal class DecodedPreview(val samples: FloatArray, val width: Int, val height: Int)
+
+/** Decode only engine previews (8-bit, at most [edge] on the long side). */
+internal fun decodePreview(file: Path, edge: Int): DecodedPreview {
     val image = ImageIO.read(file.toFile()) ?: throw IOException("invalid JPEG")
     val w = image.width
     val h = image.height
@@ -65,5 +68,11 @@ fun measurePreview(file: Path, edge: Int, reference: RelativeArea? = null, area:
         samples[i++] = ((rgb shr 8) and 255) / 255f
         samples[i++] = (rgb and 255) / 255f
     }
-    return measureLuminance(samples, w, h, reference?.pixels(w, h) ?: area)
+    return DecodedPreview(samples, w, h)
+}
+
+/** Decode only engine previews. Convert the reference using each file's actual dimensions. */
+fun measurePreview(file: Path, edge: Int, reference: RelativeArea? = null, area: Area? = null): Luminance {
+    val p = decodePreview(file, edge)
+    return measureLuminance(p.samples, p.width, p.height, reference?.pixels(p.width, p.height) ?: area)
 }
