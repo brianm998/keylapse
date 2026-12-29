@@ -177,6 +177,28 @@ class PreviewQueueTest {
         assertTrue(q.ready())
     }
 
+    @Test fun `a frame that leaves and comes back while its first render is still stopping renders once more, not repeatedly`() = runTest {
+        // Like a real engine process, each call needs time to stop after it is cancelled.
+        val slowToStop = object : RawEngine by fake {
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                calls.add(jobs.map { it.index })
+                try { delay(1_000) } finally { withContext(NonCancellable) { delay(100) } }
+                return fake.renderPreviews(jobs, longEdge)
+            }
+        }
+        val scope = scopeFor(testScheduler)
+        val q = PreviewQueue(scope, slowToStop, "1.0", cache, 32, 2, BatchPolicy(1, 1))
+        q.setFrames(jobs(1))
+        advanceTimeBy(500)
+        q.setFrames(emptyList())
+        q.setFrames(jobs(1))
+        advanceTimeBy(60_000)
+        val ready = q.ready()
+        scope.cancel() // Or a queue that restarts forever would hang the test instead of failing it.
+        assertEquals(2, calls.size)
+        assertTrue(ready)
+    }
+
     @Test fun `visible ready frames are kept in the cache while the limit forces removal`() = runTest {
         val probe = queue()
         probe.setFrames(jobs(1))
