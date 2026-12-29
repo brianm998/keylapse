@@ -318,4 +318,75 @@ class SessionTest {
         assertEquals(BitDepth.EightBit, r.engines.status.value.bitDepth)
         assertEquals("Change engine to adobe 1.0", r.app.history.value!!.labels.last())
     }
+
+    private val both = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+
+    private suspend fun TestRig.statusEngine(id: String) = withTimeout(10_000) {
+        while (engines.status.value.installed?.id != id) kotlinx.coroutines.delay(5)
+        engines.status.value.installed!!.id
+    }
+
+    private suspend fun TestRig.assertFollows() {
+        val id = app.sequence.value!!.project.engine.id
+        assertEquals(id, statusEngine(id))
+    }
+
+    @Test fun undoingAnEngineSwitchMovesTheStatusBack() = runBlocking {
+        val r = rig { photos("a.ARW"); facts = both }
+        r.session.importFolder(r.source).join()
+        r.engines.choose(EngineKind.ADOBE)
+        r.statusEngine("adobe")
+        r.app.undo()
+        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        r.assertFollows()
+        r.app.redo()
+        assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
+        r.assertFollows()
+        r.app.jumpToHistory(0)
+        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        r.assertFollows()
+        r.app.jumpToHistory(1)
+        r.assertFollows()
+    }
+
+    @Test fun reopeningFollowsTheProjectsEngineNotTheLastChoice() = runBlocking {
+        val r = rig { photos("a.ARW"); facts = both }
+        r.session.importFolder(r.source).join()
+        r.engines.choose(EngineKind.ADOBE)
+        r.app.undo()
+        val file = r.app.sequence.value!!.file
+        r.app.save()
+        r.app.closeSequence()
+        r.session.openProject(file).join()
+        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        r.assertFollows()
+    }
+
+    @Test fun anImportAfterChoosingUsesTheChoice() = runBlocking {
+        val r = rig { photos("a.ARW"); facts = both }
+        r.engines.choose(EngineKind.ADOBE)
+        r.session.importFolder(r.source).join()
+        assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
+    }
+
+    @Test fun anEngineThatIsNotInstalledIsReportedNotReplaced() = runBlocking {
+        val r = rig { photos("a.ARW"); facts = both }
+        r.session.importFolder(r.source).join()
+        r.engines.choose(EngineKind.ADOBE)
+        r.facts = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false)
+        val status = r.engines.refresh()
+        assertNull(status.installed)
+        assertNotNull(status.problem)
+    }
+
+    @Test fun switchingQuicklyEndsWithStatusAndProjectTogether() = runBlocking {
+        val r = rig { photos("a.ARW"); facts = both }
+        r.session.importFolder(r.source).join()
+        repeat(10) {
+            r.engines.chooseInBackground(EngineKind.ADOBE)
+            r.engines.chooseInBackground(EngineKind.RAWTHERAPEE)
+        }
+        kotlinx.coroutines.delay(500)
+        r.assertFollows()
+    }
 }
