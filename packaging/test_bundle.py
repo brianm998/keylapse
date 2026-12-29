@@ -69,6 +69,21 @@ class BundleToolsTest(unittest.TestCase):
                                   root / "tools", "windows-x64")
             self.assertEqual(goals, ["all", "install"])
 
+    def test_windows_programs_need_no_compiler_dlls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            perl = Path(tmp)
+            (perl / "perl.exe").touch()
+            (perl / "perl544.dll").touch()
+
+            def check(*names):
+                dump = "".join(f"\tDLL Name: {name}\n" for name in names)
+                with patch.object(smoke.subprocess, "check_output", return_value=dump):
+                    smoke.perl_dependencies(perl)
+                    smoke.dependencies("ffmpeg.exe", "windows-x64")
+            check("KERNEL32.dll", "msvcrt.dll")
+            with self.assertRaisesRegex(RuntimeError, "libgcc_s_seh-1"):
+                check("KERNEL32.dll", "libgcc_s_seh-1.dll")
+
     def test_linux_library_allow_list(self):
         def check(*names):
             listing = "".join(f"\t{name} (0x0)\n" for name in names)

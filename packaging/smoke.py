@@ -12,6 +12,21 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def dll_names(program):
+    dump = subprocess.check_output(["objdump", "-p", program], text=True)
+    return re.findall(r"DLL Name: (\S+)", dump)
+
+
+def perl_dependencies(perl):
+    """Windows only says that Perl did not start, not which compiler library is missing."""
+    programs = [p for p in perl.rglob("*") if p.suffix.lower() in (".exe", ".dll")]
+    require(programs, f"No programs in {perl}")
+    shipped = {p.name.lower() for p in programs}
+    for program in programs:
+        missing = [n for n in dll_names(program) if n.lower().startswith("lib") and n.lower() not in shipped]
+        require(not missing, f"{program}: {missing}")
+
+
 def dependencies(program, target):
     if target == "macos-arm64":
         lines = subprocess.check_output(["/usr/bin/otool", "-L", program], text=True).splitlines()[1:]
@@ -20,8 +35,7 @@ def dependencies(program, target):
         minimum = re.search(r"^\s*minos (\d+)", subprocess.check_output(["/usr/bin/otool", "-l", program], text=True), re.M)
         require(minimum and int(minimum[1]) <= 14, f"{program} needs a macOS newer than 14")
     elif target == "windows-x64":
-        dump = subprocess.check_output(["objdump", "-p", program], text=True)
-        libs = re.findall(r"DLL Name: (\S+)", dump)
+        libs = dll_names(program)
         allowed = (r"^(api-ms-win-.*|ucrtbase|msvcrt|kernel32|user32|advapi32|shell32|"
                    r"ole32|oleaut32|ws2_32|bcrypt|secur32|gdi32|winmm|psapi|vfw32|"
                    r"shlwapi|setupapi|ntdll|comdlg32|version|mfplat|cfgmgr32)\.dll$")
@@ -61,6 +75,8 @@ def verify(root, target):
         require(not re.search(r"^ V..... +\S*264", encoders, re.M), "Unexpected H.264 encoder")
         for codec in ["libx265", "prores_ks"] + (["prores_videotoolbox"] if target == "macos-arm64" else []):
             require(codec in encoders, codec)
+        if target == "windows-x64":
+            perl_dependencies(tools / "exiftool_files/perl")
         image = Path(tmp) / "sample frame.tif"
         run("ffmpeg", "-nostdin", "-f", "lavfi", "-i", "color=size=80x48",
             "-frames:v", "1", "-pix_fmt", "rgb48le", image)

@@ -11,7 +11,8 @@ case "$target" in
   windows-x64)
     x265=$(cygpath -u "$1"); ffmpeg=$(cygpath -u "$2"); tools=$(cygpath -u "$3")
     suffix=.exe
-    extra+=(--extra-ldflags=-static)
+    # Webcam capture needs AVICAP32.dll, which not every Windows has.
+    extra+=(--extra-ldflags=-static --disable-indev=vfwcap)
     ;;
   linux-x64) ;;
   *) exit 2 ;;
@@ -26,6 +27,10 @@ cp ten/libx265.a eight/libx265_main10.a
 cmake --build eight --parallel 4
 cmake --install eight
 cp ten/libx265.a "$prefix/lib/libx265_main10.a"
+if [ "$target" = windows-x64 ]; then
+  # x265 lists every library its compiler links by default. In MinGW, gcc_s is always the DLL, even with -static.
+  sed -i 's/ *-lgcc_s\b//g' "$prefix/lib/pkgconfig/x265.pc"
+fi
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 cd "$ffmpeg"
 ./configure --enable-gpl --enable-version3 --disable-nonfree --disable-network --disable-autodetect \
