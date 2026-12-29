@@ -163,6 +163,7 @@ class TestRig(
         verificationFolder = root.resolve("verification"),
         workBase = root.resolve("work"),
         recentFile = root.resolve("recent.txt"),
+        projectBase = root.resolve("projects"),
         toolProblems = listOf(ToolProblem("RawTherapee", "RawTherapee was not found. It develops the raw photos.", "download it from rawtherapee.com")),
         verifier = { EngineVerifier(it, bitDepthBorder = 2) },
         encoder = encoder,

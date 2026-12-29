@@ -55,6 +55,8 @@ class Wiring(
     val workBase: Path,
     /** The list of recently opened projects. */
     val recentFile: Path,
+    /** Where project files (the user's edits) go. Not in the cache, which the system or the user may clear. */
+    val projectBase: Path,
     val toolProblems: List<ToolProblem> = emptyList(),
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
     /** Makes the videos. Without FFmpeg it is [NoEncoder], which fails every export with the reason. */
@@ -168,6 +170,7 @@ fun realWiring(): Wiring {
         verificationFolder = platform.appDirs.dataDir.resolve("verification"),
         workBase = platform.appDirs.cacheDir,
         recentFile = platform.appDirs.dataDir.resolve("recent-projects.txt"),
+        projectBase = platform.appDirs.dataDir.resolve("projects"),
         toolProblems = problems,
         encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
         else NoEncoder("FFmpeg was not found, so no video can be made. ${ToolHelp.whereToGet(Tool.FFMPEG, platform.os)}"),

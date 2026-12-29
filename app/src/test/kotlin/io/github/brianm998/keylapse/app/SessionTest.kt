@@ -1,8 +1,15 @@
 package io.github.brianm998.keylapse.app
 
 import io.github.brianm998.keylapse.app.state.BitDepth
+import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.state.EditResult
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.IssueText
+import io.github.brianm998.keylapse.app.state.OpenSequence
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.metadata.ExifRecord
 import io.github.brianm998.keylapse.metadata.IssueKind
@@ -69,8 +76,8 @@ class SessionTest {
         assertEquals(3, seq.frameCount)
         assertEquals("rawtherapee", seq.project.engine.id)
         assertEquals("1.0", seq.project.engine.version)
-        assertTrue(Files.isRegularFile(seq.file), "the project is saved in the working folder")
-        assertTrue(seq.file.startsWith(r.root.resolve("work")), "and not in the source folder")
+        assertTrue(Files.isRegularFile(seq.file), "the project is saved in the projects folder")
+        assertTrue(seq.file.startsWith(r.wiring.projectBase), "and not in the source folder or the cache")
         val saved = ProjectFile.load(seq.file)
         assertEquals(seq.project.frames, saved.frames)
         assertEquals(seq.project.engine, saved.engine)
@@ -140,6 +147,68 @@ class SessionTest {
         assertTrue("No engine is available" in none.message && "where to get them" in none.message, none.message)
         assertNull(r.app.sequence.value)
         assertEquals("RawTherapee", r.wiring.toolProblems.single().tool)
+    }
+
+    private fun TestRig.brighten(value: Double) =
+        assertEquals(EditResult.Applied, app.execute(EditCommand.AddKeyframe(ControlKey(FakeEngine.EXPOSURE_KEY, InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), 1, SettingValue.Numeric(value))))
+
+    /** Layers have no equality of their own, so projects are compared as they are saved. */
+    private fun assertSame(expected: OpenSequence, actual: OpenSequence?) {
+        assertEquals(expected.file, assertNotNull(actual).file)
+        assertEquals(ProjectFile.encode(expected.project), ProjectFile.encode(actual.project))
+    }
+
+    @Test fun openingTheSameFolderAgainRestoresTheEdits() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        r.brighten(1.5)
+        val edited = r.app.sequence.value!!
+        r.app.closeSequence()
+        r.photos("c.ARW")
+        r.wiring.workBase.toFile().deleteRecursively()
+        r.session.importFolder(r.source).join()
+        assertEquals(ImportState.Finished(2), r.session.importState.value)
+        assertSame(edited, r.app.sequence.value)
+        assertSame(edited, OpenSequence(edited.file, ProjectFile.load(edited.file)))
+        assertEquals(listOf("c.ARW"), r.session.sourceReport.value!!.added)
+    }
+
+    @Test fun openingTheOpenFolderAgainKeepsEditsNotYetSaved() = runBlocking {
+        val r = rig { photos("a.ARW") }
+        r.session.importFolder(r.source).join()
+        r.brighten(1.5)
+        val edited = r.app.sequence.value!!
+        r.session.importFolder(r.source).join()
+        assertSame(edited, r.app.sequence.value)
+        assertSame(edited, OpenSequence(edited.file, ProjectFile.load(edited.file)))
+    }
+
+    @Test fun aProjectInTheCacheIsMovedOutWithItsEdits() = runBlocking {
+        for (byFolder in listOf(true, false)) {
+            val r = rig { photos("a.ARW") }
+            r.session.importFolder(r.source).join()
+            r.brighten(1.5)
+            val edited = r.app.sequence.value!!
+            r.app.closeSequence()
+            val old = r.wiring.workBase.resolve(edited.file.parent.fileName).resolve(edited.file.fileName)
+            Files.move(edited.file, old)
+            (if (byFolder) r.session.importFolder(r.source) else r.session.openProject(old)).join()
+            assertSame(edited, r.app.sequence.value)
+            assertFalse(Files.exists(old))
+            assertEquals(listOf(edited.file), r.session.recent.value.map { it.file })
+        }
+    }
+
+    @Test fun aDamagedProjectIsReportedAndNotReplaced() = runBlocking {
+        val r = rig { photos("a.ARW") }
+        r.session.importFolder(r.source).join()
+        val file = r.app.sequence.value!!.file
+        r.app.closeSequence()
+        Files.writeString(file, "{ damaged")
+        r.session.importFolder(r.source).join()
+        val failed = assertIs<ImportState.Failed>(r.session.importState.value)
+        assertTrue(file.toString() in failed.message, failed.message)
+        assertEquals("{ damaged", Files.readString(file))
     }
 
     @Test fun reopeningReportsChangedMissingAndNewFilesAndKeepsUnreadableOnesOut() = runBlocking {
