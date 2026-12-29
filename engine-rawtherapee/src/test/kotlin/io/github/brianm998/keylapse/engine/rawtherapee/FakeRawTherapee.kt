@@ -29,7 +29,19 @@ object FakeRawTherapee {
         val preview = "-f" in flags
         val output = Path.of(flags[flags.indexOf("-o") + 1])
         check(output.isAbsolute && output.toRealPath().parent == cwd)
-        val format = if (preview) listOf("-f", "-j90") else listOf("-t", "-b16")
+        val kind = when {
+            preview -> "preview"
+            "-j95" in flags -> "jpeg"
+            "-b8" in flags -> "tiff8"
+            else -> "tiff16"
+        }
+        val format = when (kind) {
+            "preview" -> listOf("-f", "-j90")
+            "jpeg" -> listOf("-j95", "-js3")
+            "tiff8" -> listOf("-t", "-b8")
+            else -> listOf("-t", "-b16")
+        }
+        check("-f" in flags == preview)
         check(flags.take(8) == listOf("-q", "-Y") + format + listOf("-s", "-o", output.toString(), "-c"))
         val inputs = flags.drop(8).map { Path.of(it) }
         check(inputs.size in 1..2)
@@ -40,19 +52,30 @@ object FakeRawTherapee {
             val pp3 = Files.readString(raw.resolveSibling("${raw.fileName}.pp3"))
             check("Version=353" in pp3 && ("[Resize]" in pp3) == preview)
             if (mode == "warm") check("Temperature=8000" in pp3) else check("Setting=Camera" in pp3)
-            val file = output.resolve(raw.fileName.toString().substringBeforeLast('.') + if (preview) ".jpg" else ".tif")
+            val file = output.resolve(raw.fileName.toString().substringBeforeLast('.') + if (kind == "preview" || kind == "jpeg") ".jpg" else ".tif")
             when (mode) {
                 "missing" -> continue
                 "garbage" -> Files.writeString(file, "invalid")
                 "jpeg" -> ImageIO.write(BufferedImage(32, 24, BufferedImage.TYPE_INT_RGB), "jpg", file.toFile())
-                else -> if (preview) {
+                // Writes the other TIFF depth than the one asked for.
+                "otherdepth" -> if (kind == "tiff8") TiffWriter.write16(file, 32, 24, 3, IntArray(32 * 24 * 3))
+                    else TiffWriter.write8(file, 32, 24, 3, IntArray(32 * 24 * 3))
+                // Writes a TIFF when a JPEG was asked for, and a JPEG when a TIFF was.
+                "otherformat" -> if (kind == "jpeg") TiffWriter.write8(file, 32, 24, 3, IntArray(32 * 24 * 3))
+                    else ImageIO.write(BufferedImage(32, 24, BufferedImage.TYPE_INT_RGB), "jpg", file.toFile())
+                else -> if (kind == "preview") {
                     val edge = pp3.substringAfter("Width=").substringBefore('\n').toInt()
                     check("Height=$edge" in pp3 && "DataSpecified=3" in pp3)
                     val height = if (mode == "oversized") edge + 1 else edge
                     ImageIO.write(BufferedImage(edge / 2, height, BufferedImage.TYPE_INT_RGB), "jpg", file.toFile())
+                } else if (kind == "jpeg") {
+                    // Full size: no edge limit.
+                    val width = if (mode == "different") 33 else 32
+                    ImageIO.write(BufferedImage(width, 24, BufferedImage.TYPE_INT_RGB), "jpg", file.toFile())
                 } else {
                     val width = if (mode == "different") 33 else 32
-                    TiffWriter.write16(file, width, 24, 3, IntArray(width * 24 * 3))
+                    if (kind == "tiff8") TiffWriter.write8(file, width, 24, 3, IntArray(width * 24 * 3))
+                    else TiffWriter.write16(file, width, 24, 3, IntArray(width * 24 * 3))
                     if (mode == "short") {
                         // The fixture's last IFD entry is StripByteCounts. Leave the file length intact.
                         val bytes = Files.readAllBytes(file)

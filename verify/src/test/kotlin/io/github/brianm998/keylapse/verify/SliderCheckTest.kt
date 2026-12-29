@@ -7,6 +7,7 @@ import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.engine.TiffWriter
@@ -35,7 +36,7 @@ private class SliderEngine(private val dir: Path, private val noise: Int = 0, pr
     override fun candidateControls(version: String) = all
     override suspend fun canOpen(sample: Path) = OpenResult.Ok
     override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flowOf()
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = flowOf(*jobs.map { job ->
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = flowOf(*jobs.map { job ->
         fun v(k: String) = (job.settings[k] as SettingValue.Numeric).value
         val w = 256; val h = 64
         val s = IntArray(w * h * 3) { i ->

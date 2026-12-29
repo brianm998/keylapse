@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.engine.rawtherapee
 
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.platform.*
 import io.github.brianm998.keylapse.process.*
 import kotlinx.coroutines.runBlocking
@@ -16,10 +17,18 @@ internal class RawTherapeeCommand(
         "RT_CACHE" to Files.createDirectory(directory.resolve("cache")).toString(),
     )
 
-    fun arguments(path: Path, output: Path, preview: Boolean): List<String> =
-        program(path) + listOf("-q", "-Y") +
-            (if (preview) listOf("-f", "-j90") else listOf("-t", "-b16")) +
+    /** Previews ([format] null) use the fast export pipeline; finals never do and are written directly from the raw. */
+    fun arguments(path: Path, output: Path, format: PhotoFormat?): List<String> =
+        program(path) + listOf("-q", "-Y") + formatFlags(format) +
             listOf("-s", "-o", output.toString(), "-c")
+
+    private fun formatFlags(format: PhotoFormat?): List<String> = when (format) {
+        null -> listOf("-f", "-j90")
+        PhotoFormat.TIFF16 -> listOf("-t", "-b16")
+        PhotoFormat.TIFF8 -> listOf("-t", "-b8")
+        // Quality 95, 4:4:4 chroma.
+        PhotoFormat.JPEG -> listOf("-j95", "-js3")
+    }
 
     // ToolDiscovery's probe is synchronous. Use the same isolation and bounded runner as renders.
     val probe = object : ToolEnvironment by RealToolEnvironment {

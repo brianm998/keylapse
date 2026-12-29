@@ -8,6 +8,7 @@ import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.engine.TiffWriter
@@ -54,7 +55,7 @@ private class GradientEngine(private val dir: Path, private val obeys: Boolean =
             FrameResult.Ok(job.index, f, false) as FrameResult
         }.toTypedArray())
     }
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = flowOf(*jobs.map { job ->
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = flowOf(*jobs.map { job ->
         val ev = (job.settings["ev"] as SettingValue.Numeric).value
         val k = (job.settings["k"] as SettingValue.Numeric).value
         val gain = if (!obeys) 1.0 else if (flip) Math.pow(2.0, -ev) else Math.pow(2.0, ev)

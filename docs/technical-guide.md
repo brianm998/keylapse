@@ -40,7 +40,8 @@ interface RawEngine {
     fun controls(version: String): List<ControlSpec>
     suspend fun canOpen(sample: Path): OpenResult
     suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult>
-    suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult>
+    suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat = TIFF16): Flow<FrameResult>
+    fun supportedFormats(): Set<PhotoFormat>        // which formats renderFinals can write
     fun approximatePreview(): ApproximatePreview?   // for live sliders, optional
 }
 
@@ -60,6 +61,7 @@ sealed interface FrameResult {
 }
 ```
 
+- `PhotoFormat` is `TIFF16` (16 bits per sample, `.tif`), `TIFF8` (8 bits, `.tif`) or `JPEG` (8 bits, `.jpg`). An output in a different format or depth from the one asked for is rejected. Adobe supports only `TIFF16` for now and refuses the others with a non-retryable failure.
 - Jobs are batches: DNG Converter and RawTherapee are faster with many files at once, and Photoshop is costly to start.
 - One engine may use different programs for previews and finals, as Adobe does.
 - Sliders are built from `controls()`.
@@ -80,6 +82,16 @@ Final, 16-bit TIFF **[TESTED]**:
 ```bash
 rawtherapee-cli -q -Y -t -b16 -p settings.pp3 -o out.tif -c input.ARW
 ```
+
+Finals in the other formats, written directly from the raw (never convert a 16-bit file ourselves). Finals never use the fast export pipeline (`-f`), which stays for previews:
+
+| Format | Flags |
+| --- | --- |
+| `TIFF16` | `-t -b16` |
+| `TIFF8` | `-t -b8` |
+| `JPEG` | `-j95 -js3` (quality 95, 4:4:4; fixed, no quality setting) |
+
+**[TESTED: three 6000x4000 ARW frames, RawTherapee, owner's Mac, 2026-12-29]** 144 MB per 16-bit TIFF, 72 MB per 8-bit TIFF, 15 to 18 MB per JPEG with these flags; render time about the same. FFmpeg 9.1 reads them as `rgb48le`, `rgb24` and `yuvj444p`. Full-size JPEGs have no edge limit; the strip check needs 3 bytes per pixel for 8-bit TIFFs and 6 for 16-bit.
 
 Preview JPEG through the fast export pipeline **[TESTED]**:
 

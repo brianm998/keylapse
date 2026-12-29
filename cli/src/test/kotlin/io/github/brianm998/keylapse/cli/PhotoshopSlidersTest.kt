@@ -7,6 +7,7 @@ import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.engine.TiffWriter
@@ -36,7 +37,7 @@ private class FakePhotoshopEngine(private val dir: Path, private val exposed: Li
     override fun candidateControls(version: String) = all
     override suspend fun canOpen(sample: Path) = OpenResult.Ok
     override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flowOf()
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
         renders += jobs.size
         if (broken) return flowOf(*jobs.map { FrameResult.Failed(it.index, "Photoshop refused", false) as FrameResult }.toTypedArray())
         return flowOf(*jobs.map { job ->
