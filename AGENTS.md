@@ -14,7 +14,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 
 ## Rules that must not break
 
-- Never create, change or delete anything in the user's source folder.
+- Never create, change or delete anything in the user's source folder. The one exception is card import (D15 in STARTUP.md): it may add new files to the destination folder the user chose, never replaces one, and never writes to the card.
 - Never trust an exit code. Check that the output exists, opens and has the right size.
 - Never let final frames pass through 8-bit image classes. TIFFs go from engine to FFmpeg as files.
 - Never call an engine 16-bit before the bit-depth check passes for that version on that machine.

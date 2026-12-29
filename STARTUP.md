@@ -20,6 +20,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 - Export 10-bit or better video.
 - Verify every engine on each machine and version: real 16-bit output, and settings that take effect.
 - Run on macOS, Linux and Windows from one Kotlin code base.
+- Copy raw photos from a memory card into a folder the user chooses, with names that start with the capture date.
 - Never create, change or delete anything in the user's source folder.
 
 ## Non-goals
@@ -29,6 +30,7 @@ Not planned:
 - A raw decoder or developer of our own.
 - Matching one engine's look to another, or converting edits between engines.
 - Intel Macs, or macOS older than 14.
+- Importing from a card never moves, erases or ejects anything, does not convert to DNG, and makes no second backup copy.
 
 After the first public release: holy grail (day-to-night exposure compensation), Apple Core Image engine, darktable engine, curves, masks, gradients, animated crop, Lightroom Classic round trip.
 
@@ -72,6 +74,7 @@ Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg
 | --- | --- | --- |
 | `core` | Domain model, interpolation, layers, deflicker maths. Pure Kotlin, no I/O | nothing |
 | `process` | External process runner: timeout, cancel, logs, stall detection | nothing |
+| `transfer` | Reads a card, copies and verifies photos | `core`, `metadata`, `process` |
 | `project` | Project file, migration, working folder | `core` |
 | `metadata` | ExifTool wrapper | `core`, `process` |
 | `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
@@ -119,6 +122,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
 - There is one workspace, with no separate modes for browsing and editing. Metadata is available in the left panel, not as the main view.
 - A neutral dark grey theme, so colours can be judged. Common actions have keyboard shortcuts.
 - Similar layout only: don't copy Adobe's icons, artwork, wording or name.
+- **Import from card [DESIGN]:** a dialog drawn inside the window, like Export, not a separate window. It must not look like LRTimelapse (D14).
 
 ### Settings layers
 
@@ -165,6 +169,7 @@ The files stay out of the repository. Tests find them through the `KEYLAPSE_TEST
 | D12 | Test photos | Real raws stay out of the public repository; tests read a local folder |
 | D13 | Platforms | macOS, Linux and Windows, including the command line |
 | D14 | Interface style | Close to Adobe Lightroom's layout: a switchable central view, a thumbnail strip at the bottom, and controls on the left and right. It must not look like LRTimelapse |
+| D15 | Import from card | Copy only. The card is a source folder and is never written to. Import may create files only in the destination the user chose, and never replaces a file there. Every copy is checked against the original by checksum. Files are renamed by default to `YYYYMMDD-HHMMSS_<original name>`, on the camera's own clock. Once imported, the destination is an ordinary source folder and the usual rule applies to it |
 
 Design choices that follow from these, approved with this specification:
 
@@ -273,7 +278,7 @@ Acceptance criteria:
 
 These hold for the whole project, at every milestone:
 
-- Nothing in the source folder is ever created, changed or deleted.
+- Nothing in the source folder is ever created, changed or deleted. The one exception is card import (D15): it may add new files to the destination folder the user chose, never replaces one, and never writes to the card.
 - No frame is reported as rendered unless its file exists, opens and has the expected size.
 - No engine is described as 16-bit until it has passed the check on that machine and version.
 - Finals always come from the raws, never from preview pixels.
