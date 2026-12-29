@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.engine.AdobeProgram
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
@@ -105,7 +106,7 @@ internal object ToolHelp {
 
 /** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
 private class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = adobe.renderEightBitFinals(jobs)
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = adobe.renderEightBitFinals(jobs)
 }
 
 private fun hostOf(os: OperatingSystem) = when (os) {

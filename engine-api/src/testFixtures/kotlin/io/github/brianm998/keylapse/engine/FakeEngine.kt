@@ -15,7 +15,7 @@ import kotlin.math.pow
 /**
  * An engine for tests. It writes small real files into [outputDir] that respond to the
  * `exposure` (EV) and `temperature` (kelvin) settings, and misbehaves on request per frame index.
- * Finals are 16-bit RGB TIFFs of [FINAL_WIDTH] x [FINAL_HEIGHT]; previews are JPEGs.
+ * Finals are RGB files of the requested [PhotoFormat] (16-bit TIFF by default) of [FINAL_WIDTH] x [FINAL_HEIGHT]; previews are JPEGs.
  */
 class FakeEngine(
     private val outputDir: Path,
@@ -74,30 +74,39 @@ class FakeEngine(
         return render(jobs, preview = true, longEdge = longEdge)
     }
 
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> = render(jobs, preview = false, longEdge = 0)
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> =
+        render(jobs, preview = false, longEdge = 0, format = format)
 
-    private fun render(jobs: List<FrameJob>, preview: Boolean, longEdge: Int): Flow<FrameResult> = flow {
+    override fun supportedFormats(): Set<PhotoFormat> = PhotoFormat.entries.toSet()
+
+    private fun render(
+        jobs: List<FrameJob>,
+        preview: Boolean,
+        longEdge: Int,
+        format: PhotoFormat = PhotoFormat.TIFF16,
+    ): Flow<FrameResult> = flow {
         Files.createDirectories(outputDir)
         for (job in jobs) {
             val n = attempts.merge(job.index, 1, Int::plus)!!
             emit(
                 when (faults[job.index]) {
                     Fault.FAIL_ONCE ->
-                        if (n == 1) FrameResult.Failed(job.index, "injected one-off failure", retryable = true) else draw(job, preview, longEdge, false)
+                        if (n == 1) FrameResult.Failed(job.index, "injected one-off failure", retryable = true) else draw(job, preview, longEdge, false, format)
                     Fault.FAIL_ALWAYS -> FrameResult.Failed(job.index, "injected permanent failure", retryable = true)
-                    Fault.NO_FILE -> FrameResult.Ok(job.index, outputDir.resolve(name(job.index, preview)), bitsVerified = true)
-                    Fault.PADDED_8BIT -> draw(job, preview, longEdge, padded = true)
-                    Fault.UNRESPONSIVE -> draw(job, preview, longEdge, false)
+                    Fault.NO_FILE -> FrameResult.Ok(job.index, outputDir.resolve(name(job.index, preview, format)), bitsVerified = true)
+                    Fault.PADDED_8BIT -> draw(job, preview, longEdge, padded = true, format = format)
+                    Fault.UNRESPONSIVE -> draw(job, preview, longEdge, false, format)
                     Fault.STALL -> { delay(Long.MAX_VALUE); error("unreachable") }
-                    null -> draw(job, preview, longEdge, false)
+                    null -> draw(job, preview, longEdge, false, format)
                 },
             )
         }
     }
 
-    private fun name(index: Int, preview: Boolean) = "frame-%05d.%s".format(index, if (preview) "jpg" else "tif")
+    private fun name(index: Int, preview: Boolean, format: PhotoFormat) =
+        "frame-%05d.%s".format(index, if (preview) "jpg" else format.extension)
 
-    private fun draw(job: FrameJob, preview: Boolean, longEdge: Int, padded: Boolean): FrameResult {
+    private fun draw(job: FrameJob, preview: Boolean, longEdge: Int, padded: Boolean, format: PhotoFormat): FrameResult {
         val ev = if (faults[job.index] == Fault.UNRESPONSIVE) 0.0 else (job.settings[EXPOSURE_KEY] as? SettingValue.Numeric)?.value ?: 0.0
         val kelvin = (job.settings[TEMPERATURE_KEY] as? SettingValue.Numeric)?.value ?: 5500.0
         val gain = 2.0.pow(ev)
@@ -106,18 +115,26 @@ class FakeEngine(
         val gains = doubleArrayOf(gain * warm, gain, gain / warm)
         val w = if (preview) longEdge else FINAL_WIDTH
         val h = if (preview) maxOf(1, longEdge * 3 / 4) else FINAL_HEIGHT
-        val file = outputDir.resolve(name(job.index, preview))
+        val file = outputDir.resolve(name(job.index, preview, format))
         val sample = { x: Int, y: Int, c: Int ->
             val base = 0.25 + 0.25 * (x.toDouble() / w) + 0.1 * (y.toDouble() / h)
             (base * gains[c]).coerceIn(0.0, 1.0)
         }
-        if (preview) {
+        if (preview || format == PhotoFormat.JPEG) {
             val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
             for (y in 0 until h) for (x in 0 until w) {
                 val rgb = (0..2).fold(0) { acc, c -> (acc shl 8) or Math.round(sample(x, y, c) * 255).toInt() }
                 img.setRGB(x, y, rgb)
             }
             check(ImageIO.write(img, "jpg", file.toFile())) { "no JPEG writer" }
+            return FrameResult.Ok(job.index, file, bitsVerified = false)
+        }
+        if (format == PhotoFormat.TIFF8) {
+            val data8 = IntArray(w * h * 3)
+            for (y in 0 until h) for (x in 0 until w) for (c in 0..2) {
+                data8[(y * w + x) * 3 + c] = Math.round(sample(x, y, c) * 255).toInt()
+            }
+            TiffWriter.write8(file, w, h, 3, data8, rowsPerStrip = 8)
             return FrameResult.Ok(job.index, file, bitsVerified = false)
         }
         val data = IntArray(w * h * 3)

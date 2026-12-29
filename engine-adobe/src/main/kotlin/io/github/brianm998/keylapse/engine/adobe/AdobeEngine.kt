@@ -9,6 +9,7 @@ import io.github.brianm998.keylapse.engine.LinearGainApproximation
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.forVersion
 import io.github.brianm998.keylapse.platform.Platform
@@ -87,7 +88,10 @@ class AdobeEngine(
         return render(jobs, DngOutput.Preview(longEdge))
     }
 
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
+        if (format != PhotoFormat.TIFF16) return flow {
+            for (job in jobs) emit(FrameResult.Failed(job.index, "Adobe cannot write $format finals yet", false))
+        }
         val bridge = photoshop ?: return flow {
             for (job in jobs) emit(FrameResult.Failed(job.index, "16-bit finals need Photoshop; use the 8-bit final route", false))
         }

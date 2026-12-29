@@ -27,9 +27,9 @@ class FinalRenderTest {
         fake = FakeEngine(dir)
         faults.forEach { (index, fault) -> fake.inject(index, fault) }
         return object : RawEngine by fake {
-            override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+            override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                 calls.add(jobs.map { it.index })
-                return fake.renderFinals(jobs).onEach {
+                return fake.renderFinals(jobs, format).onEach {
                     if (it is FrameResult.Ok && it.index == wrongSize) {
                         TiffWriter.write16(it.file, 2, 2, 3, IntArray(12))
                     }

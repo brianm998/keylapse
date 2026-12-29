@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.metadata.ExifRecord
@@ -36,9 +37,9 @@ private class CheckableEngine(
     private val obeys: Boolean,
     private val blownOut: (Path) -> Boolean = { false },
 ) : RawEngine by fake {
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
         renders.incrementAndGet()
-        if (jobs.first().index != 0) return fake.renderFinals(jobs)
+        if (jobs.first().index != 0) return fake.renderFinals(jobs, format)
         Files.createDirectories(dir)
         return flowOf(
             *jobs.map { job ->

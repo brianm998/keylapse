@@ -90,13 +90,13 @@ class WorkflowTest {
                 base.metadata, base.facts, { option, dir ->
                     val engine = base.engineFor(option, dir)
                     object : RawEngine by engine {
-                        override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+                        override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                             if (restarting) resumed += jobs.map { it.index }
                             else if (jobs.first().index == 26) {
                                 second.complete(Unit)
                                 awaitCancellation()
                             }
-                            return engine.renderFinals(jobs).onEach { result ->
+                            return engine.renderFinals(jobs, format).onEach { result ->
                                 // The sensor metadata can include pixels the raw engine crops away.
                                 if (jobs.first().index == 1 && result is FrameResult.Ok && result.index == 1) {
                                     native = TiffReader.readInfo(result.file)

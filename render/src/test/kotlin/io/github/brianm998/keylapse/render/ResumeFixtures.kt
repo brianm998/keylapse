@@ -48,9 +48,9 @@ object ResumeFixtures {
         return { dir ->
             val fake = FakeEngine(dir, detection = Detection.Installed(version, Path.of("fake-engine")))
             object : RawEngine by fake {
-                override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+                override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                     beforeChunk(calls++)
-                    return fake.renderFinals(jobs)
+                    return fake.renderFinals(jobs, format)
                 }
             }
         }

@@ -86,10 +86,12 @@ class RawTherapeeEngine internal constructor(
 
     override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
         require(longEdge > 0)
-        return render(jobs, longEdge)
+        return render(jobs, longEdge, null)
     }
 
-    override suspend fun renderFinals(jobs: List<FrameJob>) = render(jobs, null)
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat) = render(jobs, null, format)
+
+    override fun supportedFormats(): Set<PhotoFormat> = PhotoFormat.entries.toSet()
 
     private fun workingRoot(jobs: List<FrameJob>): Path {
         val root = workDir.toAbsolutePath().normalize()
@@ -114,7 +116,8 @@ class RawTherapeeEngine internal constructor(
         val sidecar: Path = raw.resolveSibling("${raw.fileName}.pp3")
     }
 
-    private fun render(jobs: List<FrameJob>, edge: Int?): Flow<FrameResult> = flow {
+    /** [format] is null for previews, which are JPEGs no larger than [edge]. */
+    private fun render(jobs: List<FrameJob>, edge: Int?, format: PhotoFormat?): Flow<FrameResult> = flow {
         if (jobs.isEmpty()) return@flow
         var completed = 0
         try {
@@ -129,13 +132,13 @@ class RawTherapeeEngine internal constructor(
                     return@flow
                 }
                 val output = Files.createDirectory(scratch.resolve("out"))
-                val fixed = command.arguments(detection.path, output, edge != null)
+                val fixed = command.arguments(detection.path, output, format)
                 val inputs = jobs.mapIndexed { position, job ->
                     val stem = "frame-$position"
                     val raw = scratch.resolve("$stem.${job.source.extension}")
-                    Input(job, raw, output.resolve(stem + if (edge == null) ".tif" else ".jpg"))
+                    Input(job, raw, output.resolve(stem + "." + (format?.extension ?: "jpg")))
                 }
-                val dimensions = Dimensions(edge)
+                val dimensions = Dimensions(edge, format)
                 val batches = batchArguments(inputs, { it.raw.toString() }, fixed, maxCount = batchSize)
                 for ((number, batch) in batches.withIndex()) {
                     val results = renderBatch(batch, detection.version, edge, command, fixed, run, number, dimensions)
@@ -207,7 +210,7 @@ class RawTherapeeEngine internal constructor(
     }
 
     /** The first valid output establishes the size for this collection, including later batches. */
-    private class Dimensions(private val edge: Int?) {
+    private class Dimensions(private val edge: Int?, private val format: PhotoFormat?) {
         private var expected: ImageInfo? = null
 
         fun check(input: Input, run: Path): FrameResult {
@@ -216,27 +219,28 @@ class RawTherapeeEngine internal constructor(
             fun failed(reason: String) = FrameResult.Failed(index, reason, true)
             if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return failed("Missing output: ${file.fileName}")
             try {
-                val info = if (edge == null) {
+                val info = if (format?.imageFormat == ImageFormat.TIFF) {
                     // -t requests uncompressed, interleaved RGB. Check each strip without decoding pixels.
                     val tiff = TiffReader.readInfo(file)
-                    if (tiff.bitsPerSample != 16 || tiff.channels != 3 || tiff.compression != 1 || tiff.planar) {
-                        return failed("Expected an uncompressed 16-bit RGB TIFF")
+                    if (tiff.bitsPerSample != format.bitsPerSample || tiff.channels != 3 || tiff.compression != 1 || tiff.planar) {
+                        return failed("Expected an uncompressed ${format.bitsPerSample}-bit RGB TIFF")
                     }
+                    val bytesPerPixel = 3 * format.bitsPerSample / 8
                     var remaining = tiff.height
                     for (bytes in tiff.stripByteCounts) {
                         val rows = minOf(remaining, tiff.rowsPerStrip)
-                        if (bytes / 6 / tiff.width < rows) return failed("Incomplete TIFF strip")
+                        if (bytes / bytesPerPixel / tiff.width < rows) return failed("Incomplete TIFF strip")
                         remaining -= rows
                     }
-                    ImageInfo(ImageFormat.TIFF, tiff.width, tiff.height, 16, 3)
+                    ImageInfo(ImageFormat.TIFF, tiff.width, tiff.height, format.bitsPerSample, 3)
                 } else {
                     val jpeg = when (val probe = OutputProbe.probe(file)) {
                         is ProbeResult.Invalid -> return failed(probe.reason)
                         is ProbeResult.Ok -> probe.info
                     }
                     if (jpeg.format != ImageFormat.JPEG || jpeg.bitsPerSample != 8 || jpeg.channels != 3 ||
-                        maxOf(jpeg.width, jpeg.height) > edge || ImageIO.read(file.toFile()) == null
-                    ) return failed("Expected an 8-bit RGB JPEG within $edge pixels: $jpeg")
+                        (edge != null && maxOf(jpeg.width, jpeg.height) > edge) || ImageIO.read(file.toFile()) == null
+                    ) return failed("Expected an 8-bit RGB JPEG" + (edge?.let { " within $it pixels" } ?: "") + ": $jpeg")
                     jpeg
                 }
                 if (minOf(info.width, info.height) < 2 || maxOf(info.width, info.height) > 65535) {
