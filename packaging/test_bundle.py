@@ -105,6 +105,20 @@ class BundleToolsTest(unittest.TestCase):
                 acquire(pin, cache)
             self.assertFalse(cached.exists())
 
+    def test_download_is_retried_then_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / "part"
+            reset = ConnectionResetError("reset by peer")
+            with patch.object(bundle.time, "sleep"), \
+                    patch.object(bundle, "urlopen", side_effect=[reset, reset, io.BytesIO(b"tool")]):
+                bundle.download("https://example.org/tool", part)
+            self.assertEqual(part.read_bytes(), b"tool")
+            with patch.object(bundle.time, "sleep"), \
+                    patch.object(bundle, "urlopen", side_effect=reset) as opened:
+                with self.assertRaises(ConnectionResetError):
+                    bundle.download("https://example.org/tool", part)
+                self.assertEqual(opened.call_count, 3)
+
     def test_offer_and_licences_match_staged_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp)

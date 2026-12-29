@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 from urllib.request import urlopen
 
@@ -44,6 +45,20 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def download(url, destination):
+    """The source sites drop a connection now and then, so try three times."""
+    for wait in (5, 20, None):
+        try:
+            with urlopen(url, timeout=120) as response, destination.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            return
+        except OSError as error:
+            if wait is None:
+                raise
+            print(f"Download of {url} failed ({error}). Trying again in {wait} s.", flush=True)
+            time.sleep(wait)
+
+
 def acquire(pin, cache, offline=False):
     archive = cache / Path(pin["url"]).name
     if not archive.exists():
@@ -51,8 +66,7 @@ def acquire(pin, cache, offline=False):
             raise FileNotFoundError(archive)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             part = Path(tmp) / "download"
-            with urlopen(pin["url"], timeout=120) as response, part.open("wb") as out:
-                shutil.copyfileobj(response, out)
+            download(pin["url"], part)
             if digest(part) != pin["sha256"]:
                 raise ValueError(f"SHA-256 mismatch downloading {archive.name}")
             part.replace(archive)
