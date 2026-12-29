@@ -3,6 +3,11 @@
 # (`direct-ci` waits for CI on a candidate branch first).
 mode = "direct"
 base = "develop"
+# A merge conflict goes to a short session with a light model first, both when a
+# task catches up with the base and at landing. The result is dropped if conflict
+# markers remain or a landed line was removed.
+agent_resolver = true
+
 
 [[tier]]
 name = "batch"
