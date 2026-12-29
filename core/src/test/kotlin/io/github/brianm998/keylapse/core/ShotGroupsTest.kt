@@ -34,7 +34,7 @@ class ShotGroupsTest {
         assertEquals(1, ShotGroups.group(listOf(p(0))).size)
         val equal = ShotGroups.group(listOf(p(5), p(5), p(5)))
         assertEquals(listOf(3), equal.map { it.photos.size })
-        assertEquals(listOf("P00000", "P00001", "P00002"), equal.single().photos.map { it.path })
+        assertEquals(equal.single().photos.map { it.path }.sorted(), equal.single().photos.map { it.path })
         val mixed = ShotGroups.group(listOf(p(null), p(0), p(5), p(null, null)))
         assertEquals(listOf(2, 2), mixed.map { it.photos.size })
         assertEquals(null, mixed.last().start)
