@@ -113,7 +113,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
   - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several.
   - **Compare:** two frames, or before and after, side by side.
   - Views share one interface, so another can be added without changing the panels or the strip.
-- **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence.
+- **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence. It shows the whole sequence unless the keyframe filter is on (the switch on the playback bar, or View > Show only keyframes with Command/Ctrl+K); the grid and the curves follow the same filter. **[DESIGN]**, with the behaviour covered by unit tests, not yet tried by hand.
 - **Curves:** a strip above the thumbnails, on the same frame axis, showing exposure, luminance and settings over time. It never covers the photo.
 - **Left panel, for getting around:** sequence details, engine and its final bit depth, the keyframe list (click to jump), and history.
 - **Right panel, for changing things:** histogram, then sliders in collapsible groups built from the engine's controls. Each slider shows whether the current frame is a keyframe, and has previous and next keyframe buttons. Deflicker joins in Milestone 4.

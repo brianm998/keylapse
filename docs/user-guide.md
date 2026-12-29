@@ -30,7 +30,7 @@ An 8-bit final frame holds 256 shades per colour channel, which can leave visibl
 
 ## Import and edit
 
-Choose **File → Open Folder…** or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
+Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Windows) or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
 
 ![Frame workspace with a generated landscape, keyframes on the left, controls on the right and thumbnails below](design/mockup-frame.png)
 
@@ -41,6 +41,8 @@ Choose **File → Open Folder…** or drop the folder onto the window. Select th
 3. Use the arrows beside a slider to revisit its keyframes. Toggle its keyframe indicator to add the current value or remove that keyframe. Even with several frames selected, sliders edit the current frame.
    The **Color** group holds **Temperature**, **Tint**, **Vibrance** and **Saturation**; **Exposure** is in the first group. Vibrance and Saturation start at 0, which leaves the picture as it was. [TESTED] Both sliders change the render in RawTherapee 5.13 and through Adobe DNG Converter 19.1 (see docs/results/controls.md). [UNTESTED] Photoshop finals for these two sliders.
 4. Play the sequence to judge the transition. Use **Grid** to find outliers and **Compare** to check two frames side by side.
+
+To look at only the frames you have keyed, switch the **Show** control on the playback bar from **All** to **Keyframes**, or choose **View → Show only keyframes** (Command-K on macOS, Ctrl+K on Linux and Windows). The menu item and the switch always agree. The thumbnail strip, the grid and the curves all follow it, and the bar shows how many frames are shown. **Previous** and **Next** still step through every frame, including those between keyframes. The filter changes only what you see: it doesn't change your edits, and it resets to **All** when you open another sequence.
 
 ## Check for flicker
 

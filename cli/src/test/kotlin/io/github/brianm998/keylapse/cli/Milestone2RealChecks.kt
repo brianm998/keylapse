@@ -421,7 +421,9 @@ class Milestone2RealChecks {
             }
         }
         put("windows-spike", CheckStatus.NOT_RUN, "Not run: needs a Windows machine; see docs/spikes/adobe-windows.md. Adobe is not offered on Windows until proven.", "", today)
-        put("sliders-real", CheckStatus.NOT_RUN, "Not run: the slider check (SliderCheck) is tested with fakes only; no step here renders each slider on real files.", "", today)
+        val sliders = PhotoshopSliders.read(System.getProperty("keylapse.real.sliderOutcome")?.let { Path.of(it) })
+        if (sliders != null) put("sliders-real", sliders.status, sliders.detail, sliders.versions, sliders.date)
+        else put("sliders-real", CheckStatus.NOT_RUN, "Not run: the Photoshop slider check has not been run; use scripts/real-checks.sh --sliders --photoshop at a time that suits the owner (see docs/results/controls.md).", "", today)
     }
 
     // ---- helpers ----

@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.app
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.AppDirs
@@ -53,8 +54,18 @@ class LayoutTest {
             val commands = shortcuts(meta, app) { layout = layout.toggle(it) }
             assertEquals(commands.size, commands.map { it.keys }.distinct().size)
             assertEquals(KeyShortcut(Key.Z, meta = meta, ctrl = !meta), commands.single { it.label == "Undo" }.keys)
+            assertEquals(KeyShortcut(Key.O, meta = meta, ctrl = !meta), openFolderShortcut(meta))
+            assertTrue(commands.none { it.keys == openFolderShortcut(meta) })
             commands.single { it.label == "Compare" }.invoke()
             assertEquals(ViewMode.COMPARE, app.viewMode.value)
+            val keyframes = commands.single { it.label == "Show only keyframes" }
+            assertEquals("View", keyframes.menu)
+            assertEquals(KeyShortcut(Key.K, meta = meta, ctrl = !meta), keyframes.keys)
+            assertEquals(FrameFilter.ALL, app.frameFilter.value)
+            keyframes.invoke()
+            assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
+            keyframes.invoke()
+            assertEquals(FrameFilter.ALL, app.frameFilter.value)
             commands.filter { it.label.startsWith("Toggle") }.forEach { it.invoke() }
             assertEquals(Area.entries.toSet(), layout.hidden)
         }
