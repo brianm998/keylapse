@@ -38,3 +38,31 @@ The check limits were not changed.
 - [UNTESTED] Photoshop finals for Vibrance and Saturation: Photoshop was not driven. The control entries have an open version range, like Exposure, Temperature and Tint.
 - [TESTED] Default identity: rendering with both controls written at 0 gave the same picture as rendering with neither written (difference 0.00000), in both engines.
 - The source folder was unchanged (names, sizes and times compared before and after).
+
+## Photoshop finals for Vibrance and Saturation (task 4492)
+
+[UNTESTED] The rows above for Adobe come from DNG Converter's 8-bit route. 16-bit Adobe finals come from Photoshop, so
+the same check must also pass through Photoshop. It has not been run: only the owner runs Photoshop, because it comes
+to the front of the screen. [DESIGN] Until a run is pasted below, every Photoshop row stays [UNTESTED].
+
+Command for the owner, from the repository root, at a time when Photoshop may take over the screen:
+
+```
+./scripts/real-checks.sh --sliders --photoshop --skip-unit
+```
+
+- Expect a few minutes: two default renders plus one per control, each through Photoshop, on one raw of the test sequence. Allow about 10 minutes the first time, since Photoshop has to start.
+- Photoshop comes to the front, and macOS may ask for Automation access. Do not quit Photoshop or use the Mac for other work in it until the command ends.
+- It tests every Adobe control the engine exposes beyond Exposure, Temperature and Tint, so controls exposed later are covered without a change. `--sliders` alone never starts or addresses Photoshop.
+- It prints one row per control with the Photoshop version (also in `cli/build/sliders/sliders.md`). Paste the rows under this heading, set the status words from [UNTESTED] to [TESTED] with the Photoshop version, machine and date, and remove the personal paths if any show up.
+- To also set the `sliders-real` row of `docs/results/milestone-2.md`, run `./scripts/real-checks.sh --skip-unit` afterwards; it reads the outcome the Photoshop run left in `cli/build/sliders/`.
+
+If a control fails in finals (`FAIL`, or "not rendered"): hide it again, because the export would not match the preview.
+Set its entry in `engine-adobe/.../Controls.kt` back to not exposed (`proof` not `PASSED`), rerun the check, and note the
+failure here. A result of "not run" (Photoshop missing, access refused, no renders) says nothing about the control:
+fix the cause and run it again.
+
+| Engine | Version | Machine | Control | Key | Tested at | Difference | Noise | Result |
+|---|---|---|---|---|---|---|---|---|
+| adobe | Photoshop (not run yet) | - | Vibrance | `Vibrance` | - | - | - | [UNTESTED] |
+| adobe | Photoshop (not run yet) | - | Saturation | `Saturation` | - | - | - | [UNTESTED] |
