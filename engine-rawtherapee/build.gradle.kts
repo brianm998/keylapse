@@ -9,5 +9,5 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-    systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
+    jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
 }

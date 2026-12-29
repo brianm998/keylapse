@@ -43,7 +43,7 @@ jobs:
           java-version: '21'
           cache: gradle
       - name: Test
-        run: ./scripts/test.sh --continue
+        run: ./scripts/test.sh --continue --rerun-tasks
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
