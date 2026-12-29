@@ -4,7 +4,7 @@ set -euo pipefail
 x265=$1 ffmpeg=$2 tools=$3 target=$4
 extra=()
 suffix=""
-encoders=prores_ks,libx265,rawvideo,tiff,wrapped_avframe
+encoders=prores_ks,libx265,mjpeg,rawvideo,tiff,wrapped_avframe
 cxx=-lstdc++
 case "$target" in
   macos-arm64) cxx=-lc++; encoders+=,hevc_videotoolbox,prores_videotoolbox; extra+=(--enable-videotoolbox --enable-audiotoolbox) ;;
