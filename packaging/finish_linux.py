@@ -3,7 +3,8 @@
     python -B packaging/finish_linux.py DEB APP_IMAGE OUTPUT_DIR VERSION
 
 jpackage cannot add a command to /usr/bin, set execute bits Compose drops while copying resources, or declare the
-Perl that ExifTool needs. This repacks the deb with those three changes and no others. The portable archive is
+Perl that ExifTool needs. Its install script also fails where the system menu folders are missing, as on a server.
+This repacks the deb with those four changes and no others. The portable archive is
 the app image with the `keylapse` command beside the desktop launcher.
 Run on Linux with dpkg-deb.
 """
@@ -34,6 +35,14 @@ def resources_of(root):
     return found[0]
 
 
+def add_menu_folders(tree):
+    """xdg-desktop-menu, which the install script runs, needs both to exist. dpkg removes them if left empty."""
+    for name in ("applications", "desktop-directories"):
+        folder = tree / "usr/share" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o755)
+
+
 def repack_deb(deb, out):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
@@ -44,6 +53,7 @@ def repack_deb(deb, out):
         link = tree / "usr/bin/keylapse"
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(command)
+        add_menu_folders(tree)
         control = tree / "DEBIAN/control"
         lines = control.read_text().splitlines()
         # ExifTool is a Perl program and the Linux package uses the system Perl.

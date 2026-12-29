@@ -10,7 +10,7 @@
 
 ## Decisions
 
-- **Linux command on PATH.** jpackage cannot add `/usr/bin` entries, so `packaging/finish_linux.py` repacks the deb to add the `/usr/bin/keylapse` symlink, restore execute bits that Compose drops, and add `perl` to Depends (ExifTool on Linux uses the system Perl). Nothing else changes.
+- **Linux command on PATH.** jpackage cannot add `/usr/bin` entries, so `packaging/finish_linux.py` repacks the deb to add the `/usr/bin/keylapse` symlink, restore execute bits that Compose drops, and add `perl` to Depends (ExifTool on Linux uses the system Perl). It also adds the empty folders `/usr/share/applications` and `/usr/share/desktop-directories`: jpackage's install script runs `xdg-desktop-menu`, which fails without them on a system that has no desktop. Nothing else changes.
 - **Windows command on PATH.** The MSI does not edit PATH. The command is `keylapse.cmd` in the install folder and the user guide says so. [UNTESTED] A PATH entry would need a custom WiX fragment.
 - **Version.** Tags `vX.Y.Z` give `X.Y.Z`; hand runs take an input (default 1.0.0). MSI needs three numbers and major 1 or more, so anything else fails early. `upgradeUuid` never changes.
 - **Test-only fake engine.** The install jobs use a compiled stand-in `rawtherapee-cli` (`packaging/test-support/fake-rawtherapee.c`) put on PATH from a separate artifact. It writes 16-bit gradient TIFFs that follow the exposure and temperature in the sidecar, so the 16-bit and settings checks run for real. It is not in any package, and the jobs check that.

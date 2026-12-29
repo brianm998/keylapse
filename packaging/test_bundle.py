@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import bundle
+import finish_linux
 import smoke
 
 from bundle import MANIFEST, acquire, digest, unpack
@@ -59,6 +60,7 @@ class BundleToolsTest(unittest.TestCase):
                 if env:
                     first = Path(env["PATH"].split(bundle.os.pathsep)[0])
                     self.assertEqual((first / "gmake.exe").read_text(), "mingw64/bin/mingw32-make")
+                    self.assertIn("LINK_DBG=-s -static", command)
                     goals.append(command[-1])
                     (root / "perl/runtime").mkdir(exist_ok=True)
 
@@ -83,6 +85,15 @@ class BundleToolsTest(unittest.TestCase):
             check("KERNEL32.dll", "msvcrt.dll")
             with self.assertRaisesRegex(RuntimeError, "libgcc_s_seh-1"):
                 check("KERNEL32.dll", "libgcc_s_seh-1.dll")
+
+    def test_deb_brings_the_menu_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kept = Path(tmp) / "usr/share/applications/other.desktop"
+            kept.parent.mkdir(parents=True)
+            kept.touch()
+            finish_linux.add_menu_folders(Path(tmp))
+            self.assertTrue(kept.exists())
+            self.assertTrue((Path(tmp) / "usr/share/desktop-directories").is_dir())
 
     def test_linux_library_allow_list(self):
         def check(*names):

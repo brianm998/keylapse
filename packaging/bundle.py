@@ -100,6 +100,9 @@ def build_exif(sources, tools, target):
         for goal in ("all", "install"):
             subprocess.run([gmake, "-f", "GNUmakefile", "WIN64=define",
                             f"CCHOME={compiler.parent}",
+                            # Perl links every program and extension with these flags. -static keeps out
+                            # MinGW's own DLLs, which users do not have. -s is Perl's default.
+                            "LINK_DBG=-s -static",
                             f"INST_TOP={prefix}", goal], cwd=win, check=True,
                            env={**os.environ, "PATH": os.pathsep.join([
                                str(gmake.parent), str(compiler),
