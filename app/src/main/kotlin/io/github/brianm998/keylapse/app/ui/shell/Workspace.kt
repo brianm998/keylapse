@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.SuggestController
+import io.github.brianm998.keylapse.app.thumbs.Tile
+import io.github.brianm998.keylapse.app.ui.suggest.SuggestOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
@@ -65,6 +68,8 @@ class ShellContext(
     val copyToClipboard: (String) -> Unit = {},
     /** Quits the app. Called once the user has agreed to stop a running export. */
     val quit: () -> Unit = {},
+    /** The Suggest Keyframes dialog of the open sequence. Without it the menu item and button do nothing. */
+    internal val suggest: SuggestController? = null,
 )
 
 @Composable
@@ -128,6 +133,17 @@ fun Workspace(
                     Handle(Area.STRIP, strip, vertical - curves, layout, update)
                     if (browser != null) ThumbnailStrip(browser, (strip - 6).dp, stripState)
                     else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
+                }
+            }
+            shell?.suggest?.let { suggest ->
+                val shown by suggest.state.collectAsState()
+                val frames = shown.plan?.map { it.frame }?.toSet().orEmpty()
+                DisposableEffect(browser, frames) {
+                    browser?.extra = frames
+                    onDispose { browser?.extra = emptySet() }
+                }
+                SuggestOverlay(suggest) { frame, modifier ->
+                    if (browser != null) browser.Tile(frame, modifier) else Box(modifier.background(KeylapseColors.Graph))
                 }
             }
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }

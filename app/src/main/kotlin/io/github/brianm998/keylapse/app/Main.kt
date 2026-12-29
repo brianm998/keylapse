@@ -12,6 +12,7 @@ import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.SuggestController
 import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
 import io.github.brianm998.keylapse.app.ui.start.startFolderOf
 import io.github.brianm998.keylapse.app.ui.shell.*
@@ -53,6 +54,7 @@ fun ApplicationScope.KeylapseWindow() {
     }
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
+    val suggest = remember { SuggestController(scope, session) }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
@@ -69,6 +71,7 @@ fun ApplicationScope.KeylapseWindow() {
         ))
     }
     fun quit() {
+        suggest.stopForQuit()
         exports.stopForQuit()
         app.close()
         normal.let {
@@ -90,6 +93,7 @@ fun ApplicationScope.KeylapseWindow() {
             chooseExportFolder = { start -> folderChooser.choose("Choose where to save the video", startFolderOf(start)) },
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
+            suggest = suggest,
         )
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(640, 480)
@@ -115,6 +119,10 @@ fun ApplicationScope.KeylapseWindow() {
             commands.groupBy { it.menu }.forEach { (name, items) ->
                 Menu(name) {
                     items.forEach { Item(it.label, shortcut = it.keys, onClick = it.invoke) }
+                    if (name == "Edit") {
+                        Separator()
+                        Item("Suggest Keyframes…", enabled = app.sequence.collectAsState().value != null, onClick = { suggest.open() })
+                    }
                 }
             }
             Menu(guideText("help")) {

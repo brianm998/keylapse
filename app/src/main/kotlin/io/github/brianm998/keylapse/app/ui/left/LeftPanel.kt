@@ -33,15 +33,17 @@ class LeftPanelActions(
     val runCheck: () -> Unit = {},
     val acceptVersionChange: () -> Unit = {},
     val declineVersionChange: () -> Unit = {},
+    val suggestKeyframes: () -> Unit = {},
 ) {
     companion object {
-        fun from(session: Session) = LeftPanelActions(
+        fun from(session: Session, suggest: (() -> Unit)? = null) = LeftPanelActions(
             chooseFrame = session.app::chooseFrame,
             jumpToHistory = session.app::jumpToHistory,
             chooseEngine = { session.engines.chooseInBackground(it) },
             runCheck = session::runEngineCheck,
             acceptVersionChange = { session.engines.acceptVersionChangeInBackground() },
             declineVersionChange = session.engines::declineVersionChange,
+            suggestKeyframes = suggest ?: {},
         )
     }
 }
@@ -57,7 +59,7 @@ internal fun SessionLeftPanel(width: Dp, layout: PanelLayout, update: (PanelLayo
     val history by session.app.history.collectAsState()
     val frame by session.app.currentFrame.collectAsState()
     val model = LeftPanelModel.build(sequence, details, report, engine, history, frame)
-    val actions = remember(session) { LeftPanelActions.from(session) }
+    val actions = remember(session, shell.suggest) { LeftPanelActions.from(session, shell.suggest?.let { s -> { s.open(); Unit } }) }
     LeftPanel(width, layout, update, model, actions, shell.toolProblems)
 }
 
@@ -147,6 +149,7 @@ private fun EngineGroup(model: LeftPanelModel, actions: LeftPanelActions, toolPr
 
 @Composable
 private fun KeyframeGroup(model: LeftPanelModel, actions: LeftPanelActions) {
+    if (model.hasSequence) ActionButton("Suggest keyframes…", actions.suggestKeyframes)
     if (model.keyframes.isEmpty()) {
         Label(if (model.hasSequence) "No keyframes yet" else "No keyframes")
         return

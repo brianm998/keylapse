@@ -17,6 +17,8 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 - Vibrance and Saturation sliders for both engines, in a **Color** group with Temperature and Tint. Command-line names `vibrance` and `saturation` (Adobe) and `rt-vibrance` and `rt-saturation` (RawTherapee). An export interrupted by an older version is refused with a reason and must be started again.
 - Tone and Presence sliders, each shown only after it passed the slider check. Adobe: Contrast, Highlights, Shadows, Whites, Blacks (**Tone**), Clarity and Dehaze (**Presence**); command-line names `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `clarity`, `dehaze`. RawTherapee: Brightness, Contrast, Black point and Shadows/Highlights (**Tone**); names `rt-brightness`, `rt-contrast`, `rt-black`, `rt-highlights`, `rt-shadows`. All start at 0 and leave the picture as it was.
 
+- Suggest Keyframes dialog: opens after importing a new folder and from **Edit → Suggest Keyframes…** and the left panel. Measures only the frames it needs, follows camera exposure changes, and applies the keyframes as one undo step. Suggests by length alone, and says so, when no usable engine is there.
+
 ### Changed
 
 - On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [UNTESTED] on screen; folder mode was read in JDK 20 sources only.

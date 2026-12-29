@@ -46,6 +46,21 @@ Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Wind
 
 To look at only the frames you have keyed, switch the **Show** control on the playback bar from **All** to **Keyframes**, or choose **View → Show only keyframes** (Command-K on macOS, Ctrl+K on Linux and Windows). The menu item and the switch always agree. The thumbnail strip, the grid and the curves all follow it, and the bar shows how many frames are shown. **Previous** and **Next** still step through every frame, including those between keyframes. The filter changes only what you see: it doesn't change your edits, and it resets to **All** when you open another sequence.
 
+### Suggest keyframes
+
+[DESIGN] Not yet tried by hand on a screen; the behaviour is covered by tests with the fake engine.
+
+After you import a new folder, Keylapse opens **Suggest Keyframes** so the sequence does not start with none. Open it again at any time with **Edit → Suggest Keyframes…** or the **Suggest keyframes…** button in the Keyframes section of the left panel (both need an open sequence). Opening a saved project, including by choosing its folder again, does not open it.
+
+Keylapse measures only the frames it needs, from small previews, so the app stays usable meanwhile. The dialog shows how many frames were measured and how many keyframes it suggests, with the suggested frames as thumbnails and their frame numbers. If the camera's exposure changes between suggested frames, it also looks at the frame in between.
+
+- **Maximum:** leave empty for no limit, or give 2 or more.
+- **Sensitivity:** fewer or more keyframes. Changing it or the maximum plans again from what is already measured; nothing is rendered twice.
+- **Sliders that get keyframes:** Exposure, Temperature and Tint are ticked by default; the list comes from the engine.
+- **Add to them or Replace them** appears only when the project already has keyframes. Add is the default. Replace affects only the ticked sliders and keeps the look roughly, but loses detail between the new keyframes.
+
+**Skip** closes the dialog and changes nothing, even while it is still measuring. **Add keyframes** puts the keyframes on the ticked sliders as one step you can undo. If a photo cannot be read, a neighbour is measured instead and the dialog says so. If there is no engine, it is not the version the project uses, or the source folder is missing, Keylapse suggests keyframes by length alone and says so. Closing the sequence, opening another or quitting stops the measuring.
+
 ## Check for flicker
 
 Look for rapid brightness jumps during playback. Compare the luminance curve above the thumbnails with the camera exposure curve. Wait for previews to finish before judging gaps. If one frame looks wrong, check its neighbours and adjust exposure with keyframes to keep the correction local.

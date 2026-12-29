@@ -51,6 +51,9 @@ internal class FrameBrowser(
     val focus = FocusRequester()
     var strip by mutableStateOf(emptySet<Int>())
     var grid by mutableStateOf(emptySet<Int>())
+
+    /** Frames some dialog shows, so their previews are made too. */
+    var extra by mutableStateOf(emptySet<Int>())
     var columns = 1
     var size by mutableFloatStateOf(152f)
     val steps = buildSet {
@@ -126,7 +129,7 @@ internal fun rememberBrowser(
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
             try {
-                snapshotFlow { current.value to (browser.strip + browser.grid) }
+                snapshotFlow { current.value to (browser.strip + browser.grid + browser.extra) }
                     .conflate().collect { (frame, visible) -> queue.setViewport(frame, visible) }
             } finally {
                 queue.setViewport(null, emptySet())
