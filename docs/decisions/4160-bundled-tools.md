@@ -17,4 +17,4 @@ On macOS the build puts Apple's tools first on PATH and targets macOS 14, whatev
 
 [TESTED: Apple M5 Ultra, macOS 27.2, 2026-12-28] The macOS native build, its smoke test and the bundled video test pass.
 
-[UNTESTED] Linux and Windows native builds, installer signing and release asset hosting need release-runner evidence.
+[TESTED] 2026-12-29, commit 6914f81, GitHub's `ubuntu-24.04` and `windows-2022` x86_64 runners, [Package run 52558728177](https://github.com/brianm998/keylapse/actions/runs/52558728177): the native tools build and pass `packaging/smoke.py`, on Windows including ExifTool on the bundled Perl. [UNTESTED] Installer signing and release asset hosting need release-runner evidence.
