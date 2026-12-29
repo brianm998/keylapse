@@ -1,10 +1,14 @@
-# Suggested keyframes on a real sequence (task 4474)
+# Suggested keyframes on real sequences (tasks 4474 and 4610)
 
 ## Summary
 
-- **The sequence this ran on is not the one the task names.** The folder the test finds (`KEYLAPSE_TEST_SEQUENCE`, else the config file) holds **1472** raw frames from a different local shoot, not the 832-frame FX3 sequence of STARTUP.md. It also behaves differently: ISO climbs from 100 to 4000 over frames 41 to 160, stays at 4000 for about 1200 frames, then comes back down to ISO 100 at the end (dawn). There is no ISO 6400/8000 switching, so that check **could not be made**. The FX3 sequence still needs a run.
-- Defaults gave a sensible plan on this sequence, so **no limit was changed** (`maxGap` 250, brightness 1.0, colour 1.0, `minGap` 12).
-- The limits' label becomes **[TESTED]** for this one sequence and one engine version only; everything else stays as it was.
+- Two real sequences were run: a 1472-frame night with a dawn (task 4474) and the 832-frame FX3 sequence (task 4610, section "FX3 sequence" at the end).
+- **No limit was changed on either.** Defaults (`maxGap` 250, brightness 1.0, colour 1.0, `minGap` 12) gave a sensible plan on both. [TESTED] for these two sequences, one engine version and one machine only.
+- FX3: the ~100 clipped frames get **no keyframes** while they stay white (only frame 1); keyframes start at frame 105 where the highlights come back. The ISO 6400/8000 cluster gave no keyframes from the switching itself.
+
+# Sequence 1: 1472 frames, steady ISO 4000 night with a dawn (task 4474)
+
+Everything below up to "FX3 sequence" is about this first sequence.
 
 ## Setup
 
@@ -48,7 +52,41 @@ Brightness step and colour step are the distances to the previous reference fram
 - **Elapsed time.** A run measured 17 to 27 frames (not the 1472) in 16 to 20 s, including the planner's rounds; the reference of 149 frames took 41 s.
 - **ISO 6400 to 8000 switching.** Not present in this sequence. [UNTESTED]
 
+## What was not shown (sequence 1)
+
+- The ISO 6400/8000 switching and the long clipped start are not in this sequence; see the FX3 section.
+- One engine (RawTherapee 5.13), one machine, one sequence.
+
+# FX3 sequence: 832 frames (task 4610)
+
+## Setup
+
+- Same test and settings as above: `./gradlew :cli:suggestReal` with `KEYLAPSE_TEST_SEQUENCE` set to the FX3 folder for that run only. RawTherapee 5.13, macOS 27.2, Apple M5 Ultra, JDK 21.0.9. [TESTED]
+- Source folder (1670 entries): names, sizes, modification times and SHA-256 identical before and after. [TESTED]
+- Raw report: `cli/build/suggest/suggest-raw.md`.
+
+## Runs
+
+| Run | Kept | Rendered | Elapsed | Frames and reasons |
+|---|---|---|---|---|
+| Default | 13 | 13 | 10 s | 1 End, 105 B, 118 B, 131 B, 144 B, 157 B, 170 C, 183 C, 196 C, 209 L, 417 L, 624 L, 832 End |
+| Maximum 5 | 5 | 13 | 12 s | 1 End, 104 B, 208 B, 416 B, 832 End |
+| Maximum 10 | 10 | 14 | 13 s | 1 End, 105 B, 118 B, 131 B, 157 B, 183 C, 209 L, 417 L, 624 L, 832 End |
+| Sensitivity lowest (0.5) | 12 | 12 | 11 s | 1 End, 105 B, 118 B, 131 B, 144 B, 157 B, 170 C, 183 C, 209 L, 417 L, 624 L, 832 End |
+| Sensitivity highest (2.0) | 17 | 17 | 15 s | 1 End, 105 B, 118 B, 131 B, 144 B, 157 B, 170 C, 183 C, 196 C, 209 L, 222 C, 235 C, 261 C, 313 C, 417 L, 624 L, 832 End |
+
+## Judgement
+
+- **Clipped frames.** The share of clipped pixels is 1.000 from frame 1 to about 80, 0.93 at 90, 0.85 at 100, 0.66 at 110, 0.13 at 120 and 0 from frame 140. Brightness and colour steps are exactly 0 up to frame 80. The planner kept only frame 1 in frames 2 to 104 (the default plan), then put keyframes at 105 to 157 (brightness, about 13 frames apart, the `minGap`), where the exposure comes down by 1.5 to 2 stops per 10 frames. That is the wanted behaviour: nothing is wasted on white frames, and the recovery is dense. The one keyframe pair that is arguably early is 105 (about 0.65 clipped); it is where the measurable change starts. No tuning needed.
+- **ISO ramp (frames about 140 to 209).** ISO goes 100, 125, 320, 640, 2000, 3200, 6400, 8000 with brightness steps 0.1 to 0.5 and colour steps 0.5 to 1.0 stops per 10 frames. The colour keyframes at 170, 183 and 196 follow this. Dense where it changes: 8 keyframes in frames 101 to 200.
+- **ISO 6400/8000 switching.** From frame 209 ISO stays at 8000, with two isolated drops to 6400 in the reference frames (frame 426 and 802). Brightness step at 426 is 0.41 (then 0.29 at 436 on return) and at 802 is 0.09; the colour steps stay under 0.09. Neither produced a keyframe at the default settings (0.41 is below the brightness limit once split by `minGap`), and the sensitivity-highest run adds none there either. The exposure compensation from the metadata absorbs the switch. So the cluster does not cause keyframe noise. Only 2 of 85 reference frames showed it, so the reference every ~10th frame may have missed shorter clusters. [TESTED] for the sampled frames, [UNTESTED] for the frames between.
+- **Steady night (frames 209 to 832).** Brightness steps 0.01 to 0.2 and colour steps 0.01 to 0.1 per 10 frames: noise. Only the length rule fires (209, 417, 624, about 208 frames apart, within `maxGap` 250). The sequence ends at the same exposure it ran at, so `maxGap` could be larger, but two sequences are not enough to raise it.
+- **Maximum.** 5 and 10 gave exactly 5 and 10. With 5 the splits fall at 104, 208 and 416: the clipped start does not use any of them while it is white, which is the reverse of the problem seen in sequence 1.
+- **Sensitivity.** 12 / 13 / 17 keyframes from lowest to highest; the highest adds colour keyframes at 222 to 313, still usable.
+- **Elapsed time.** 12 to 17 frames rendered (not 832) in 10 to 15 s; the reference of 85 frames took 19 s.
+- **Limits.** No change needed. Both sequences stay on `maxGap` 250, brightness 1.0, colour 1.0, `minGap` 12.
+
 ## What was not shown
 
-- The FX3 sequence (832 frames) has not been run. Rerun `./gradlew :cli:suggestReal` with `KEYLAPSE_TEST_SEQUENCE` set to it. The test asserts the maximum and the unchanged source folder, and writes the raw report to `cli/build/suggest/suggest-raw.md`.
-- One engine (RawTherapee 5.13), one machine, one sequence.
+- Only the 85 sampled reference frames were measured: short ISO switching between them could not be seen.
+- One engine (RawTherapee 5.13), one machine, two sequences.
