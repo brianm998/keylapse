@@ -201,10 +201,10 @@ class FfmpegEncodeTest {
         val eight = makeTiffs("e8", 2, "rgb24")
         log("e8").use { l ->
             assertIs<VideoOutcome.Failed>(encoder().encode(eight, rate, w, h, dir.resolve("e8a.mov"), l))
-            assertIs<VideoOutcome.Done>(encoder().encode(eight, rate, w, h, dir.resolve("e8b.mov"), l, eightBitFinals = true))
+            assertIs<VideoOutcome.Done>(encoder().encode(eight, rate, w, h, dir.resolve("e8b.mov"), l, extraSourceFormats = SourceFormats.EIGHT_BIT))
             // 16-bit still passes with the flag; anything else is still refused.
             val sixteen = makeTiffs("e16", 2, "rgb48le")
-            assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, eightBitFinals = true))
+            assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, extraSourceFormats = SourceFormats.EIGHT_BIT))
         }
     }
 

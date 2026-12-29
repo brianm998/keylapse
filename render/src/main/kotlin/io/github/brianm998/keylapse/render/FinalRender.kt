@@ -167,7 +167,8 @@ class FinalRender(
                 val sequence = numbering.copy(count = accepted)
                 val file = directory.resolve("$name.mov")
                 val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
-                verify(encoder.encode(sequence, expected, file), file, expected)
+                val sourceFormats = if (finalBits == 8) SourceFormats.EIGHT_BIT else emptySet()
+                verify(encoder.encode(sequence, expected, file, sourceFormats), file, expected)
                 currentCoroutineContext().ensureActive()
                 sequence.all.forEach(Files::delete)
                 deleteTree(images)
