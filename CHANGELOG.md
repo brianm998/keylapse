@@ -18,6 +18,8 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 - Boost: a view-only switch (playback bar button, View > Boost, Command/Ctrl+B) that shows photos at maximum vibrance and saturation while you set white balance. It is labelled on the photo, paused during playback, off when a sequence is opened or closed, and never affects the project or the export.
 - Tone and Presence sliders, each shown only after it passed the slider check. Adobe: Contrast, Highlights, Shadows, Whites, Blacks (**Tone**), Clarity and Dehaze (**Presence**); command-line names `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `clarity`, `dehaze`. RawTherapee: Brightness, Contrast, Black point and Shadows/Highlights (**Tone**); names `rt-brightness`, `rt-contrast`, `rt-black`, `rt-highlights`, `rt-shadows`. All start at 0 and leave the picture as it was.
 
+- Suggest Keyframes dialog: opens after importing a new folder and from **Edit → Suggest Keyframes…** and the left panel. Measures only the frames it needs, follows camera exposure changes, and applies the keyframes as one undo step. Suggests by length alone, and says so, when no usable engine is there.
+
 ### Changed
 
 - Dragging exposure, temperature or tint in Boost mode now shows an estimate made from the normal picture (gains first, then an approximate vibrance and saturation boost) instead of gains on the already clipped boosted picture. Its numbers are starting guesses, [UNTESTED] against real renders.
