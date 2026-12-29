@@ -136,8 +136,8 @@ class FinalRenderTest {
     private fun eightBitEngine(dir: Path): RawEngine {
         val inner = engine(dir)
         return object : RawEngine by inner {
-            override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> =
-                inner.renderFinals(jobs).onEach {
+            override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> =
+                inner.renderFinals(jobs, format).onEach {
                     if (it is FrameResult.Ok) TiffWriter.write8(it.file, 32, 24, 3, IntArray(32 * 24 * 3) { i -> i % 256 })
                 }
         }
