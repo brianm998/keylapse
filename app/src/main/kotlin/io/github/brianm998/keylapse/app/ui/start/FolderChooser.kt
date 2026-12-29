@@ -1,8 +1,11 @@
 package io.github.brianm998.keylapse.app.ui.start
 
 import io.github.brianm998.keylapse.platform.FileDialogKind
+import java.awt.Dialog
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.Window
+import java.io.FilenameFilter
 import java.nio.file.Path
 import javax.swing.JFileChooser
 
@@ -66,6 +69,41 @@ class MacFolderChooser(private val show: (title: String) -> List<java.io.File>) 
 class AwtFolderPanel(private val owner: Frame?) {
     fun show(title: String): List<java.io.File> {
         val dialog = FileDialog(owner, title, FileDialog.LOAD)
+        dialog.isVisible = true
+        return dialog.files.toList()
+    }
+}
+
+/**
+ * The macOS system panel choosing one file. Folder mode is switched off only around [show], and the
+ * earlier value is put back afterwards. [show] is injected for the same reason as in [MacFolderChooser].
+ * [UNTESTED] on screen.
+ */
+class MacFileChooser(private val show: (title: String, accept: FilenameFilter) -> List<java.io.File>) {
+    /** The chosen file, or null when the user cancelled. */
+    fun choose(title: String, accept: FilenameFilter): Path? {
+        val previous = System.getProperty(FOLDER_PANEL_PROPERTY)
+        System.setProperty(FOLDER_PANEL_PROPERTY, "false")
+        val files = try {
+            show(title, accept)
+        } finally {
+            if (previous == null) System.clearProperty(FOLDER_PANEL_PROPERTY)
+            else System.setProperty(FOLDER_PANEL_PROPERTY, previous)
+        }
+        return files.firstOrNull()?.toPath()
+    }
+}
+
+/** The real, blocking `FileDialog` for one file. Never made in tests. The owner is a Frame or a Dialog. */
+class AwtFilePanel(private val owner: Window?) {
+    fun show(title: String, accept: FilenameFilter): List<java.io.File> {
+        val dialog = when (owner) {
+            is Dialog -> FileDialog(owner, title, FileDialog.LOAD)
+            is Frame -> FileDialog(owner, title, FileDialog.LOAD)
+            else -> FileDialog(null as Frame?, title, FileDialog.LOAD)
+        }
+        dialog.isMultipleMode = false
+        dialog.filenameFilter = accept
         dialog.isVisible = true
         return dialog.files.toList()
     }
