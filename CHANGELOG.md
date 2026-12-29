@@ -16,6 +16,7 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 - Packages: Linux `.deb` and portable archive, Windows `.msi` (unsigned), macOS `.dmg` script (signing and notarizing untested).
 - Vibrance and Saturation sliders for both engines, in a **Color** group with Temperature and Tint. Command-line names `vibrance` and `saturation` (Adobe) and `rt-vibrance` and `rt-saturation` (RawTherapee). An export interrupted by an older version is refused with a reason and must be started again.
 - Boost: a view-only switch (playback bar button, View > Boost, Command/Ctrl+B) that shows photos at maximum vibrance and saturation while you set white balance. It is labelled on the photo, paused during playback, off when a sequence is opened or closed, and never affects the project or the export.
+- Tone and Presence sliders, each shown only after it passed the slider check. Adobe: Contrast, Highlights, Shadows, Whites, Blacks (**Tone**), Clarity and Dehaze (**Presence**); command-line names `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `clarity`, `dehaze`. RawTherapee: Brightness, Contrast, Black point and Shadows/Highlights (**Tone**); names `rt-brightness`, `rt-contrast`, `rt-black`, `rt-highlights`, `rt-shadows`. All start at 0 and leave the picture as it was.
 
 ### Changed
 

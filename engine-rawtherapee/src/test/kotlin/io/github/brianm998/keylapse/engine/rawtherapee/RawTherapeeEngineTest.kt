@@ -74,7 +74,8 @@ class RawTherapeeEngineTest {
 
     @Test fun onlyProvenControlsAreExposedButCandidatesAreWritten() {
         val shown = engine().controls("5.13").map { it.key }
-        assertEquals(listOf("Compensation", "Temperature", "Green", "Vibrance/Pastels", "Exposure/Saturation"), shown)
+        assertEquals(listOf("Compensation", "Temperature", "Green", "Exposure/Brightness", "Exposure/Contrast", "Vibrance/Pastels", "Exposure/Saturation", "Exposure/Black", "Shadows & Highlights/Highlights", "Shadows & Highlights/Shadows"), shown)
+        assertEquals(listOf("rt-brightness", "rt-contrast", "rt-black", "rt-highlights", "rt-shadows"), engine().controls("5.13").filter { it.group == "Tone" }.map { it.cliName })
         val candidates = engine().candidateControls("5.13").map { it.key }
         assertContains(candidates, "Exposure/Contrast")
         assertContains(candidates, "Shadows & Highlights/Shadows")
