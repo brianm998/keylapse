@@ -4,6 +4,9 @@ import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.SettingsLayers
+import io.github.brianm998.keylapse.core.resolveAll
+import io.github.brianm998.keylapse.core.valueAt
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.FrameRecord
 import io.github.brianm998.keylapse.project.Project
@@ -178,6 +181,71 @@ class AppStateTest {
             "Change engine to adobe 1",
             r.state.history.value!!.entries[1].name,
         )
+    }
+
+    private val temperature = ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5000.0))
+    private val tint = ControlKey("tint", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+
+    private fun numAt(p: Project, id: String, frame: Int): Double =
+        ((p.keyframes.byControl[id]!!.valueAt(frame)) as SettingValue.Numeric).value
+
+    @Test
+    fun `suggested keyframes are one undo step and keep resolved settings without keyframes`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.ChangeBaseValue(exposure, num(0.7)))
+        val before = r.project
+        val controls = listOf(exposure, temperature)
+        fun resolved(p: Project) = resolveAll(SettingsLayers(p.base, p.keyframes, deflicker = p.deflicker), 100, controls)
+        val frames = listOf(1, 25, 50, 100)
+        assertEquals(EditResult.Applied, r.state.execute(EditCommand.ApplySuggestedKeyframes(controls, frames, EditCommand.SuggestMode.ADD)))
+        assertEquals(resolved(before), resolved(r.project))
+        assertEquals("Add 4 suggested keyframes", r.state.history.value!!.entries.last().name)
+        assertEquals(3, r.state.history.value!!.entries.size)
+        r.state.undo()
+        assertNull(r.keyframeFrames())
+        r.state.redo()
+        assertEquals(frames, r.keyframeFrames())
+    }
+
+    @Test
+    fun `add keeps existing keyframes, replace samples the old curve`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(temperature, 1, num(3000.0)))
+        r.state.execute(EditCommand.AddKeyframe(temperature, 100, num(9000.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(tint, 5, num(2.0)))
+        val old = r.project
+        val oldTint = old.keyframes.byControl["tint"]!!.frames
+        val deflicker = old.deflicker
+
+        r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(temperature, exposure), listOf(10, 50), EditCommand.SuggestMode.ADD))
+        assertEquals(listOf(1, 10, 50, 100), r.project.keyframes.byControl["temperature"]!!.frames.map { it.frame })
+        assertEquals(listOf(10, 50), r.keyframeFrames())
+        assertEquals(1.0, numAt(r.project, "exposure", 10))
+        assertEquals(numAt(old, "temperature", 50), numAt(r.project, "temperature", 50))
+        r.state.undo()
+
+        r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(temperature), listOf(25, 75), EditCommand.SuggestMode.REPLACE))
+        assertEquals("Replace keyframes with 2 suggested", r.state.history.value!!.entries.last().name)
+        assertEquals(listOf(25, 75), r.project.keyframes.byControl["temperature"]!!.frames.map { it.frame })
+        assertEquals(numAt(old, "temperature", 25), numAt(r.project, "temperature", 25), 1e-9)
+        assertEquals(numAt(old, "temperature", 75), numAt(r.project, "temperature", 75), 1e-9)
+        assertEquals(listOf(10), r.keyframeFrames())
+        assertEquals(oldTint, r.project.keyframes.byControl["tint"]!!.frames)
+        assertSame(deflicker, r.project.deflicker)
+    }
+
+    @Test
+    fun `suggested keyframes reject bad input and ignore no-op adds`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        val n = r.state.history.value!!.entries.size
+        val add = EditCommand.SuggestMode.ADD
+        assertIs<EditResult.Rejected>(r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(0, 5), add)))
+        assertIs<EditResult.Rejected>(r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(101), add)))
+        assertIs<EditResult.Rejected>(r.state.execute(EditCommand.ApplySuggestedKeyframes(emptyList(), listOf(5), add)))
+        assertEquals(EditResult.NoChange, r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(10), add)))
+        assertEquals(n, r.state.history.value!!.entries.size)
     }
 
     @Test
