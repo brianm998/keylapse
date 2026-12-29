@@ -49,7 +49,7 @@ From the repository root with JDK 21, run `./gradlew :app:run` on macOS or Linux
 ./scripts/test.sh
 ```
 
-On Windows, run it from Git Bash. The script finds a JDK 21, then runs Gradle's `check` task. It uses the committed Gradle wrapper, so no Gradle install is needed. Set `KEYLAPSE_JAVA_HOME` to choose a specific JDK. GitHub Actions (`.github/workflows/ci.yml`) runs the same script on Linux and Windows for pushes to `develop` and for pull requests; on a Mac, MASON runs it for every task and landing.
+On Windows, run it from Git Bash. The script finds a JDK 21, then runs Gradle's `check` task. It uses the committed Gradle wrapper, so no Gradle install is needed. Set `KEYLAPSE_JAVA_HOME` to choose a specific JDK. GitHub Actions (`.github/workflows/ci.yml`) runs the same script on Linux and Windows for pushes to `develop` and for pull requests, and checks the native tools and the app image there. On a Mac, MASON runs the script for every task and landing, and the native tools checks (`scripts/native-bundle.sh`) for changes that can affect them. For a clean-machine check, start the CI workflow by hand (**Run workflow**, or `gh workflow run ci.yml --ref <branch>`): only that run has macOS legs.
 
 With `make` and Bash you can use short names for the same work:
 
