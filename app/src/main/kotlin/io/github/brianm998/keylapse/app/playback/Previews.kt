@@ -51,6 +51,9 @@ internal suspend fun watchPreviews(
     viewport: StateFlow<Viewport>,
     open: (Project) -> Pair<RawEngine, PreviewCache>,
     onEngine: (ApproximatePreview?, List<ControlSpec>) -> Unit = { _, _ -> },
+    /** True while boosted pictures are wanted (Boost on and nothing playing). */
+    boost: StateFlow<Boolean> = MutableStateFlow(false),
+    onBoost: (Map<Int, PreviewStatus>) -> Unit = {},
     publish: (Map<Int, PreviewStatus>) -> Unit,
 ) = coroutineScope {
     val project = projects.value
@@ -71,6 +74,11 @@ internal suspend fun watchPreviews(
     }
     val resolved = PreviewQueue(this, locked, version, cache, project.edge)
     val before = PreviewQueue(this, locked, version, cache, project.edge, maxParallel = 1)
+    // Boost has its own queues, beside the normal ones and sharing their cache. Frames that are not
+    // boosted never reach them, so the normal queues keep their statuses and their pictures.
+    val boosted = PreviewQueue(this, locked, version, cache, project.edge)
+    val boostedBefore = PreviewQueue(this, locked, version, cache, project.edge, maxParallel = 1)
+    val boostValues = engine.boostValues(version)
     val controls = engine.controls(version)
     onEngine(engine.approximatePreview(), controls)
     launch {
@@ -90,6 +98,29 @@ internal suspend fun watchPreviews(
                 before.setViewport(frame, emptySet())
                 before.setFrames(if (frame == null) emptyList() else listOf(PreviewJobs(projects.value, controls).job(frame, true)))
             }
+    }
+    launch {
+        combine(projects, viewport, boost) { p, v, on -> Triple(p, v, on && boostValues != null) }.collect { (p, v, on) ->
+            // Boosted visible frames must not wait behind the normal queue's other work.
+            resolved.setHold(on)
+            if (!on || boostValues == null) {
+                boosted.setFrames(emptyList())
+                boostedBefore.setFrames(emptyList())
+                return@collect
+            }
+            val jobs = PreviewJobs(p, controls)
+            val visible = listOfNotNull(v.reference?.takeIf { it > 0 }).toSet()
+            val frames = boostFrames(p, v.current, visible)
+            boosted.setFrames(frames.sorted().map { jobs.job(it).boosted(boostValues) })
+            boosted.setViewport(v.current, visible)
+            val base = v.reference?.takeIf { it < 0 }?.let { -it }
+            boostedBefore.setViewport(base, emptySet())
+            boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(boostValues)))
+        }
+    }
+    launch {
+        combine(boosted.statuses, boostedBefore.statuses) { a, b -> if (b.isEmpty()) a else a + b.mapKeys { -it.key } }
+            .collect { onBoost(it) }
     }
     combine(resolved.statuses, before.statuses) { a, b ->
         if (b.isEmpty()) a else a + b.mapKeys { -it.key }

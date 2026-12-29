@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.app.state
 import io.github.brianm998.keylapse.app.Wiring
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.boostValues
 import io.github.brianm998.keylapse.project.EngineLockStatus
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
@@ -137,6 +138,16 @@ class EngineController(
         val option = current.option ?: return emptyList()
         val ref = current.installed ?: return emptyList()
         return wiring.engineFor(option, probeFolder).controls(ref.version)
+    }
+
+    /** Why Boost cannot be used with the engine in use, or null when it can. */
+    fun boostBlock(): String? {
+        val current = _status.value
+        val option = current.option ?: return "No engine is ready"
+        val ref = current.installed ?: return "No engine is ready"
+        val engine = wiring.engineFor(option, probeFolder)
+        return if (engine.boostValues(ref.version) != null) null
+        else "The ${engine.id} engine does not expose both Vibrance and Saturation"
     }
 
     fun refreshInBackground(): Job = scope.launch { refresh() }

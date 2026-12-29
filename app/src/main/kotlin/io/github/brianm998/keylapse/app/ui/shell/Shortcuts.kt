@@ -29,6 +29,7 @@ fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortc
         Shortcut("View", "Show only keyframes", chord(Key.K)) {
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
+        Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },
         Shortcut("View", "Toggle right panel", chord(Key.R)) { toggle(Area.RIGHT) },
         Shortcut("View", "Toggle curves", chord(Key.J)) { toggle(Area.CURVES) },

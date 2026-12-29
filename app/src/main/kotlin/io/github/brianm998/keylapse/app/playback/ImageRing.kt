@@ -11,7 +11,8 @@ import org.jetbrains.skia.Image
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal data class Picture(val bitmap: ImageBitmap?, val mark: String?)
+/** [boost] is the label of a boosted picture, or "Boost paused" while playback shows the normal ones; null otherwise. */
+internal data class Picture(val bitmap: ImageBitmap?, val mark: String?, val boost: String? = null)
 
 /** Positive slots are resolved frames, negative slots are their base versions.
  * Only the worker reads files. The UI owns the ring and its eviction order. */
