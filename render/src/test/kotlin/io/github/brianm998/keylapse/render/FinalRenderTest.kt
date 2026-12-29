@@ -39,7 +39,7 @@ class FinalRenderTest {
     }
 
     private val encoder = object : RenderEncoder {
-        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path): VideoOutcome {
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>): VideoOutcome {
             sequences.lastOrNull()?.all?.forEach { assertFalse(Files.exists(it)) }
             sequences.add(images)
             images.all.forEach { assertIs<ProbeResult.Ok>(OutputProbe.probe(it)) }
@@ -122,6 +122,47 @@ class FinalRenderTest {
         assertEquals(listOf(25, 1), events.filterIsInstance<RenderEvent.SegmentReady>().map { it.frames })
     }
 
+    private fun ffmpegInstalled() = listOf("ffmpeg", "ffprobe").all {
+        try {
+            val process = ProcessBuilder(it, "-version").redirectErrorStream(true).start()
+            process.inputStream.use { stream -> stream.readAllBytes() }
+            process.waitFor() == 0
+        } catch (_: java.io.IOException) {
+            false
+        }
+    }
+
+    /** An engine whose finals are real 8-bit RGB TIFFs, as DNG Converter without Photoshop makes. */
+    private fun eightBitEngine(dir: Path): RawEngine {
+        val inner = engine(dir)
+        return object : RawEngine by inner {
+            override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> =
+                inner.renderFinals(jobs).onEach {
+                    if (it is FrameResult.Ok) TiffWriter.write8(it.file, 32, 24, 3, IntArray(32 * 24 * 3) { i -> i % 256 })
+                }
+        }
+    }
+
+    @Test fun eightBitFinalsEncodeToProResWhenDeclared() = runBlocking {
+        org.junit.jupiter.api.Assumptions.assumeTrue(ffmpegInstalled(), "Requires ffmpeg and ffprobe")
+        val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val events = FinalRender(::eightBitEngine, ProResEncoder("ffmpeg", "ffprobe"), finalBits = 8)
+            .render(ChunkPlan(jobs, 32, 24), FrameRate(24), output).toList()
+        assertEquals(RenderEvent.Complete(output), events.last())
+        assertTrue(Files.size(output) > 0)
+    }
+
+    @Test fun sixteenBitRenderStillRefusesEightBitFiles() = runBlocking {
+        org.junit.jupiter.api.Assumptions.assumeTrue(ffmpegInstalled(), "Requires ffmpeg and ffprobe")
+        val seq = ImageSequence(Files.createDirectory(root.resolve("eight")), "f%03d.tif", 0, 1)
+        TiffWriter.write8(seq.file(0), 32, 24, 3, IntArray(32 * 24 * 3))
+        val expected = ExportSettings().master(32, 24, FrameRate(24), 1)
+        val refused = ProResEncoder("ffmpeg", "ffprobe").encode(seq, expected, root.resolve("refused.mov"))
+        assertTrue("rgb24" in assertIs<VideoOutcome.Failed>(refused).reason)
+        val accepted = ProResEncoder("ffmpeg", "ffprobe").encode(seq, expected, root.resolve("ok.mov"), SourceFormats.EIGHT_BIT)
+        assertIs<VideoOutcome.Done>(accepted)
+    }
+
     @Test fun hevcChecksTheWholeMasterAndResumesAfterFailedVerification() = runBlocking {
         val plan = ChunkPlan((1..26).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }, 32, 24)
         val journal = root.resolve("journal")
@@ -140,7 +181,7 @@ class FinalRenderTest {
                 )
             }
 
-            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = prores(expected, target)
+            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>) = prores(expected, target)
 
             override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
                 joins++

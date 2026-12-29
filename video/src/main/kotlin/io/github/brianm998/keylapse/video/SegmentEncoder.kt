@@ -31,18 +31,18 @@ class SegmentEncoder(
         log: JobLog,
         overwrite: Boolean = false,
         /**
-         * True only when the engine declares that its finals are 8-bit (the DNG Converter route
-         * without Photoshop). Then rgb24 is accepted as well as the 16-bit formats
-         * (rgb48le and rgb48be). Otherwise 8-bit is refused.
+         * Source pixel formats accepted in addition to the profile's own (the 16-bit rgb48le and
+         * rgb48be). Pass [SourceFormats.EIGHT_BIT] only when the engine declares that its finals are
+         * 8-bit (the DNG Converter route without Photoshop). Otherwise 8-bit is refused.
          */
-        eightBitFinals: Boolean = false,
+        extraSourceFormats: Set<String> = emptySet(),
     ): VideoOutcome {
         if (width <= 0 || height <= 0) return VideoOutcome.Failed("Size must be positive")
         if (profile == VideoProfile.PRORES_422_HQ && width % 2 != 0) return VideoOutcome.Failed("Width must be even for 4:2:2")
         images.all.firstOrNull { !Files.isRegularFile(it) }?.let { return VideoOutcome.Failed("Missing image $it") }
         val source = prober.probe(images.first, countFrames = false, log)
             ?: return VideoOutcome.Failed("Could not probe ${images.first}")
-        val accepted = profile.acceptedSourceFormats + listOfNotNull(if (eightBitFinals) EIGHT_BIT_FORMAT else null)
+        val accepted = profile.acceptedSourceFormats + extraSourceFormats
         if (source.pixelFormat !in accepted) {
             return VideoOutcome.Failed(
                 "Refused: ${images.first.fileName} is ${source.pixelFormat ?: "unknown"}, not ${accepted.joinToString(" or ")}",
@@ -53,8 +53,10 @@ class SegmentEncoder(
             FfmpegCommand.encodeSegment(ffmpeg, images, rate, width, height, profile, temp)
         }
     }
+}
 
-    private companion object {
-        const val EIGHT_BIT_FORMAT = "rgb24"
-    }
+/** Source pixel format sets a caller may declare for [SegmentEncoder.encode]. */
+object SourceFormats {
+    /** 8-bit RGB TIFFs, as written by an engine that declares 8-bit finals. */
+    val EIGHT_BIT: Set<String> = setOf("rgb24")
 }

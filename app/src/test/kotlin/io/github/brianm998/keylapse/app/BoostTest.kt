@@ -128,10 +128,11 @@ class BoostTest {
                 assertSame(history, app.history.value)
                 assertEquals(project, app.sequence.value!!.project)
                 // Editing temperature with boost on re-renders the boosted picture; only the normal edit is recorded.
-                val before = boosted.value.getValue(2)
+                val before = boosted.value
                 assertEquals(EditResult.Applied, app.execute(EditCommand.ChangeKeyframe(temperature.id, 5, SettingValue.Numeric(4800.0))))
                 projects.value = app.sequence.value!!.project
-                boosted.first { s -> s[2] is PreviewStatus.Ready && s[2] != before }
+                // Both frames: they render in separate batches, and turning Boost off cancels one that is still running.
+                boosted.first { s -> listOf(2, 5).all { s[it] is PreviewStatus.Ready && s[it] != before[it] } }
                 val edited = boostedJobs().last { it.index == 2 }
                 assertEquals(SettingValue.Numeric(4800.0), edited.settings["temperature"])
                 val p = app.sequence.value!!.project
