@@ -187,7 +187,8 @@ class CurvesTest {
             fun settle() = repeat(3) { scene.render().close() }
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
                 scene.sendPointerEvent(PointerEventType.Press, Offset(axis.center(from), y))
-                scene.sendPointerEvent(PointerEventType.Move, Offset(axis.center(to), y))
+                scene.sendPointerEvent(PointerEventType.Move, Offset(axis.center(to), y),
+                    buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = true))
                 settle()
                 if (escape) {
                     scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(androidx.compose.ui.input.key.Key.Escape, androidx.compose.ui.input.key.KeyEventType.KeyDown))
