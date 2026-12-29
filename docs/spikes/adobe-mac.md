@@ -46,3 +46,8 @@ Photoshop is not driven by the pipeline: it appears on screen, and the owner's r
 
 - Previews are compared as JPEG decoded to BMP, so differences smaller than JPEG quantisation can hide. For the final answer, also compare Photoshop's 16-bit TIFFs.
 - `dng-converter.sh` uses the first process-version pair `11.0` and `15.4`. Replace `15.4` with the Camera Raw version's own process version if the measurements show it differs.
+
+## Photoshop acceptance check: scratch image (task 4686)
+
+[TESTED, docs/results/milestone-2.md, 2026-12-29, Photoshop 27.11.0, macOS 27.2] `open (POSIX file ...)` inside `tell application id` failed with error 1230 (File/Folder expected) in the check's own preparation step, so Photoshop finals were never tried: they are [UNTESTED], not failed.
+[UNTESTED] The check now makes the file an alias first (`set f to (POSIX file (item 1 of argv)) as alias`, then `open f`). A failure in this step is recorded as "not run" with the step named. The owner reruns `./scripts/real-checks.sh --photoshop`.
