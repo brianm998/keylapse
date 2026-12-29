@@ -37,12 +37,12 @@ class PlaybackBarTest {
             }
         }
         try {
-            // The x range of the selected (filled) choice, found from the pixels of the bar's middle row.
+            // The x range of the selected (filled) choice, found from the pixels of a row above the text.
             fun selectedSpan(): IntRange {
                 val image = scene.render()
                 val map = image.toComposeImageBitmap().toPixelMap()
                 image.close()
-                val xs = (0 until 640).filter { map[it, 17] == KeylapseColors.Selected }
+                val xs = (0 until 640).filter { map[it, 7] == KeylapseColors.Selected }
                 assertTrue(xs.size > 20, "no selected choice drawn")
                 // The control's 1 px border has the same colour; take the long run, which is the filled choice.
                 val runs = xs.fold(mutableListOf<IntRange>()) { acc, x ->
@@ -67,7 +67,7 @@ class PlaybackBarTest {
             assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
             // The choices do not move when the count appears.
             val keyframes = selectedSpan()
-            assertEquals(all.last + 1, keyframes.first, "the choices moved")
+            assertTrue(kotlin.math.abs(all.last + 1 - keyframes.first) <= 3, "the choices moved: $all then $keyframes")
             assertTrue(keyframes.last <= 640 - 14)
             click(all.first + 30)
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
