@@ -58,6 +58,9 @@ class PreviewQueue(
 ) {
     private class Entry(val job: FrameJob, val key: PreviewKey?, var status: PreviewStatus) {
         var lease: PreviewCache.Lease? = null
+
+        /** The batch rendering this frame. A frame can leave and return while its old batch is still stopping. */
+        var owner: Batch? = null
     }
 
     private class Batch(val members: Map<Int, PreviewKey>) { lateinit var job: Job }
@@ -106,7 +109,7 @@ class PreviewQueue(
                     continue
                 }
                 if (prior != null && prior.key == key) {
-                    entries[job.index] = Entry(job, key, prior.status).also { it.lease = prior.lease }
+                    entries[job.index] = Entry(job, key, prior.status).also { it.lease = prior.lease; it.owner = prior.owner }
                     continue
                 }
                 prior?.lease?.close()
@@ -152,7 +155,7 @@ class PreviewQueue(
     private fun changed() {
         // Cancel batches that no longer have any frame they are the answer for.
         for (b in running.toList()) {
-            val useful = b.members.any { (i, k) -> entries[i]?.key == k && entries[i]?.status == PreviewStatus.Rendering }
+            val useful = b.members.keys.any { i -> entries[i]?.let { it.owner === b && it.status == PreviewStatus.Rendering } == true }
             if (!useful) b.job.cancel()
         }
         for ((i, e) in entries) {
@@ -180,8 +183,8 @@ class PreviewQueue(
         val user = rank(waiting.first().key) < 2
         val take = waiting.filter { (rank(it.key) < 2) == user }.take(if (user) batches.userBatch else batches.backgroundBatch)
         val members = take.associate { it.key to it.value.key!! }
-        for ((i, _) in members) entries[i]!!.status = PreviewStatus.Rendering
         val batch = Batch(members)
+        for (i in members.keys) entries.getValue(i).apply { status = PreviewStatus.Rendering; owner = batch }
         running.add(batch)
         state.value = entries.mapValues { it.value.status }
         return batch
@@ -208,10 +211,11 @@ class PreviewQueue(
         batch.job.invokeOnCompletion {
             synchronized(lock) {
                 running.remove(batch)
-                // Frames of a cancelled batch that are still current go back to waiting.
-                for ((i, k) in batch.members) {
+                // Frames of a cancelled batch that are still its own go back to waiting. One that a newer
+                // batch is rendering is left alone, or the two would cancel and restart each other.
+                for (i in batch.members.keys) {
                     val e = entries[i] ?: continue
-                    if (e.key == k && e.status == PreviewStatus.Rendering) e.status = PreviewStatus.Waiting
+                    if (e.owner === batch && e.status == PreviewStatus.Rendering) e.status = PreviewStatus.Waiting
                 }
                 changed()
             }
@@ -232,6 +236,8 @@ class PreviewQueue(
             val e = entries[result.index] ?: return
             // A result for an older key is kept in the cache (it is a valid picture for that key) but never shown.
             if (e.key != key || e.status is PreviewStatus.Ready) return
+            // An old batch may still deliver the right picture, but its failure says nothing about a newer render.
+            if (outcome is PreviewStatus.Failed && e.owner !== batch) return
             e.status = outcome
             changed()
         }
