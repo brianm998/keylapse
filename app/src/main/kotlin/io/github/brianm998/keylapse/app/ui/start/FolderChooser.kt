@@ -6,6 +6,7 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Window
 import java.io.FilenameFilter
+import io.github.brianm998.keylapse.platform.holdsDcim
 import io.github.brianm998.keylapse.platform.isDcimName
 import java.nio.file.Path
 import javax.swing.JFileChooser
@@ -139,12 +140,12 @@ sealed interface DropAction {
         /** A card or a folder of a card goes to the card import; a folder is imported; a project file is opened; a photo stands for the folder it is in. */
         fun of(
             dropped: List<Path>, isDirectory: (Path) -> Boolean = java.nio.file.Files::isDirectory,
-            holdsDcim: (Path) -> Boolean = io.github.brianm998.keylapse.platform::holdsDcim,
+            holdsDcimFolder: (Path) -> Boolean = ::holdsDcim,
         ): DropAction {
             val first = dropped.firstOrNull() ?: return Refuse("Nothing was dropped.")
             if (dropped.size > 1) return Refuse("Drop one folder at a time.")
             return when {
-                isDirectory(first) && (holdsDcim(first) || isDcimName(first) || first.parent?.let { isDcimName(it) } == true) -> ImportCard(first)
+                isDirectory(first) && (holdsDcimFolder(first) || isDcimName(first) || first.parent?.let { isDcimName(it) } == true) -> ImportCard(first)
                 isDirectory(first) -> ImportFolder(first)
                 first.fileName.toString().endsWith(".keylapse.json") -> OpenProject(first)
                 else -> first.toAbsolutePath().parent?.let { ImportFolder(it) } ?: Refuse("Drop a folder of raw photos.")
