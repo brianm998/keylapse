@@ -47,16 +47,18 @@ tasks.register<Test>("milestone2Real") {
     val state = layout.buildDirectory.dir("milestone2").get().asFile
     systemProperty("keylapse.real.state", state.resolve("state.tsv").path)
     systemProperty("keylapse.real.report", state.resolve("milestone-2.md").path)
+    systemProperty("keylapse.real.sliderOutcome", layout.buildDirectory.dir("sliders").get().asFile.resolve("photoshop-outcome.tsv").path)
     testLogging { showStandardStreams = true }
 }
 
-// Deliberately outside check: the slider check on real files (scripts/real-checks.sh --sliders). No Photoshop, nothing on screen.
+// Deliberately outside check: the slider check on real files (scripts/real-checks.sh --sliders). Photoshop only with --photoshop (it then appears on screen).
 tasks.register<Test>("slidersReal") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("sliders-real") }
     outputs.upToDateWhen { false }
     systemProperty("keylapse.real.sliders", layout.buildDirectory.dir("sliders").get().asFile.resolve("sliders.md").path)
+    systemProperty("keylapse.real.sliderOutcome", layout.buildDirectory.dir("sliders").get().asFile.resolve("photoshop-outcome.tsv").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
