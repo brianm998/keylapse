@@ -24,10 +24,12 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.left.ActionButton
 import io.github.brianm998.keylapse.app.ui.shell.Label
 import java.awt.datatransfer.DataFlavor
+import java.nio.file.Path
 
 /** Does what the user asked: opens the folder or project. Shared by the dialog, recent list, menu and dropping. */
-fun Session.perform(action: DropAction) {
+fun Session.perform(action: DropAction, onCard: ((Path) -> Unit)? = null) {
     when (action) {
+        is DropAction.ImportCard -> if (onCard != null) onCard(action.folder) else importFolder(action.folder)
         is DropAction.ImportFolder -> importFolder(action.folder)
         is DropAction.OpenProject -> openProject(action.file)
         is DropAction.Refuse -> failWith(action.message)
@@ -36,13 +38,13 @@ fun Session.perform(action: DropAction) {
 
 /** Lets the user drop a folder (or a project file) anywhere on the window. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
-fun Modifier.folderDrop(session: Session): Modifier = dragAndDropTarget(
+fun Modifier.folderDrop(session: Session, onCard: ((Path) -> Unit)? = null): Modifier = dragAndDropTarget(
     shouldStartDragAndDrop = { it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) },
     target = object : DragAndDropTarget {
         override fun onDrop(event: DragAndDropEvent): Boolean {
             val files = runCatching { event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*> }.getOrNull()
                 ?: return false
-            session.perform(DropAction.of(files.filterIsInstance<java.io.File>().map { it.toPath() }))
+            session.perform(DropAction.of(files.filterIsInstance<java.io.File>().map { it.toPath() }), onCard)
             return true
         }
     },

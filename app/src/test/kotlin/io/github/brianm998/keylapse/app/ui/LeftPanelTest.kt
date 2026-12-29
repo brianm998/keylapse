@@ -128,6 +128,14 @@ class LeftPanelTest {
         assertEquals(DropAction.ImportFolder(Path.of("/photos/night")), DropAction.of(listOf(Path.of("/photos/night/a.ARW"))) { false })
         assertTrue(DropAction.of(listOf(folder, folder)) { true } is DropAction.Refuse)
         assertTrue(DropAction.of(emptyList()) { true } is DropAction.Refuse)
+        // A card, its DCIM folder (any case) and a folder inside it go to the card import.
+        val card = Path.of("/Volumes/EOS")
+        assertEquals(DropAction.ImportCard(card), DropAction.of(listOf(card), { true }) { true })
+        val dcim = Path.of("/copy/dcim")
+        assertEquals(DropAction.ImportCard(dcim), DropAction.of(listOf(dcim), { false }) { true })
+        val inside = Path.of("/copy/DCIM/100CANON")
+        assertEquals(DropAction.ImportCard(inside), DropAction.of(listOf(inside), { false }) { true })
+        assertEquals(DropAction.ImportFolder(folder), DropAction.of(listOf(folder), { false }) { true })
     }
 
     @Test fun recentProjectsKeepTheNewestFirstOnceAndSkipGoneFiles() {

@@ -104,7 +104,7 @@ fun Workspace(
         }
         val stripState = rememberLazyListState()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
-        val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
+        val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
         }
