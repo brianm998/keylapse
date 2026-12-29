@@ -3,3 +3,7 @@
 # (`direct-ci` waits for CI on a candidate branch first).
 mode = "direct"
 base = "develop"
+
+[[tier]]
+name = "batch"
+suites = ["gradle"]

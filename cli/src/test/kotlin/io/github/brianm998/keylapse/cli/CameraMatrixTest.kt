@@ -44,8 +44,9 @@ class CameraMatrixTest {
 
     @Test fun scrubRemovesFoldersAndHome() {
         val home = System.getProperty("user.home")
-        val text = CameraMatrix.scrub("cannot read /private/shoots/x/IMG.CR3 in $home/work\n again", listOf(Path.of("/private/shoots/x")))
-        assertFalse("/private" in text)
+        val folder = Path.of("/private/shoots/x")
+        val text = CameraMatrix.scrub("cannot read $folder/IMG.CR3 in $home/work\n again", listOf(folder))
+        assertFalse("private" in text)
         assertFalse(home in text)
         assertTrue("<folder>/IMG.CR3" in text)
     }

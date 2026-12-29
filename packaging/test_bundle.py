@@ -46,6 +46,29 @@ class BundleToolsTest(unittest.TestCase):
             file.write_text("y")
             self.assertTrue(bundle.os.access(file, bundle.os.X_OK))
 
+    def test_windows_perl_build_finds_gmake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("exiftool/lib", "perl/perl-5/win32", "mingw64/bin", "tools"):
+                (root / folder).mkdir(parents=True)
+            for file in ("exiftool/exiftool", "mingw64/bin/gcc", "mingw64/bin/mingw32-make"):
+                (root / file).write_text(file)
+            goals = []
+
+            def run(command, env=None, **_):
+                if env:
+                    first = Path(env["PATH"].split(bundle.os.pathsep)[0])
+                    self.assertEqual((first / "gmake.exe").read_text(), "mingw64/bin/mingw32-make")
+                    goals.append(command[-1])
+                    (root / "perl/runtime").mkdir(exist_ok=True)
+
+            with patch.object(bundle.subprocess, "run", run), \
+                    patch.object(bundle.shutil, "which", lambda name: str(root / "mingw64/bin" / name)), \
+                    patch.dict(bundle.os.environ, {"SystemRoot": "windows"}):
+                bundle.build_exif({"exiftool": root / "exiftool", "perl": root / "perl/perl-5"},
+                                  root / "tools", "windows-x64")
+            self.assertEqual(goals, ["all", "install"])
+
     def test_linux_library_allow_list(self):
         def check(*names):
             listing = "".join(f"\t{name} (0x0)\n" for name in names)
@@ -81,6 +104,20 @@ class BundleToolsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 acquire(pin, cache)
             self.assertFalse(cached.exists())
+
+    def test_download_is_retried_then_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            part = Path(tmp) / "part"
+            reset = ConnectionResetError("reset by peer")
+            with patch.object(bundle.time, "sleep"), \
+                    patch.object(bundle, "urlopen", side_effect=[reset, reset, io.BytesIO(b"tool")]):
+                bundle.download("https://example.org/tool", part)
+            self.assertEqual(part.read_bytes(), b"tool")
+            with patch.object(bundle.time, "sleep"), \
+                    patch.object(bundle, "urlopen", side_effect=reset) as opened:
+                with self.assertRaises(ConnectionResetError):
+                    bundle.download("https://example.org/tool", part)
+                self.assertEqual(opened.call_count, 3)
 
     def test_offer_and_licences_match_staged_sources(self):
         with tempfile.TemporaryDirectory() as tmp:

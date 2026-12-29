@@ -91,6 +91,8 @@ class DoctorTest {
 
     @Test fun shortenOnlyInsideHome() {
         assertEquals("~", DoctorFormatter.shorten(home, home))
-        assertEquals("/usr/bin/x", DoctorFormatter.shorten(Path.of("/usr/bin/x"), home))
+        // Absolute includes a drive letter on Windows.
+        val outside = Path.of("/usr/bin/x").toAbsolutePath()
+        assertEquals(outside.toString(), DoctorFormatter.shorten(outside, home))
     }
 }
