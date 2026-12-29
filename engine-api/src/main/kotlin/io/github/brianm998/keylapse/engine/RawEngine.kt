@@ -36,12 +36,28 @@ sealed interface FrameResult {
 }
 
 /**
+ * How an engine's Boost (maximum vibrance and saturation) is approximated on a picture, for live sliders only.
+ * [saturation] is the extra chroma factor for every colour (0 leaves it as it is, 1 doubles it); [vibrance] is an
+ * extra factor that acts more on weakly coloured pixels: a grey-ish pixel gets the full [vibrance], a fully
+ * saturated one gets none. Greys stay grey under both. The values are fitted per engine, see docs/results/controls.md.
+ */
+data class BoostModel(val saturation: Double, val vibrance: Double) {
+    init { require(saturation >= 0.0 && vibrance >= 0.0) { "boost strengths cannot be negative" } }
+}
+
+/**
  * A fast, rough model of what a change of settings does to a rendered preview, for live sliders.
  * It only describes the change as per-channel gains on linear RGB; the app applies them to the last real preview.
  */
 interface ApproximatePreview {
     /** True when a change of the control with engine key [key] can be approximated. */
     fun approximates(key: String): Boolean
+
+    /**
+     * How Boost looks on the engine's normal picture; null when the engine has no such model, and the
+     * live picture is then made as before. Never used for the cache, deflicker or finals.
+     */
+    fun boostModel(): BoostModel? = null
 
     /**
      * Linear RGB gains (red, green, blue) that turn a picture rendered with [rendered] into
@@ -68,10 +84,13 @@ class LinearGainApproximation(
     private val defaults: Map<String, Double>,
     private val exposureGain: Double,
     private val tintGain: (rendered: Double, current: Double) -> Double,
+    private val boost: BoostModel? = null,
 ) : ApproximatePreview {
     private val keys = setOf(exposureKey, temperatureKey, tintKey)
 
     override fun approximates(key: String) = key in keys
+
+    override fun boostModel(): BoostModel? = boost
 
     private fun value(settings: Map<String, SettingValue>, key: String): Double =
         (settings[key] as? SettingValue.Numeric)?.value ?: defaults.getValue(key)
