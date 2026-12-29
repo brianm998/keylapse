@@ -10,7 +10,6 @@ import io.github.brianm998.keylapse.app.thumbs.*
 import io.github.brianm998.keylapse.app.ui.grid.FrameGrid
 import androidx.compose.ui.Alignment
 import io.github.brianm998.keylapse.engine.ControlSpec
-import io.github.brianm998.keylapse.app.ui.keyframes.KeyframesView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,15 +51,6 @@ internal val views = mapOf(
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Background),
                         contentAlignment = Alignment.Center) { Label(caption) }
                 }
-            }
-        }
-    },
-    ViewMode.KEYFRAMES to object : CentralView {
-        override val title = "Keyframes"
-        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
-            if (browser != null) KeyframesView(browser, controls)
-            else Box(Modifier.fillMaxSize().background(KeylapseColors.Graph), contentAlignment = Alignment.Center) {
-                Label("No project open")
             }
         }
     },
