@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.render
 
+import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -91,6 +92,23 @@ class ResumeRenderTest {
         val events = render(out, restart = true).toList()
         assertEquals(RenderEvent.Complete(out), events.last())
         assertTrue(events.none { it is RenderEvent.Resumed })
+    }
+
+    /** An export stopped before two controls were added has frame settings with two entries fewer: it is refused, never mixed. */
+    @Test fun anExportFromBeforeNewControlsWereAddedIsRefusedNotMixed() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        val wider = ChunkPlan(
+            ResumeFixtures.plan(source).jobs.map { it.copy(settings = it.settings + mapOf("vibrance" to SettingValue.Numeric(0.0), "saturation" to SettingValue.Numeric(0.0))) },
+            40, 30,
+        )
+        val events = render(out, plan = wider).toList()
+        val why = assertIs<RenderEvent.ResumeRefused>(events.last()).differences.joinToString()
+        assertTrue("settings" in why, why)
+        assertTrue(events.none { it is RenderEvent.Resumed })
+        // The earlier chunks are untouched until the owner chooses to start again.
+        assertIs<RenderJournal.Read.Found>(RenderJournal.read(journal))
+        assertEquals(RenderEvent.Complete(out), render(out, plan = wider, restart = true).toList().last())
     }
 
     @Test fun refusesWhenTheExportSettingsDiffer() = runBlocking {

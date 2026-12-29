@@ -133,6 +133,66 @@ class CurvesTest {
     }
 
     @Test
+    fun filteredCurvesLineUpWithTheFilteredThumbnailsAndClickChoosesThem() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        val keys = (1..2000 step 100).toList()
+        app.open(dir.resolve("t.keylapse"), project(2000, *keys.map { it to 3000.0 + it }.toTypedArray()))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.KEYFRAMES)
+        val stripHeight = 100.dp
+        val state = LazyListState()
+        val scene = ImageComposeScene(900, 400, Density(1f)) {
+            KeylapseTheme {
+                val browser = rememberBrowser(app)!!
+                Column(Modifier.focusRequester(browser.focus).focusable()) {
+                    CurvesStrip(app, state, stripHeight, 120.dp, emptyMap(), null, listOf(spec))
+                    ThumbnailStrip(browser, stripHeight, state)
+                }
+            }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            state.dispatchRawDelta(500f)
+            repeat(3) { scene.render().close() }
+            val pitch = stripPitch(stripHeight).value.toInt()
+            val shown = io.github.brianm998.keylapse.app.ui.strip.ShownFrames.of(keys, 2000)
+            val axis = FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset, pitch, shown)
+            assertTrue(state.layoutInfo.visibleItemsInfo.size > 2)
+            for (item in state.layoutInfo.visibleItemsInfo) {
+                assertEquals(item.offset + pitch / 2f, axis.center(keys[item.index]), 0.01f)
+            }
+            val target = keys[state.layoutInfo.visibleItemsInfo[2].index]
+            val at = Offset(axis.center(target), 90f)
+            scene.sendPointerEvent(PointerEventType.Press, at)
+            scene.sendPointerEvent(PointerEventType.Release, at)
+            repeat(4) { scene.render().close() }
+            assertEquals(target, app.currentFrame.value)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun curvesDrawWithNoKeyframesInTheFilter() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        app.open(dir.resolve("t.keylapse"), project(20))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.KEYFRAMES)
+        val scene = ImageComposeScene(900, 300, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 200.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            scene.sendPointerEvent(PointerEventType.Press, Offset(100f, 150f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(100f, 150f))
+            repeat(2) { scene.render().close() }
+            assertEquals(1, app.currentFrame.value)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun drawsTwoThousandFramesQuickly() = runTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")

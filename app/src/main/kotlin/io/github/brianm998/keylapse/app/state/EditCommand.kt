@@ -10,6 +10,7 @@ import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.valueAt
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 
@@ -96,6 +97,61 @@ sealed interface EditCommand {
                 base = BaseLayer(project.base.values + (control.id to value)),
                 analysis = project.analysis?.copy(state = DeflickerState.STALE),
             )
+        }
+    }
+
+    enum class SuggestMode { ADD, REPLACE }
+
+    /**
+     * Applies suggested keyframe frames to the chosen controls as one undo step. Values come from the
+     * project before the edit (the curve, or the base value without keyframes; no deflicker offsets).
+     * ADD keeps all existing keyframes; REPLACE drops them and samples the old curve at [frames].
+     */
+    data class ApplySuggestedKeyframes(
+        val controls: List<ControlKey>,
+        val frames: List<Int>,
+        val mode: SuggestMode,
+    ) : EditCommand {
+        private val count get() = frames.distinct().size
+        override val name
+            get() = when (mode) {
+                SuggestMode.ADD -> "Add $count suggested keyframes"
+                SuggestMode.REPLACE -> "Replace keyframes with $count suggested"
+            }
+
+        override fun apply(project: Project): Project {
+            require(controls.isNotEmpty()) { "no controls were chosen for the suggested keyframes" }
+            require(frames.isNotEmpty()) { "there are no suggested frames" }
+            frames.forEach { requireFrame(project, it) }
+            val wanted = frames.distinct()
+            val chosen = controls.distinctBy { it.id }
+
+            val before = project.keyframes
+            val updated = LinkedHashMap<String, Keyframes>()
+            before.byControl.forEach { (id, kf) -> updated[id] = kf }
+            var changed = false
+            for (control in chosen) {
+                val old = before.byControl[control.id]
+                val hasCurve = old != null && old.frames.isNotEmpty()
+                fun valueAt(frame: Int): SettingValue =
+                    if (hasCurve) old!!.valueAt(frame) else project.base.valueOf(control)
+                when (mode) {
+                    SuggestMode.ADD -> {
+                        val have = old?.frames?.map { it.frame }?.toSet() ?: emptySet()
+                        val fresh = wanted.filter { it !in have }
+                        if (fresh.isEmpty()) continue
+                        updated[control.id] =
+                            Keyframes(old?.control ?: control, (old?.frames ?: emptyList()) + fresh.map { Keyframe(it, valueAt(it)) })
+                        changed = true
+                    }
+                    SuggestMode.REPLACE -> {
+                        updated[control.id] = Keyframes(old?.control ?: control, wanted.map { Keyframe(it, valueAt(it)) })
+                        changed = true
+                    }
+                }
+            }
+            if (!changed) return project
+            return project.withKeyframes(KeyframeLayer(updated.values.toList()))
         }
     }
 

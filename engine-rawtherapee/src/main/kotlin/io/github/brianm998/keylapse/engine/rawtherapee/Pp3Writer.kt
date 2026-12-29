@@ -30,6 +30,7 @@ internal object Pp3Writer {
         val bySection = RawTherapeeControls.entries.map { it.spec }
             .filter { it.key in RawTherapeeControls.fields && settings.containsKey(it.key) }
             .groupBy { RawTherapeeControls.fields.getValue(it.key).section }
+            .toList().sortedBy { it.first != "Exposure" }.toMap() // its fields belong right under [Exposure], whatever the list order
         for ((section, specs) in bySection) {
             if (section != "Exposure") {
                 appendLine("[$section]")

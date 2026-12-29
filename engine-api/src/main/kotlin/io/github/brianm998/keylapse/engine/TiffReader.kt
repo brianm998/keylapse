@@ -118,18 +118,29 @@ object TiffReader {
      * Streams the samples of an uncompressed, chunky, 16-bit TIFF in file order, up to [chunkSamples] at a time.
      * [consumer] gets a buffer (reused between calls) and how many leading values of it are valid, as 0..65535.
      */
-    fun streamSamples16(path: Path, chunkSamples: Int = 65536, consumer: (IntArray, Int) -> Unit): TiffInfo {
+    fun streamSamples16(path: Path, chunkSamples: Int = 65536, consumer: (IntArray, Int) -> Unit): TiffInfo =
+        stream(path, 16, chunkSamples, consumer)
+
+    /**
+     * The same for an uncompressed, chunky, 8-bit TIFF; values are 0..255. It exists for checks that compare
+     * renders of the 8-bit route (the slider check). It never stands in for [streamSamples16] in a bit-depth check.
+     */
+    fun streamSamples8(path: Path, chunkSamples: Int = 65536, consumer: (IntArray, Int) -> Unit): TiffInfo =
+        stream(path, 8, chunkSamples, consumer)
+
+    private fun stream(path: Path, bits: Int, chunkSamples: Int, consumer: (IntArray, Int) -> Unit): TiffInfo {
         require(chunkSamples > 0) { "chunkSamples must be positive" }
+        val unit = bits / 8
         FileChannel.open(path, StandardOpenOption.READ).use { ch ->
             val info = readInfo(ch)
-            if (info.bitsPerSample != 16) throw ImageFormatException("not 16-bit: ${info.bitsPerSample} bits per sample")
+            if (info.bitsPerSample != bits) throw ImageFormatException("not $bits-bit: ${info.bitsPerSample} bits per sample")
             if (info.compression != 1) throw ImageFormatException("compressed TIFFs are not supported (compression ${info.compression})")
             if (info.planar) throw ImageFormatException("planar TIFFs are not supported")
             val order = if (info.bigEndian) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN
-            val rowBytes = info.width.toLong() * info.channels * 2
+            val rowBytes = info.width.toLong() * info.channels * unit
             var rowsLeft = info.height.toLong()
             val out = IntArray(chunkSamples)
-            val buf = ByteBuffer.allocate(chunkSamples * 2).order(order)
+            val buf = ByteBuffer.allocate(chunkSamples * unit).order(order)
             for (s in info.stripOffsets.indices) {
                 val rows = minOf(info.rowsPerStrip.toLong(), rowsLeft)
                 val need = rows * rowBytes
@@ -144,8 +155,9 @@ object TiffReader {
                         if (ch.read(buf, pos + buf.position()) < 0) throw ImageFormatException("truncated while reading samples")
                     }
                     buf.flip()
-                    val count = n / 2
-                    for (i in 0 until count) out[i] = buf.getShort(i * 2).toInt() and 0xFFFF
+                    val count = n / unit
+                    if (unit == 2) for (i in 0 until count) out[i] = buf.getShort(i * 2).toInt() and 0xFFFF
+                    else for (i in 0 until count) out[i] = buf.get(i).toInt() and 0xFF
                     consumer(out, count)
                     pos += n
                     remaining -= n

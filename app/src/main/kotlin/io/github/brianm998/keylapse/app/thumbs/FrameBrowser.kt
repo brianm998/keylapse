@@ -15,6 +15,10 @@ import io.github.brianm998.keylapse.app.state.Selection
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.FrameFilter
+import io.github.brianm998.keylapse.app.state.keyframeFrames
+import io.github.brianm998.keylapse.app.ui.strip.ShownFrames
+import androidx.compose.material3.Button
 import io.github.brianm998.keylapse.core.FrameInfo
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.app.state.OpenSequence
@@ -34,10 +38,14 @@ internal class FrameBrowser(
     currentState: State<Int>,
     selectionState: State<Selection>,
     keyframeState: State<Set<Int>>,
+    shownState: State<ShownFrames>,
 ) {
     val current by currentState
     val selection by selectionState
     val keyframes by keyframeState
+
+    /** The frames the filmstrip and the grid list. Backed by state, so views follow the filter and the keyframes. */
+    val shown by shownState
     val count = sequence.frameCount
     val cache = ThumbnailCache()
     val focus = FocusRequester()
@@ -56,19 +64,44 @@ internal class FrameBrowser(
 
     fun navigate(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown || event.isAltPressed) return false
+        return move(event.key, event.isShiftPressed, event.isCtrlPressed || event.isMetaPressed)
+    }
+
+    /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
+    fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
+        val shown = shown
         val current = app.currentFrame.value
-        val target = when (event.key) {
-            Key.DirectionLeft -> current - 1
-            Key.DirectionRight -> current + 1
-            Key.DirectionUp -> current - columns
-            Key.DirectionDown -> current + columns
-            Key.MoveHome -> 1
-            Key.MoveEnd -> count
+        val last = shown.size - 1
+        val at = shown.positionOf(current)
+        // A hidden current frame steps to the nearest shown frame on the side asked for.
+        val before = shown.lowerBound(current) - 1
+        val nearest = shown.nearestPosition(current)
+        val position = when (key) {
+            Key.DirectionLeft -> if (at >= 0) at - 1 else before
+            Key.DirectionRight -> if (at >= 0) at + 1 else before + 1
+            Key.DirectionUp -> (if (at >= 0) at else nearest) - columns
+            Key.DirectionDown -> (if (at >= 0) at else nearest) + columns
+            Key.MoveHome -> 0
+            Key.MoveEnd -> last
             else -> return false
         }
-        app.selectFrame(target, event.isShiftPressed, event.isCtrlPressed || event.isMetaPressed)
+        if (last < 0) return true
+        app.selectFrame(shown.frameAt(position.coerceIn(0, last)), shift, toggle)
         return true
     }
+}
+
+/** The frames shown by the current filter. The same list drives the filmstrip, the grid and the curves. */
+@Composable
+internal fun rememberShown(app: AppState): State<ShownFrames> {
+    val sequence = app.sequence.collectAsState().value
+    val filter = app.frameFilter.collectAsState().value
+    val keys = sequence?.project?.keyframes
+    val count = sequence?.frameCount ?: 0
+    val sorted = remember(keys) { keys?.let { keyframeFrames(it) }.orEmpty() }
+    return rememberUpdatedState(remember(sorted, filter, count) {
+        if (filter == FrameFilter.ALL) ShownFrames.all(count) else ShownFrames.of(sorted, count)
+    })
 }
 
 @Composable
@@ -82,11 +115,10 @@ internal fun rememberBrowser(
     val current = app.currentFrame.collectAsState()
     val selection = app.selection.collectAsState()
     val keys = sequence.project.keyframes
-    val keyframes = rememberUpdatedState(remember(keys) {
-        keys.byControl.values.flatMap { track -> track.frames.map { it.frame } }.toSet()
-    })
+    val keyframes = rememberUpdatedState(remember(keys) { keyframeFrames(keys).toSet() })
+    val shown = rememberShown(app)
     val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue) {
-        FrameBrowser(app, sequence, queue, metadata, current, selection, keyframes)
+        FrameBrowser(app, sequence, queue, metadata, current, selection, keyframes, shown)
     }
     LaunchedEffect(browser) {
         browser.focus.requestFocus()
@@ -141,4 +173,14 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
 @Composable
 private fun Mark(symbol: String, color: Color) {
     Text(symbol, color = color, maxLines = 1, modifier = Modifier.padding(start = 3.dp))
+}
+
+/** What the filmstrip and the grid say when the keyframe filter is on and nothing has a keyframe. */
+@Composable
+internal fun NoKeyframes(browser: FrameBrowser, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Label("No keyframes yet", dim = false)
+        Spacer(Modifier.height(6.dp))
+        Button({ browser.app.setFrameFilter(FrameFilter.ALL); browser.focus.requestFocus() }) { Text("Show all frames") }
+    }
 }
