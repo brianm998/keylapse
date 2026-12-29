@@ -7,8 +7,16 @@ import io.github.brianm998.keylapse.app.state.ViewMode
 
 class Shortcut(val menu: String, val label: String, val keys: KeyShortcut, val invoke: () -> Unit)
 
+/** Command on macOS (`meta`), Ctrl elsewhere. */
+fun chord(meta: Boolean, key: Key, shift: Boolean = false) =
+    KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift)
+
+/** File > Open Folder…; the File menu is built by hand in Main.kt. */
+fun openFolderShortcut(meta: Boolean) = chord(meta, Key.O)
+
 fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortcut> {
-    fun chord(key: Key, shift: Boolean = false, alt: Boolean = false) = KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift, alt = alt)
+    fun chord(key: Key, shift: Boolean = false, alt: Boolean = false) =
+        KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift, alt = alt)
     return listOf(
         Shortcut("Edit", "Undo", chord(Key.Z)) { app.undo() },
         Shortcut("Edit", "Redo", chord(Key.Z, shift = true)) { app.redo() },
