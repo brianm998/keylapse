@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.video
 
+import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.process.JobLog
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -204,6 +205,49 @@ class FfmpegEncodeTest {
             // 16-bit still passes with the flag; anything else is still refused.
             val sixteen = makeTiffs("e16", 2, "rgb48le")
             assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, eightBitFinals = true))
+        }
+    }
+
+    /** [n] real TIFFs written by TiffWriter in the given byte order, with the same samples either way. */
+    private fun writeTiffs(sub: String, n: Int, bigEndian: Boolean): ImageSequence {
+        val d = Files.createDirectories(dir.resolve(sub))
+        val samples = IntArray(w * h * 3) { i ->
+            val x = (i / 3) % w
+            when (i % 3) {
+                0 -> x * 32
+                1 -> (x * 17) % 65536
+                else -> 65535 - x * 32
+            }
+        }
+        for (i in 1..n) TiffWriter.write16(d.resolve("f%03d.tif".format(i)), w, h, 3, samples, bigEndian)
+        return ImageSequence(d, "f%03d.tif", 1, n)
+    }
+
+    private fun decodeAll(file: Path): ByteArray {
+        val raw = dir.resolve(file.fileName.toString() + ".raw")
+        ff("-i", file.toString(), "-f", "rawvideo", raw.toString())
+        return Files.readAllBytes(raw)
+    }
+
+    @Test
+    fun `big-endian 16-bit TIFFs encode to the same frames as little-endian ones`() = runBlocking {
+        need()
+        val little = writeTiffs("le", 2, bigEndian = false)
+        val big = writeTiffs("be", 2, bigEndian = true)
+        val prober = Prober(ffprobe)
+        log("probe").use {
+            assertEquals("rgb48le", prober.probe(little.first, false, it)?.pixelFormat)
+            assertEquals("rgb48be", prober.probe(big.first, false, it)?.pixelFormat)
+        }
+        for (profile in listOf(VideoProfile.PRORES_422_HQ, VideoProfile.PRORES_4444)) {
+            val encoder = SegmentEncoder(ffmpeg, ffprobe, profile)
+            val a = dir.resolve("${profile.id}-le.mov")
+            val b = dir.resolve("${profile.id}-be.mov")
+            log(profile.id).use { l ->
+                assertIs<VideoOutcome.Done>(encoder.encode(little, rate, w, h, a, l))
+                assertIs<VideoOutcome.Done>(encoder.encode(big, rate, w, h, b, l))
+            }
+            assertTrue(decodeAll(a).contentEquals(decodeAll(b)), "${profile.id} frames differ")
         }
     }
 

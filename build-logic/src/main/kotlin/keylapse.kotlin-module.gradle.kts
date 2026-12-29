@@ -52,7 +52,7 @@ val allowed: Map<String, Set<String>> = mapOf(
     "engine-rawtherapee" to setOf("engine-api", "process"),
     "engine-adobe" to setOf("engine-api", "process"),
     "verify" to setOf("engine-api"),
-    "video" to setOf("process"),
+    "video" to setOf("process", "engine-api"),  // engine-api only for its test fixtures (TiffWriter)
     "render" to setOf("engine-api", "process", "video"),
     "transfer" to setOf("core", "metadata", "process"),
     "cli" to setOf(

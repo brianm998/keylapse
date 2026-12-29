@@ -326,7 +326,7 @@ ffmpeg -framerate 24 -start_number 0 -i f%03d.tif -frames:v 25 \
 ```
 
 - 12-bit master: `format=yuv444p12le`, `-profile:v 4`. 10-bit HEVC: `format=yuv420p10le`, `-c:v libx265`, encoded once from a ProRes 4444 master.
-- FFmpeg must read the TIFFs as `rgb48le`; `rgb24` means depth was lost. Always give an explicit `format=`.
+- FFmpeg must read the TIFFs as 16-bit RGB: `rgb48le` or `rgb48be` (Photoshop on macOS writes big-endian; byte order does not change depth). `rgb24` means depth was lost. Always give an explicit `format=`.
 - Dimensions must be even for 4:2:0. Crop or scale before `format`.
 - The TIFFs use the sRGB curve and the video is tagged Rec. 709, which can shift apparent contrast slightly.
 - Hardware encoders (`prores_videotoolbox`, `hevc_videotoolbox`) **[TESTED]** on the default arm64 Mac, macOS 27.2, FFmpeg 9.1. See the [comparison](results/hardware-encoders.md) (`VID-3`).
