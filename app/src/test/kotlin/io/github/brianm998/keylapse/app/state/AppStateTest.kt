@@ -307,6 +307,35 @@ class AppStateTest {
     }
 
     @Test
+    fun `boost is a view setting outside history and project, off on open and close, paused by playback`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        val history = r.state.history.value
+        val project = r.project
+        r.state.setBoost(true)
+        assertTrue(r.state.boost.value)
+        assertSame(history, r.state.history.value)
+        assertSame(project, r.project)
+        assertTrue(boostShown(true, PlaybackState.STOPPED))
+        assertEquals(false, boostShown(true, PlaybackState.PLAYING))
+        r.state.setPlayback(PlaybackState.PLAYING)
+        assertTrue(r.state.boost.value)
+        r.state.open(file, newProject())
+        assertEquals(false, r.state.boost.value)
+        r.state.toggleBoost()
+        r.state.closeSequence()
+        assertEquals(false, r.state.boost.value)
+        r.state.setBoostBlocked("no vibrance")
+        r.state.setBoost(true)
+        assertEquals(false, r.state.boost.value)
+        r.state.setBoostBlocked(null)
+        r.state.toggleBoost()
+        assertTrue(r.state.boost.value)
+        r.state.setBoostBlocked("lost")
+        assertEquals(false, r.state.boost.value)
+    }
+
+    @Test
     fun `view changes keep frame and selection`() = runTest {
         val r = Rig(this)
         r.state.chooseFrame(42)

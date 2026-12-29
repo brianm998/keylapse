@@ -99,6 +99,8 @@ internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: 
         }
         if (caption != null) Box(Modifier.align(Alignment.TopStart).padding(6.dp)
             .background(KeylapseColors.Canvas).padding(5.dp)) { Label(caption, false) }
+        if (picture.boost != null) Text(picture.boost, color = KeylapseColors.Text, fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(KeylapseColors.Panel).padding(6.dp))
         if (picture.mark != null) Text(picture.mark, color = KeylapseColors.Text, fontSize = 13.sp,
             modifier = Modifier.align(Alignment.BottomCenter).padding(6.dp).background(KeylapseColors.Panel).padding(6.dp))
     }

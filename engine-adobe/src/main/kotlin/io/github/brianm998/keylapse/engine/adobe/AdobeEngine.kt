@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.engine.adobe
 
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ApproximatePreview
+import io.github.brianm998.keylapse.engine.BoostControls
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.LinearGainApproximation
 import io.github.brianm998.keylapse.engine.FrameJob
@@ -55,6 +56,8 @@ class AdobeEngine(
     override fun controls(version: String) = AdobeControls.entries.forVersion(version)
 
     /** Adobe's exposure is not linear light: it reads stronger than its EV, so the gain is higher. Tint is magenta-positive. */
+    override fun boostControls() = BoostControls("Vibrance", "Saturation")
+
     override fun approximatePreview(): ApproximatePreview = LinearGainApproximation(
         "Exposure2012", "Temperature", "Tint",
         mapOf("Exposure2012" to 0.0, "Temperature" to 5500.0, "Tint" to 0.0),

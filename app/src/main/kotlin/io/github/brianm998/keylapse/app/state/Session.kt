@@ -115,6 +115,10 @@ class Session(
 
     val isBusy: Boolean get() = job?.isActive == true
 
+    /** Returns a reason when no other folder may be opened now (a card import is running), else null. */
+    @Volatile
+    var openGuard: () -> String? = { null }
+
     /** The first frame's source file, for the engine check; null when no sequence is open or the file is not there. */
     fun sampleFile(): Path? {
         val seq = app.sequence.value ?: return null
@@ -159,6 +163,10 @@ class Session(
     fun openProject(file: Path): Job = start { openNow(file) }
 
     private fun start(body: suspend () -> Unit): Job {
+        openGuard()?.let { reason ->
+            failWith(reason)
+            return Job().also { it.complete() }
+        }
         job?.takeIf { it.isActive }?.let { return it }
         _importState.value = ImportState.Running("Starting", 0, 0)
         val started = scope.launch(ioContext) {

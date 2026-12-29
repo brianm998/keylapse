@@ -58,6 +58,8 @@ class Wiring(
     /** Where project files (the user's edits) go. Not in the cache, which the system or the user may clear. */
     val projectBase: Path,
     val toolProblems: List<ToolProblem> = emptyList(),
+    /** Where the card import dialog keeps its options (`import-options.json`). */
+    val importOptionsFile: Path = workBase.resolve("import-options.json"),
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
     /** Makes the videos. Without FFmpeg it is [NoEncoder], which fails every export with the reason. */
     val encoder: RenderEncoder = NoEncoder("FFmpeg was not found, so no video can be made."),
@@ -172,6 +174,7 @@ fun realWiring(): Wiring {
         recentFile = platform.appDirs.dataDir.resolve("recent-projects.txt"),
         projectBase = platform.appDirs.dataDir.resolve("projects"),
         toolProblems = problems,
+        importOptionsFile = platform.appDirs.dataDir.resolve("import-options.json"),
         encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
         else NoEncoder("FFmpeg was not found, so no video can be made. ${ToolHelp.whereToGet(Tool.FFMPEG, platform.os)}"),
     )

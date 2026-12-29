@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.ui.about.AboutDialog
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
@@ -55,6 +56,7 @@ fun ApplicationScope.KeylapseWindow() {
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
     val suggest = remember { SuggestController(scope, session) }
+    val imports = remember { CardImportController(scope, wiring).also { c -> session.openGuard = c::refusal } }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
@@ -73,6 +75,7 @@ fun ApplicationScope.KeylapseWindow() {
     fun quit() {
         suggest.stopForQuit()
         exports.stopForQuit()
+        imports.stopForQuit()
         app.close()
         normal.let {
             try {
@@ -91,6 +94,8 @@ fun ApplicationScope.KeylapseWindow() {
         val shell = ShellContext(
             session, folderChooser, wiring.toolProblems, exports,
             chooseExportFolder = { start -> folderChooser.choose("Choose where to save the video", startFolderOf(start)) },
+            cardImport = imports,
+            chooseImportFolder = { title, start -> folderChooser.choose(title, startFolderOf(start)) },
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
             suggest = suggest,
@@ -113,6 +118,7 @@ fun ApplicationScope.KeylapseWindow() {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
                 Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
+                Item("Import from Card…", onClick = imports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
                 Item("Quit", onClick = { if (exports.requestQuit()) quit() })
             }

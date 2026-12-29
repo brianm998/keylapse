@@ -67,6 +67,7 @@ class PreviewQueue(
     private val running = HashSet<Batch>()
     private var current: Int? = null
     private var visible: Set<Int> = emptySet()
+    private var held = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val state = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
 
@@ -126,6 +127,18 @@ class PreviewQueue(
         }
     }
 
+    /**
+     * While [hold] is true only the current frame is rendered; every other waiting frame stays waiting and
+     * is rendered once the hold ends. Work already running is not stopped.
+     */
+    fun setHold(hold: Boolean) {
+        synchronized(lock) {
+            if (held == hold) return
+            held = hold
+            changed()
+        }
+    }
+
     /** Puts failed frames back to waiting. */
     fun retryFailed() {
         synchronized(lock) {
@@ -161,7 +174,7 @@ class PreviewQueue(
         if (running.size >= maxParallel) return null
         val c = current
         val waiting = entries.entries
-            .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null }
+            .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null && (!held || rank(it.key) == 0) }
             .sortedWith(compareBy({ rank(it.key) }, { if (c == null) it.key else abs(it.key - c) }, { it.key }))
         if (waiting.isEmpty()) return null
         val user = rank(waiting.first().key) < 2

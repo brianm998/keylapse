@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.keyframeFrames
+import io.github.brianm998.keylapse.app.state.boostShown
 import io.github.brianm998.keylapse.app.ui.strip.ShownFrames
 import androidx.compose.material3.Button
 import io.github.brianm998.keylapse.core.FrameInfo
@@ -34,6 +35,10 @@ internal class FrameBrowser(
     val app: AppState,
     sequence: OpenSequence,
     val queue: PreviewQueue?,
+    /** Renders what Boost shows beside [queue], into the same cache; null when there is none. */
+    val boosted: PreviewQueue?,
+    boostState: State<Boolean>,
+    val onViewport: (Int?, Set<Int>) -> Unit,
     metadata: Map<String, FrameInfo>,
     currentState: State<Int>,
     selectionState: State<Selection>,
@@ -41,6 +46,8 @@ internal class FrameBrowser(
     shownState: State<ShownFrames>,
 ) {
     val current by currentState
+    /** Boost is on and nothing plays: tiles show boosted pictures where they are ready. */
+    val boostActive by boostState
     val selection by selectionState
     val keyframes by keyframeState
 
@@ -112,6 +119,8 @@ internal fun rememberBrowser(
     app: AppState,
     queue: PreviewQueue? = null,
     metadata: Map<String, FrameInfo> = emptyMap(),
+    boosted: PreviewQueue? = null,
+    onViewport: ((Int?, Set<Int>) -> Unit)? = null,
 ): FrameBrowser? {
     val sequence = app.sequence.collectAsState().value ?: return null
     if (sequence.frameCount == 0) return null
@@ -120,8 +129,12 @@ internal fun rememberBrowser(
     val keys = sequence.project.keyframes
     val keyframes = rememberUpdatedState(remember(keys) { keyframeFrames(keys).toSet() })
     val shown = rememberShown(app)
-    val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue) {
-        FrameBrowser(app, sequence, queue, metadata, current, selection, keyframes, shown)
+    val boost = app.boost.collectAsState()
+    val playback = app.playback.collectAsState()
+    val boostActive = rememberUpdatedState(boostShown(boost.value, playback.value))
+    val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue, boosted) {
+        FrameBrowser(app, sequence, queue, boosted, boostActive, onViewport ?: { c, v -> if (queue != null) queue.setViewport(c, v) },
+            metadata, current, selection, keyframes, shown)
     }
     LaunchedEffect(browser) {
         browser.focus.requestFocus()
@@ -130,9 +143,9 @@ internal fun rememberBrowser(
         withContext(Dispatchers.IO) {
             try {
                 snapshotFlow { current.value to (browser.strip + browser.grid + browser.extra) }
-                    .conflate().collect { (frame, visible) -> queue.setViewport(frame, visible) }
+                    .conflate().collect { (frame, visible) -> browser.onViewport(frame, visible) }
             } finally {
-                queue.setViewport(null, emptySet())
+                browser.onViewport(null, emptySet())
             }
         }
     }
@@ -144,7 +157,12 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
     val status = key(queue, frame) {
         queue?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value }
     }
-    val ready = status as? PreviewStatus.Ready
+    // A boosted picture replaces the normal one only once it is ready; until then the normal one stays.
+    val boostStatus = key(boosted, frame, boostActive) {
+        if (boostActive) boosted?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value } else null
+    }
+    val boostReady = boostStatus as? PreviewStatus.Ready
+    val ready = boostReady ?: status as? PreviewStatus.Ready
     val picture = key(ready) {
         produceState<ImageBitmap?>(null) {
             if (ready != null) value = cache.load(ready.file)
@@ -164,6 +182,7 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
             Label(frame.toString(), dim = !selected && frame != current)
             if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
             if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
+            if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
             when (status) {
                 PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
                 is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)

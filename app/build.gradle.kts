@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":verify"))
     implementation(project(":video"))
     implementation(project(":render"))
+    implementation(project(":transfer"))
 
     implementation(libs.coroutines.core)
     implementation(libs.serialization.json)
