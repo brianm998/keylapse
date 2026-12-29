@@ -27,6 +27,12 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     var before by mutableStateOf(false)
     var statuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
     var failure by mutableStateOf<String?>(null)
+    /** Statuses of the boosted pictures; negative slots are the base versions, as in [statuses]. */
+    var boostStatuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
+    /** Boost is on and nothing plays: boosted pictures are shown where they are ready. */
+    var boostActive by mutableStateOf(false)
+    /** Boost is on but playback shows the normal pictures. */
+    var boostPaused by mutableStateOf(false)
     /** The live picture of the latest drag; read it only while [dragFrame] is not 0. */
     var live by mutableStateOf<LivePreview?>(null)
         private set
@@ -45,7 +51,10 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun beginDrag() {
         val project = app.sequence.value?.project ?: return
         val frame = app.currentFrame.value
-        val preview = LivePreview(scope, approximation, render = { error("Real renders come from the preview queue") })
+        // In Boost the estimate starts from the normal picture and boosts it itself; the real boosted
+        // render arrives from the queue when the slider rests.
+        val boost = if (boostActive) approximation?.boostModel() else null
+        val preview = LivePreview(scope, approximation, boost = boost, render = { error("Real renders come from the preview queue") })
         val settings = PreviewJobs(project, controls).job(frame).settings
         val mine = ++generation
         live = preview
@@ -108,7 +117,19 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         return Picture(bitmap, frame.mark.text)
     }
 
-    fun picture(slot: Int) = failure?.let { Picture(null, it) } ?: ring.picture(slot, statuses[slot])
+    /** A boosted picture only once it is ready and loaded; until then the normal one stays, with its usual mark. */
+    fun picture(slot: Int): Picture {
+        failure?.let { return Picture(null, it) }
+        if (boostActive) {
+            val status = boostStatuses[slot]
+            if (status is PreviewStatus.Ready) {
+                val boosted = ring.picture(boostSlot(slot), status)
+                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL)
+            }
+        }
+        val normal = ring.picture(slot, statuses[slot])
+        return if (boostPaused) normal.copy(boost = BOOST_PAUSED_LABEL) else normal
+    }
 }
 
 @Composable
@@ -122,6 +143,8 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
         val viewer = rememberCoroutineScope().let { scope -> remember { Viewer(app, seq.frameCount, scope) } }
         val current by app.currentFrame.collectAsState()
         val playback by app.playback.collectAsState()
+        val boost by app.boost.collectAsState()
+        val boostOn = boostShown(boost, playback)
         val player = viewer.player
         val ref = if (mode != ViewMode.COMPARE) null else if (viewer.before) -current else viewer.reference
         val ahead = (1..6).mapNotNull {
@@ -130,7 +153,11 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
         }
         val projects = remember { MutableStateFlow(p) }
         val viewport = remember { MutableStateFlow(Viewport(current, ref, ahead)) }
+        val boosting = remember { MutableStateFlow(false) }
         SideEffect {
+            boosting.value = boostOn
+            viewer.boostActive = boostOn
+            viewer.boostPaused = boost && !boostOn
             projects.value = p
             viewport.value = Viewport(current, ref, ahead)
         }
@@ -140,7 +167,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
                     watchPreviews(projects, viewport, session.wiring::desktopPreviews, { approximation, specs ->
                         viewer.approximation = approximation
                         viewer.controls = specs
-                    }) { viewer.statuses = it; viewer.settle() }
+                    }, boosting, { viewer.boostStatuses = it }) { viewer.statuses = it; viewer.settle() }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -150,8 +177,12 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
         LaunchedEffect(current) { viewer.settle() }
-        LaunchedEffect(current, ref, ahead, viewer.statuses) {
-            viewer.ring.request((listOfNotNull(current, ref) + ahead).associateWith { viewer.statuses[it] })
+        LaunchedEffect(current, ref, ahead, viewer.statuses, viewer.boostStatuses, boostOn) {
+            val window = LinkedHashMap<Int, PreviewStatus?>()
+            // Boosted pictures first: the ring keeps the earlier slots when it has to evict.
+            if (boostOn) for (slot in listOfNotNull(current, ref)) window[boostSlot(slot)] = viewer.boostStatuses[slot]
+            for (slot in listOfNotNull(current, ref) + ahead) window[slot] = viewer.statuses[slot]
+            viewer.ring.request(window)
         }
         LaunchedEffect(playback, mode) {
             if (mode != ViewMode.FRAME) player.pause()

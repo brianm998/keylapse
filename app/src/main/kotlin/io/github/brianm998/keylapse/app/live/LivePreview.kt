@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.app.live
 
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ApproximatePreview
+import io.github.brianm998.keylapse.engine.BoostModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,9 +30,14 @@ internal class LivePreview(
     private val scope: CoroutineScope,
     private val approximation: ApproximatePreview?,
     /** Applies gains to a picture; the GPU shader draws it on screen, the CPU one is the default. */
-    private val apply: (Argb, FloatArray) -> Argb = CpuApproximation::apply,
+    private val apply: (Argb, FloatArray, BoostModel?) -> Argb = CpuApproximation::apply,
     /** A real render of the given settings; it is cancelled when a newer one is asked for. */
     private val render: suspend (Map<String, SettingValue>) -> Argb,
+    /**
+     * Set while Boost is on: the real pictures given to [setReal] are the normal ones, and every approximation is
+     * boosted from them (gains first, then the boost), so no unboosted picture is shown during the drag.
+     */
+    private val boost: BoostModel? = null,
     /** Called with each real picture so the caller can cache it. Never called for approximate ones. */
     private val onReal: (Argb, Map<String, SettingValue>) -> Unit = { _, _ -> },
 ) {
@@ -62,9 +68,11 @@ internal class LivePreview(
         if (changed.isEmpty()) {
             state.value = LiveFrame(base, LiveMark.REAL)
         } else if (approximation != null && changed.all(approximation::approximates)) {
-            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings)), LiveMark.APPROXIMATE)
+            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings), boost), LiveMark.APPROXIMATE)
         } else {
-            state.value = LiveFrame(base, LiveMark.WAITING)
+            // A control without an approximation: still boosted, with no gains, so the boost stays on screen.
+            val shown = if (boost != null) apply(base, UNIT_GAINS, boost) else base
+            state.value = LiveFrame(shown, LiveMark.WAITING)
         }
     }
 
@@ -96,5 +104,9 @@ internal class LivePreview(
         generation++
         pending?.cancel()
         pending = null
+    }
+
+    private companion object {
+        val UNIT_GAINS = floatArrayOf(1f, 1f, 1f)
     }
 }

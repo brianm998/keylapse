@@ -74,7 +74,8 @@ class RawTherapeeEngineTest {
 
     @Test fun onlyProvenControlsAreExposedButCandidatesAreWritten() {
         val shown = engine().controls("5.13").map { it.key }
-        assertEquals(listOf("Compensation", "Temperature", "Green"), shown)
+        assertEquals(listOf("Compensation", "Temperature", "Green", "Exposure/Brightness", "Exposure/Contrast", "Vibrance/Pastels", "Exposure/Saturation", "Exposure/Black", "Shadows & Highlights/Highlights", "Shadows & Highlights/Shadows"), shown)
+        assertEquals(listOf("rt-brightness", "rt-contrast", "rt-black", "rt-highlights", "rt-shadows"), engine().controls("5.13").filter { it.group == "Tone" }.map { it.cliName })
         val candidates = engine().candidateControls("5.13").map { it.key }
         assertContains(candidates, "Exposure/Contrast")
         assertContains(candidates, "Shadows & Highlights/Shadows")
@@ -86,6 +87,19 @@ class RawTherapeeEngineTest {
         assertContains(pp3, "Enabled=true")
         assertFailsWith<IllegalArgumentException> { Pp3Writer.write("5.13", mapOf("Exposure/Contrast" to Numeric(500.0)), null) }
         assertFalse("Contrast=" in Pp3Writer.write("5.13", emptyMap(), null))
+    }
+
+    @Test fun colourControlsAreGroupedAndWrittenInTheirSections() {
+        val specs = engine().controls("5.13")
+        val color = specs.filter { it.group == "Color" }
+        assertEquals(listOf("temperature", "tint", "rt-vibrance", "rt-saturation"), color.map { it.cliName })
+        assertEquals(null, specs.single { it.key == "Compensation" }.group)
+        assertTrue(specs.none { it.cliName == "vibrance" || it.cliName == "saturation" })
+        val pp3 = Pp3Writer.write("5.13", mapOf("Vibrance/Pastels" to Numeric(30.0), "Exposure/Saturation" to Numeric(-45.0)), null).lines()
+        // Saturation belongs to [Exposure] even though the Vibrance section is listed first.
+        assertTrue(pp3.indexOf("Saturation=-45") in pp3.indexOf("[Exposure]")..pp3.indexOf("[Vibrance]"), pp3.toString())
+        assertTrue(pp3.indexOf("Pastels=30") > pp3.indexOf("[Vibrance]"))
+        assertContains(pp3, "Enabled=true")
     }
 
     @Test fun batchesAndPartialFailures() = runBlocking {

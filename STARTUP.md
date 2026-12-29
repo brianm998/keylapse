@@ -94,7 +94,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
 
 ```
 +--------------------------------------------------------------+
-| Sequence name       Frame | Grid | Compare            Export |
+| Sequence name       Frame | Grid | Compare | Keyframes   Export |
 +------------+------------------------------------+------------+
 | LEFT       |                                    | RIGHT      |
 | Sequence   |                                    | Histogram  |
@@ -112,8 +112,10 @@ The photo is the centre of the app. The layout follows the general arrangement o
   - **Frame:** a single frame, fitted or zoomed. Playback happens here.
   - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several.
   - **Compare:** two frames, or before and after, side by side.
+  - **Keyframes** (Command/Ctrl+4): the keyframed frames fitted in the window together, as large as possible without scrolling (it scrolls only below a minimum photo size), each with its temperature and tint and a mark for which are keyframed. A switch, **White balance | All keyframes** (not saved), chooses between frames with a temperature or tint keyframe and every keyframe. It uses the filter's shared keyframe helpers but is independent of the filter. A click makes the frame current, a double-click opens it in Frame, and the arrow keys, Home and End move between the shown photos. It follows Boost. **[DESIGN]**, covered by unit and offscreen tests, not yet tried by hand.
   - Views share one interface, so another can be added without changing the panels or the strip.
-- **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence.
+- **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence. It shows the whole sequence unless the keyframe filter is on (the switch on the playback bar, or View > Show only keyframes with Command/Ctrl+K); the grid and the curves follow the same filter. **[DESIGN]**, with the behaviour covered by unit tests, not yet tried by hand.
+- **Boost:** a view-only switch (the Boost button on the playback bar, or View > Boost with Command/Ctrl+B) that shows photos with Vibrance and Saturation at the engine's maximum, so colour casts are easy to see while setting temperature and tint. The sliders keep the real values, a "Boost" label marks boosted pictures, playback shows normal pictures, and it never reaches the project file, undo history, curves, deflicker or exports. **[DESIGN]**, with the rendering covered by unit tests with the fake engine, not yet tried by hand.
 - **Curves:** a strip above the thumbnails, on the same frame axis, showing exposure, luminance and settings over time. It never covers the photo.
 - **Left panel, for getting around:** sequence details, engine and its final bit depth, the keyframe list (click to jump), and history.
 - **Right panel, for changing things:** histogram, then sliders in collapsible groups built from the engine's controls. Each slider shows whether the current frame is a keyframe, and has previous and next keyframe buttons. Deflicker joins in Milestone 4.
@@ -122,6 +124,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
 - There is one workspace, with no separate modes for browsing and editing. Metadata is available in the left panel, not as the main view.
 - A neutral dark grey theme, so colours can be judged. Common actions have keyboard shortcuts.
 - Similar layout only: don't copy Adobe's icons, artwork, wording or name.
+- **Suggest Keyframes [DESIGN]:** a dialog drawn inside the window, like Export. It opens after a new folder is imported (not when a saved project is reopened) and on demand from **Edit → Suggest Keyframes…** and a button in the left panel's Keyframes section, both only with a sequence open. It shows progress, then the number of frames measured and keyframes suggested, and the suggested frames as thumbnails with their frame numbers. Controls: Maximum (empty means no limit, otherwise 2 or more), Sensitivity (fewer to more), and which sliders get keyframes, taken from the engine's controls (Exposure, Temperature and Tint ticked by default). When the project already has keyframes it also asks Add to them (the default) or Replace them; Replace affects only the ticked sliders and keeps the look roughly, but loses detail between the new keyframes. **Skip** changes nothing and works at any time, including while measuring; **Add keyframes** is one undo step. Changing Maximum or Sensitivity plans again from the frames already measured. Camera exposure from the metadata is passed on so changes between the proposed keyframes are caught too. The starting limits were run on one real sequence with RawTherapee 5.13 and kept **[TESTED]**; see docs/results/suggested-keyframes.md. Without a usable engine (missing, another version than the project's, or the source folder gone) it suggests by length alone and says so. Closing or switching the sequence, or quitting, stops the run and drops a late result.
 - **Import from card [DESIGN]:** a dialog drawn inside the window, like Export, not a separate window. It must not look like LRTimelapse (D14).
 
 ### Settings layers

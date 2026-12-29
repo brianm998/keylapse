@@ -105,10 +105,19 @@ class Session(
     val sourceReport: StateFlow<SourceReport?> = _sourceReport
     val recent: StateFlow<List<RecentEntry>> = _recent
 
+    private val _newProjects = MutableStateFlow(0)
+
+    /** Counts the projects made by importing a new folder. It does not change when a saved project is opened. */
+    val newProjects: StateFlow<Int> = _newProjects
+
     @Volatile
     private var job: Job? = null
 
     val isBusy: Boolean get() = job?.isActive == true
+
+    /** Returns a reason when no other folder may be opened now (a card import is running), else null. */
+    @Volatile
+    var openGuard: () -> String? = { null }
 
     /** The first frame's source file, for the engine check; null when no sequence is open or the file is not there. */
     fun sampleFile(): Path? {
@@ -154,6 +163,10 @@ class Session(
     fun openProject(file: Path): Job = start { openNow(file) }
 
     private fun start(body: suspend () -> Unit): Job {
+        openGuard()?.let { reason ->
+            failWith(reason)
+            return Job().also { it.complete() }
+        }
         job?.takeIf { it.isActive }?.let { return it }
         _importState.value = ImportState.Running("Starting", 0, 0)
         val started = scope.launch(ioContext) {
@@ -182,6 +195,8 @@ class Session(
         val file = projectFile(wiring.projectBase, workName(folder))
         // Anything at either place may hold the user's edits, so it is opened or refused, never replaced.
         listOf(file, projectFile(wiring.workBase, workName(folder))).firstOrNull { Files.exists(it) }?.let { return openNow(it) }
+        // A new project replaces the open one, so the open one's edits must be on disk first.
+        requireSaved()
         val files = try {
             FolderImport.listRaws(folder)
         } catch (e: IOException) {
@@ -226,14 +241,19 @@ class Session(
         engines.refresh()
         remember(file, folder)
         _importState.value = ImportState.Finished(frames.size)
+        _newProjects.value += 1
     }
 
-    private suspend fun openNow(chosen: Path) {
-        // The chosen project may be the open one, so its latest edits must be on disk before it is read.
+    private fun requireSaved() {
         app.save()
         (app.saveStatus.value as? SaveStatus.Failed)?.let {
             throw Failure("The open project has edits that could not be saved, so nothing else was opened: ${it.message}")
         }
+    }
+
+    private suspend fun openNow(chosen: Path) {
+        // The chosen project may be the open one, so its latest edits must be on disk before it is read.
+        requireSaved()
         val file = outOfCache(chosen)
         val project = load(file)
         val folder = Path.of(project.sourceFolder)

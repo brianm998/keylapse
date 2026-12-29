@@ -21,8 +21,13 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
+import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.ExportController
+import io.github.brianm998.keylapse.app.ui.cardimport.CardImportOverlay
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.SuggestController
+import io.github.brianm998.keylapse.app.thumbs.Tile
+import io.github.brianm998.keylapse.app.ui.suggest.SuggestOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
@@ -35,6 +40,8 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import java.awt.Cursor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 // Shrink both neighbours towards their minima before temporarily folding either one.
@@ -61,10 +68,16 @@ class ShellContext(
     /** The export of the open sequence. Without it the Export button does nothing. */
     val exports: ExportController? = null,
     /** Asks where to save the video; null when cancelled. */
-    val chooseExportFolder: () -> java.nio.file.Path? = { null },
+    val chooseExportFolder: (startFolder: String) -> java.nio.file.Path? = { null },
+    /** The card import dialog; without it the import buttons do nothing. */
+    val cardImport: CardImportController? = null,
+    /** Asks for a folder with a title; null when cancelled. */
+    val chooseImportFolder: (title: String, startFolder: String) -> java.nio.file.Path? = { _, _ -> null },
     val copyToClipboard: (String) -> Unit = {},
     /** Quits the app. Called once the user has agreed to stop a running export. */
     val quit: () -> Unit = {},
+    /** The Suggest Keyframes dialog of the open sequence. Without it the menu item and button do nothing. */
+    internal val suggest: SuggestController? = null,
 )
 
 @Composable
@@ -79,15 +92,19 @@ fun Workspace(
     KeylapseTheme {
         val sequence = app?.sequence?.collectAsState()?.value
         val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
-        val queue = shell?.session?.let { rememberPreviews(it, sequence) }
-        val browser = app?.let { rememberBrowser(it, queue, metadata) }
+        val queues = shell?.session?.let { rememberPreviews(it, sequence) }
+        val queue = queues?.normal
+        val browser = app?.let { rememberBrowser(it, queue, metadata, queues?.boosted, queues?.let { q -> q::setViewport }) }
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
             .onKeyEvent(browser::navigate).focusable()
         val status = shell?.session?.engines?.status?.collectAsState()?.value
         val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
+        LaunchedEffect(app, status?.installed, status?.option) {
+            if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
+        }
         val stripState = rememberLazyListState()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
-        val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier
+        val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
         }
@@ -107,8 +124,8 @@ fun Workspace(
                         Handle(Area.LEFT, left, horizontal - right, layout, update)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
-                        if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems)
-                        else views.getValue(mode).Content(viewer, browser)
+                        if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems, shell.cardImport?.let { it::open })
+                        else views.getValue(mode).Content(viewer, browser, controls)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
@@ -130,7 +147,19 @@ fun Workspace(
                     else Spacer(Modifier.fillMaxWidth().height((strip - 6).dp).background(KeylapseColors.Panel))
                 }
             }
+            shell?.suggest?.let { suggest ->
+                val shown by suggest.state.collectAsState()
+                val frames = shown.plan?.map { it.frame }?.toSet().orEmpty()
+                DisposableEffect(browser, frames) {
+                    browser?.extra = frames
+                    onDispose { browser?.extra = emptySet() }
+                }
+                SuggestOverlay(suggest) { frame, modifier ->
+                    if (browser != null) browser.Tile(frame, modifier) else Box(modifier.background(KeylapseColors.Graph))
+                }
+            }
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
         }
     }
 }

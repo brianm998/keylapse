@@ -6,6 +6,17 @@
 #   ./scripts/real-checks.sh --photoshop     also drives Photoshop. IT APPEARS ON THE SCREEN: run it when that is fine
 #   ./scripts/real-checks.sh --refused       only the "automation refused" check. First remove the terminal's
 #                                            permission: System Settings > Privacy & Security > Automation
+#   ./scripts/real-checks.sh --sliders [--controls a,b]
+#                                            only the slider check on one raw: RawTherapee, and Adobe through DNG Converter's
+#                                            8-bit route. No Photoshop, nothing on screen. Prints the table for
+#                                            docs/results/controls.md (also cli/build/sliders/sliders.md) and leaves
+#                                            docs/results/milestone-2.md alone. --controls takes command-line names, default
+#                                            vibrance,saturation,rt-vibrance,rt-saturation
+#   ./scripts/real-checks.sh --sliders --photoshop [--skip-unit]
+#                                            only the slider check through Photoshop finals, for every Adobe control the engine
+#                                            exposes beyond Exposure, Temperature and Tint. IT APPEARS ON THE SCREEN. Prints one
+#                                            row per control (also cli/build/sliders/sliders.md) and leaves the outcome for the
+#                                            sliders-real row of a later milestone-2 report. Never touches RawTherapee or DNG Converter
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -15,14 +26,17 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0
-for arg in "$@"; do
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 controls=""
+while [ $# -gt 0 ]; do
+    arg="$1"; shift
     case "$arg" in
+        --sliders) sliders=1 ;;
+        --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
         --photoshop) photoshop=1 ;;
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,13p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,23p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -42,6 +56,18 @@ export KEYLAPSE_TEST_SEQUENCE
 
 # shellcheck source=find-jdk.sh
 . "$here/find-jdk.sh"
+
+if [ "$sliders" = 1 ]; then
+    unset KEYLAPSE_SLIDER_PHOTOSHOP
+    [ -n "$controls" ] && export KEYLAPSE_SLIDER_CONTROLS="$controls"
+    if [ "$photoshop" = 1 ]; then
+        export KEYLAPSE_SLIDER_PHOTOSHOP=1
+        echo "Photoshop will open on this Mac's screen for a few minutes. Do not quit it."
+    fi
+    ./gradlew :cli:slidersReal
+    echo "Table written to cli/build/sliders/sliders.md. Paste it into docs/results/controls.md."
+    exit 0
+fi
 
 state="cli/build/milestone2"
 [ "$fresh" = 1 ] && rm -rf "$state"

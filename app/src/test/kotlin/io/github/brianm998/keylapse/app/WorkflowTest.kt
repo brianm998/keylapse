@@ -238,7 +238,18 @@ class WorkflowTest {
             assertEquals(setOf(1, 2, 3), selection.frames)
             layout.value = layout.value.resize(Area.LEFT, 300).resize(Area.RIGHT, 340)
             draw()
-            for ((mode, x) in listOf(ViewMode.FRAME to 725, ViewMode.COMPARE to 860, ViewMode.GRID to 790)) {
+            // Find each top-bar tab by clicking along the bar, so the test does not depend on font widths.
+            fun tabAt(x: Int, from: ViewMode): ViewMode {
+                app.setViewMode(from)
+                scene.sendPointerEvent(PointerEventType.Press, Offset(x.toFloat(), 20f))
+                scene.sendPointerEvent(PointerEventType.Release, Offset(x.toFloat(), 20f))
+                return app.viewMode.value
+            }
+            val tabs = (400..1300 step 5).groupBy({ tabAt(it, ViewMode.KEYFRAMES) }, { it }).filterKeys { it != ViewMode.KEYFRAMES }
+                .mapValues { it.value.let { xs -> xs[xs.size / 2] } } +
+                (ViewMode.KEYFRAMES to (400..1300 step 5).filter { tabAt(it, ViewMode.FRAME) == ViewMode.KEYFRAMES }.let { it[it.size / 2] })
+            assertEquals(ViewMode.entries.toSet(), tabs.keys)
+            for ((mode, x) in listOf(ViewMode.FRAME, ViewMode.COMPARE, ViewMode.GRID).map { it to tabs.getValue(it) }) {
                 click(x, 20)
                 assertEquals(mode, app.viewMode.value)
                 assertEquals(3, app.currentFrame.value)
@@ -255,6 +266,7 @@ class WorkflowTest {
                                         ViewMode.FRAME -> lit(780, 400)
                                         ViewMode.COMPARE -> lit(545, 400) && lit(1020, 400)
                                         ViewMode.GRID -> lit(1160, 510)
+                                        ViewMode.KEYFRAMES -> true
                                     }
                                 }
                             }

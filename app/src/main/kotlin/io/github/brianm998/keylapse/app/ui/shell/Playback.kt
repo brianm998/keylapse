@@ -7,7 +7,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.PlaybackState
 import androidx.compose.ui.semantics.Role
@@ -23,7 +25,7 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
         if (viewer == null) {
             val position = browser?.let { "${it.current} / ${it.count}" } ?: "– / –"
             Label("Play      |‹      ›|        Frame  $position")
-            if (browser != null) FilterSwitch(browser)
+            if (browser != null) { FilterSwitch(browser); BoostButton(browser.app) }
             return@Row
         }
         val player = viewer.player
@@ -33,6 +35,12 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
         Action(if (playing) "Pause" else "Play") { if (playing) player.pause() else player.play() }
         Action("Previous") { player.step(-1) }
         Action("Next") { player.step(1) }
+        val project by viewer.app.sequence.collectAsState()
+        // Reading the sequence makes these recompose when keyframes change.
+        val hasPrevious = project != null && viewer.app.previousKeyframe() != null
+        val hasNext = project != null && viewer.app.nextKeyframe() != null
+        Box(Modifier.alpha(if (hasPrevious) 1f else 0.4f)) { Action("◆‹ Keyframe") { if (hasPrevious) viewer.app.jumpToPreviousKeyframe() } }
+        Box(Modifier.alpha(if (hasNext) 1f else 0.4f)) { Action("Keyframe ›◆") { if (hasNext) viewer.app.jumpToNextKeyframe() } }
         Label("   Frame $current / ${viewer.count}   ", false)
         Box {
             var expanded by remember { mutableStateOf(false) }
@@ -48,8 +56,21 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
         }
         Action("Loop", player.loop) { player.loop = !player.loop }
         if (browser != null) FilterSwitch(browser)
+        BoostButton(viewer.app)
         if (player.dropped > 0) Label("   ${player.dropped} dropped")
     }
+}
+
+/** The Boost switch; the View menu item and its shortcut change the same state. Disabled with the reason when the engine lacks a control. */
+@Composable
+internal fun BoostButton(app: AppState) {
+    val on by app.boost.collectAsState()
+    val blocked by app.boostBlocked.collectAsState()
+    Label("   ")
+    Box(Modifier.alpha(if (blocked == null) 1f else 0.4f)) {
+        Action("Boost", on, Role.Switch) { app.toggleBoost() }
+    }
+    if (blocked != null) Label("  $blocked")
 }
 
 /** `Show: All | Keyframes`, and with the filter on how many frames are shown. It is a view setting only. */

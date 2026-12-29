@@ -83,6 +83,25 @@ class AppStateTest {
     }
 
     @Test
+    fun `keyframe jumps visit every keyframe frame once and stop at the ends`() = runTest {
+        val r = Rig(this)
+        val other = ControlKey("tint", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(other, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(other, 5, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 40, num(1.0)))
+        r.state.setCurrentFrame(1)
+        assertEquals(false, r.state.jumpToPreviousKeyframe())
+        val seen = mutableListOf<Int>()
+        while (r.state.jumpToNextKeyframe()) seen += r.state.currentFrame.value
+        assertEquals(listOf(5, 10, 40), seen)
+        assertEquals(40, r.state.currentFrame.value)
+        val back = mutableListOf<Int>()
+        while (r.state.jumpToPreviousKeyframe()) back += r.state.currentFrame.value
+        assertEquals(listOf(10, 5), back)
+    }
+
+    @Test
     fun `keyframe filter prunes the selection, follows edits and resets`() = runTest {
         val r = Rig(this)
         for (f in listOf(1, 40, 90)) r.state.execute(EditCommand.AddKeyframe(exposure, f, num(1.0)))
@@ -285,6 +304,35 @@ class AppStateTest {
         assertIs<EditResult.Rejected>(r.state.execute(EditCommand.ApplySuggestedKeyframes(emptyList(), listOf(5), add)))
         assertEquals(EditResult.NoChange, r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(10), add)))
         assertEquals(n, r.state.history.value!!.entries.size)
+    }
+
+    @Test
+    fun `boost is a view setting outside history and project, off on open and close, paused by playback`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        val history = r.state.history.value
+        val project = r.project
+        r.state.setBoost(true)
+        assertTrue(r.state.boost.value)
+        assertSame(history, r.state.history.value)
+        assertSame(project, r.project)
+        assertTrue(boostShown(true, PlaybackState.STOPPED))
+        assertEquals(false, boostShown(true, PlaybackState.PLAYING))
+        r.state.setPlayback(PlaybackState.PLAYING)
+        assertTrue(r.state.boost.value)
+        r.state.open(file, newProject())
+        assertEquals(false, r.state.boost.value)
+        r.state.toggleBoost()
+        r.state.closeSequence()
+        assertEquals(false, r.state.boost.value)
+        r.state.setBoostBlocked("no vibrance")
+        r.state.setBoost(true)
+        assertEquals(false, r.state.boost.value)
+        r.state.setBoostBlocked(null)
+        r.state.toggleBoost()
+        assertTrue(r.state.boost.value)
+        r.state.setBoostBlocked("lost")
+        assertEquals(false, r.state.boost.value)
     }
 
     @Test

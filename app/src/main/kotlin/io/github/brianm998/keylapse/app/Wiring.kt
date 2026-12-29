@@ -22,6 +22,7 @@ import io.github.brianm998.keylapse.video.VideoOutcome
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.Tool
+import io.github.brianm998.keylapse.platform.Volumes
 import io.github.brianm998.keylapse.platform.discoverTools
 import io.github.brianm998.keylapse.platform.ToolResult
 import io.github.brianm998.keylapse.verify.EngineFacts
@@ -58,11 +59,15 @@ class Wiring(
     /** Where project files (the user's edits) go. Not in the cache, which the system or the user may clear. */
     val projectBase: Path,
     val toolProblems: List<ToolProblem> = emptyList(),
+    /** Where the card import dialog keeps its options (`import-options.json`). */
+    val importOptionsFile: Path = workBase.resolve("import-options.json"),
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
     /** Makes the videos. Without FFmpeg it is [NoEncoder], which fails every export with the reason. */
     val encoder: RenderEncoder = NoEncoder("FFmpeg was not found, so no video can be made."),
     val disk: DiskSpace = DiskSpace.SYSTEM,
     val tools: List<ToolResult> = emptyList(),
+    /** The mounted volumes, to look for cards. */
+    val volumes: Volumes = Volumes.None,
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -172,6 +177,8 @@ fun realWiring(): Wiring {
         recentFile = platform.appDirs.dataDir.resolve("recent-projects.txt"),
         projectBase = platform.appDirs.dataDir.resolve("projects"),
         toolProblems = problems,
+        volumes = platform.volumes,
+        importOptionsFile = platform.appDirs.dataDir.resolve("import-options.json"),
         encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
         else NoEncoder("FFmpeg was not found, so no video can be made. ${ToolHelp.whereToGet(Tool.FFMPEG, platform.os)}"),
     )

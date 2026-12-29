@@ -11,7 +11,7 @@ import java.nio.file.Path
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 
-enum class ViewMode { FRAME, GRID, COMPARE }
+enum class ViewMode { FRAME, GRID, COMPARE, KEYFRAMES }
 
 enum class PlaybackState { STOPPED, PLAYING }
 
@@ -21,6 +21,9 @@ enum class FrameFilter { ALL, KEYFRAMES }
 /** Sorted frame numbers that have a keyframe on at least one control. This is the rule behind the ◆ mark. */
 fun keyframeFrames(layer: KeyframeLayer): List<Int> =
     layer.byControl.values.flatMap { track -> track.frames.map { it.frame } }.distinct().sorted()
+
+/** Boost shows pictures only while nothing plays: boosting every frame of a playing sequence would stall it. */
+fun boostShown(boost: Boolean, playback: PlaybackState): Boolean = boost && playback == PlaybackState.STOPPED
 
 /** The sequence that is open: the project file and its current content. */
 data class OpenSequence(val file: Path, val project: Project) {
@@ -61,6 +64,8 @@ class AppState(
     private val _playback = MutableStateFlow(PlaybackState.STOPPED)
     private val _history = MutableStateFlow<History?>(null)
     private val _frameFilter = MutableStateFlow(FrameFilter.ALL)
+    private val _boost = MutableStateFlow(false)
+    private val _boostBlocked = MutableStateFlow<String?>(null)
 
     val sequence: StateFlow<OpenSequence?> = _sequence
     val currentFrame: StateFlow<Int> = _currentFrame
@@ -69,6 +74,15 @@ class AppState(
     val playback: StateFlow<PlaybackState> = _playback
     val history: StateFlow<History?> = _history
     val frameFilter: StateFlow<FrameFilter> = _frameFilter
+
+    /**
+     * Boost: view photos at the engine's maximum vibrance and saturation. A view setting only: it is outside
+     * [History] and [Project], is never saved, and is off whenever a project is opened or closed.
+     */
+    val boost: StateFlow<Boolean> = _boost
+
+    /** Why Boost cannot be used (the engine lacks a control), or null when it can. */
+    val boostBlocked: StateFlow<String?> = _boostBlocked
 
     private val saver = Autosave(scope, clock, { _sequence.value }, autosaveDelayMillis, ioContext, saveFile)
     val saveStatus: StateFlow<SaveStatus> get() = saver.status
@@ -84,6 +98,7 @@ class AppState(
         _currentFrame.value = 1
         _selection.value = Selection()
         _frameFilter.value = FrameFilter.ALL
+        _boost.value = false
         _playback.value = PlaybackState.STOPPED
     }
 
@@ -97,6 +112,7 @@ class AppState(
         _currentFrame.value = 1
         _selection.value = Selection()
         _frameFilter.value = FrameFilter.ALL
+        _boost.value = false
         _playback.value = PlaybackState.STOPPED
     }
 
@@ -168,6 +184,18 @@ class AppState(
     /** Moves the current frame (playback, scrubbing) without touching the selection. */
     fun setCurrentFrame(frame: Int) = synchronized(lock) { _currentFrame.value = clampFrame(frame) }
 
+    /** Every frame that has a keyframe on any slider of the current engine, ascending. */
+    private fun allKeyframeFrames(): List<Int> = _sequence.value?.project?.let { keyframeFrames(it.keyframes) }.orEmpty()
+
+    fun previousKeyframe(): Int? = allKeyframeFrames().lastOrNull { it < _currentFrame.value }
+
+    fun nextKeyframe(): Int? = allKeyframeFrames().firstOrNull { it > _currentFrame.value }
+
+    /** Jumps to the nearest keyframe frame before the current one; false when there is none. */
+    fun jumpToPreviousKeyframe(): Boolean = synchronized(lock) { previousKeyframe()?.also { setCurrentFrame(it) } != null }
+
+    fun jumpToNextKeyframe(): Boolean = synchronized(lock) { nextKeyframe()?.also { setCurrentFrame(it) } != null }
+
     fun setSelection(frames: Set<Int>) = synchronized(lock) {
         val max = _sequence.value?.frameCount ?: 0
         val shown = shownFrames()
@@ -195,6 +223,16 @@ class AppState(
 
     /** Changing the view never changes the current frame or the selection. */
     fun setViewMode(mode: ViewMode) { _viewMode.value = mode }
+
+    fun setBoost(on: Boolean) { _boost.value = on && _boostBlocked.value == null }
+
+    fun toggleBoost() = setBoost(!_boost.value)
+
+    /** Set by the interface from the engine in use. A reason turns Boost off and keeps it off. */
+    fun setBoostBlocked(reason: String?) {
+        _boostBlocked.value = reason
+        if (reason != null) _boost.value = false
+    }
 
     fun setPlayback(state: PlaybackState) { _playback.value = state }
 

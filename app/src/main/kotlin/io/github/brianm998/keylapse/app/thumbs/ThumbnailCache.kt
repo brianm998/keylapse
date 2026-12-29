@@ -18,6 +18,54 @@ internal class ThumbnailCache(private val capacity: Int = 96) {
     private val worker = Dispatchers.IO.limitedParallelism(1)
     private var disk: PreviewCache? = null
 
+    private val large = LinkedHashMap<Pair<Path, Int>, ImageBitmap>(16, 0.75f, true)
+    private var largeBytes = 0L
+    private val largeWorker = Dispatchers.IO.limitedParallelism(1)
+
+    /**
+     * A picture of at least [edge] pixels on the long side, as far as the preview has them, for the few large
+     * photos of the Keyframes view. [edge] is rounded up to a step of 320 so that resizing the window does not
+     * decode again for every pixel. Kept in memory only, within [LARGE_BYTES]; it never touches the strip's
+     * thumbnails or their worker.
+     */
+    suspend fun load(preview: Path, edge: Int): ImageBitmap? {
+        if (edge <= EDGE) return load(preview)
+        val bucket = (edge + EDGE - 1) / EDGE * EDGE
+        return withContext(largeWorker) {
+            val key = preview to bucket
+            synchronized(large) { large[key] }?.let { return@withContext it }
+            try {
+                val image = readAtLeast(preview, bucket).toComposeImageBitmap()
+                synchronized(large) {
+                    large[key] = image
+                    largeBytes += image.width.toLong() * image.height * 4
+                    while (largeBytes > LARGE_BYTES && large.size > 1) {
+                        val oldest = large.entries.first()
+                        largeBytes -= oldest.value.width.toLong() * oldest.value.height * 4
+                        large.remove(oldest.key)
+                    }
+                }
+                image
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
+
+    private fun readAtLeast(preview: Path, edge: Int): BufferedImage {
+        val reader = ImageIO.getImageReadersByFormatName("JPEG").next()
+        try {
+            val input = ImageIO.createImageInputStream(preview.toFile()) ?: throw IOException("Preview missing")
+            input.use {
+                reader.input = it
+                val step = maxOf(1, maxOf(reader.getWidth(0), reader.getHeight(0)) / edge)
+                return reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(step, step, 0, 0) })
+            }
+        } finally {
+            reader.dispose()
+        }
+    }
+
     suspend fun load(preview: Path): ImageBitmap? = withContext(worker) {
         memory[preview]?.let { return@withContext it }
         try {
@@ -61,5 +109,8 @@ internal class ThumbnailCache(private val capacity: Int = 96) {
         return image
     }
 
-    private companion object { const val EDGE = 320 }
+    private companion object {
+        const val EDGE = 320
+        const val LARGE_BYTES = 128L * 1024 * 1024
+    }
 }

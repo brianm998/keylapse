@@ -31,6 +31,7 @@ class Platform(
     val diskSpace: DiskSpace,
     val apps: AppLookup = UnavailableAppLookup,
     val fileDialog: FileDialogKind = FileDialogKind.SWING,
+    val volumes: Volumes = Volumes.None,
 ) {
     companion object {
         /**
@@ -47,14 +48,15 @@ class Platform(
         ): Platform = when (os) {
             OperatingSystem.MACOS -> Platform(
                 os, MacToolLocator(home), MacAppDirs(home), MacFileCloner(commands, guard), diskSpace, MacAppLookup(home),
-                FileDialogKind.NATIVE_PANEL,
+                FileDialogKind.NATIVE_PANEL, VolumeRules.mac(),
             )
             OperatingSystem.LINUX -> Platform(
                 os, LinuxToolLocator(home), LinuxAppDirs(home, env), LinuxFileCloner(commands, guard), diskSpace,
+                volumes = VolumeRules.linux(env["USER"] ?: env["LOGNAME"] ?: home.fileName?.toString().orEmpty()),
             )
             OperatingSystem.WINDOWS -> Platform(
                 os, WindowsToolLocator(home, env), WindowsAppDirs(home, env), WindowsFileCloner(guard), diskSpace, NotProvenAppLookup,
-                FileDialogKind.SWING,
+                FileDialogKind.SWING, VolumeRules.windows(),
             )
         }
 

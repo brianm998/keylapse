@@ -33,7 +33,7 @@ import java.nio.file.Path
 @Composable
 fun ExportOverlay(
     controller: ExportController,
-    chooseFolder: () -> Path? = { null },
+    chooseFolder: (startFolder: String) -> Path? = { null },
     copy: (String) -> Unit = {},
     quit: () -> Unit = {},
 ) {
@@ -77,7 +77,7 @@ private fun QuitQuestion(controller: ExportController, quit: () -> Unit) {
 }
 
 @Composable
-private fun ExportChoices(controller: ExportController, chooseFolder: () -> Path?) {
+private fun ExportChoices(controller: ExportController, chooseFolder: (startFolder: String) -> Path?) {
     val form by controller.form.collectAsState()
     val summary by controller.summary.collectAsState()
     var technical by remember { mutableStateOf(false) }
@@ -124,7 +124,7 @@ private fun ExportChoices(controller: ExportController, chooseFolder: () -> Path
     Label("Save as")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f)) { TextBox(form.folder) { v -> controller.update { it.copy(folder = v) } } }
-        ActionButton("Choose…") { chooseFolder()?.let { f -> controller.update { it.copy(folder = f.toString()) } } }
+        ActionButton("Choose…") { chooseFolder(form.folder)?.let { f -> controller.update { it.copy(folder = f.toString()) } } }
     }
     TextBox(form.fileName) { v -> controller.update { it.copy(fileName = v) } }
 
@@ -147,7 +147,7 @@ private fun ExportChoices(controller: ExportController, chooseFolder: () -> Path
 }
 
 @Composable
-private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Background, RoundedCornerShape(4.dp))
         .selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 9.dp, vertical = 4.dp)) {
         Label(text, dim = !selected)
@@ -155,7 +155,7 @@ private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TextBox(value: String, onChange: (String) -> Unit) {
+internal fun TextBox(value: String, onChange: (String) -> Unit) {
     BasicTextField(
         value, onChange, singleLine = true,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),

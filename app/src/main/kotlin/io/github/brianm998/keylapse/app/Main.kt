@@ -8,11 +8,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.ui.about.AboutDialog
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.SuggestController
 import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
+import io.github.brianm998.keylapse.app.ui.start.startFolderOf
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.app.ui.firstrun.*
@@ -52,10 +55,12 @@ fun ApplicationScope.KeylapseWindow() {
     }
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
+    val suggest = remember { SuggestController(scope, session) }
+    val imports = remember { CardImportController(scope, wiring, session = session).also { c -> session.openGuard = c::refusal } }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
+    val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
     val commands = remember {
-        val meta = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK
         shortcuts(meta, app) { layout = layout.toggle(it) }
     }
     var normal by remember {
@@ -68,7 +73,9 @@ fun ApplicationScope.KeylapseWindow() {
         ))
     }
     fun quit() {
+        suggest.stopForQuit()
         exports.stopForQuit()
+        imports.stopForQuit()
         app.close()
         normal.let {
             try {
@@ -86,9 +93,12 @@ fun ApplicationScope.KeylapseWindow() {
         val folderChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
         val shell = ShellContext(
             session, folderChooser, wiring.toolProblems, exports,
-            chooseExportFolder = { folderChooser.choose("Choose where to save the video") },
+            chooseExportFolder = { start -> folderChooser.choose("Choose where to save the video", startFolderOf(start)) },
+            cardImport = imports,
+            chooseImportFolder = { title, start -> folderChooser.choose(title, startFolderOf(start)) },
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
+            suggest = suggest,
         )
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(640, 480)
@@ -103,17 +113,22 @@ fun ApplicationScope.KeylapseWindow() {
             val recent by session.recent.collectAsState()
             val busy by session.importState.collectAsState()
             Menu("File") {
-                Item("Open Folder…", onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
+                Item("Open Folder…", shortcut = openFolderShortcut(meta), onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
                 Menu("Open Recent", enabled = recent.isNotEmpty()) {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
                 Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
+                Item("Import from Card…", onClick = imports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
                 Item("Quit", onClick = { if (exports.requestQuit()) quit() })
             }
             commands.groupBy { it.menu }.forEach { (name, items) ->
                 Menu(name) {
                     items.forEach { Item(it.label, shortcut = it.keys, onClick = it.invoke) }
+                    if (name == "Edit") {
+                        Separator()
+                        Item("Suggest Keyframes…", enabled = app.sequence.collectAsState().value != null, onClick = { suggest.open() })
+                    }
                 }
             }
             Menu(guideText("help")) {

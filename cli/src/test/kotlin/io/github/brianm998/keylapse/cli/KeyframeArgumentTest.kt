@@ -51,6 +51,17 @@ class KeyframeArgumentTest {
         assertEquals(mapOf("contrast" to 10.0, "rt-contrast" to 5.0, "shadows" to -20.0), k.values)
     }
 
+    @Test fun colourControlsAreAcceptedByTheEngineThatOffersThemOnly() {
+        val k = KeyframeParser.parse("4:vibrance=20,saturation=-10,rt-vibrance=5,rt-saturation=6")
+        assertEquals(setOf("vibrance", "saturation", "rt-vibrance", "rt-saturation"), k.values.keys)
+        val dir = java.nio.file.Files.createTempDirectory("keylapse-names")
+        val adobe = io.github.brianm998.keylapse.engine.adobe.AdobeEngine(null, dir).controls("19.1").map { it.cliName }
+        val rt = io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine(dir).controls("5.13").map { it.cliName }
+        assertTrue(adobe.containsAll(listOf("vibrance", "saturation")) && adobe.none { it.startsWith("rt-") })
+        assertTrue(rt.containsAll(listOf("rt-vibrance", "rt-saturation")) && rt.none { it == "vibrance" || it == "saturation" })
+        dir.toFile().deleteRecursively()
+    }
+
     @Test fun aFrameGivenTwiceIsRefused() {
         val e = assertFailsWith<InputError> {
             KeyframeParser.parseAll(listOf("1:exposure=0", "100:exposure=1", "1:temperature=5000"))

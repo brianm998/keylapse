@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.app
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.AppDirs
@@ -27,8 +28,15 @@ class LayoutTest {
         val saved = WindowLayout(-1400, 20, 1100, 800, panels, ViewMode.GRID, true)
         store.save(saved)
         assertEquals(saved, LayoutStore(dirs).load(screens))
-        assertNull(store.load(listOf(Rectangle(0, 0, 1920, 1080))))
+        // The new view is stored by name, and a layout stored by an older version still loads.
+        val keyframes = saved.copy(view = ViewMode.KEYFRAMES)
+        store.save(keyframes)
+        assertEquals(keyframes, store.load(screens))
         val file = dir.resolve("layout.json")
+        Files.writeString(file, Files.readString(file).replace("KEYFRAMES", "COMPARE"))
+        assertEquals(ViewMode.COMPARE, store.load(screens)!!.view)
+        store.save(saved)
+        assertNull(store.load(listOf(Rectangle(0, 0, 1920, 1080))))
         Files.writeString(file, Files.readString(file).replace("172", "-1"))
         assertNull(store.load(screens))
         Files.writeString(file, "{")
@@ -53,8 +61,22 @@ class LayoutTest {
             val commands = shortcuts(meta, app) { layout = layout.toggle(it) }
             assertEquals(commands.size, commands.map { it.keys }.distinct().size)
             assertEquals(KeyShortcut(Key.Z, meta = meta, ctrl = !meta), commands.single { it.label == "Undo" }.keys)
+            assertEquals(KeyShortcut(Key.O, meta = meta, ctrl = !meta), openFolderShortcut(meta))
+            assertTrue(commands.none { it.keys == openFolderShortcut(meta) })
             commands.single { it.label == "Compare" }.invoke()
             assertEquals(ViewMode.COMPARE, app.viewMode.value)
+            val overview = commands.single { it.label == "Keyframes" }
+            assertEquals(KeyShortcut(Key.Four, meta = meta, ctrl = !meta), overview.keys)
+            overview.invoke()
+            assertEquals(ViewMode.KEYFRAMES, app.viewMode.value)
+            val keyframes = commands.single { it.label == "Show only keyframes" }
+            assertEquals("View", keyframes.menu)
+            assertEquals(KeyShortcut(Key.K, meta = meta, ctrl = !meta), keyframes.keys)
+            assertEquals(FrameFilter.ALL, app.frameFilter.value)
+            keyframes.invoke()
+            assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
+            keyframes.invoke()
+            assertEquals(FrameFilter.ALL, app.frameFilter.value)
             commands.filter { it.label.startsWith("Toggle") }.forEach { it.invoke() }
             assertEquals(Area.entries.toSet(), layout.hidden)
         }

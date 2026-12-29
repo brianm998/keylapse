@@ -3,18 +3,34 @@ package io.github.brianm998.keylapse.app.ui.shell
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
 
 class Shortcut(val menu: String, val label: String, val keys: KeyShortcut, val invoke: () -> Unit)
 
+/** Command on macOS (`meta`), Ctrl elsewhere. */
+fun chord(meta: Boolean, key: Key, shift: Boolean = false) =
+    KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift)
+
+/** File > Open Folder…; the File menu is built by hand in Main.kt. */
+fun openFolderShortcut(meta: Boolean) = chord(meta, Key.O)
+
 fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortcut> {
-    fun chord(key: Key, shift: Boolean = false) = KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift)
+    fun chord(key: Key, shift: Boolean = false, alt: Boolean = false) =
+        KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift, alt = alt)
     return listOf(
         Shortcut("Edit", "Undo", chord(Key.Z)) { app.undo() },
         Shortcut("Edit", "Redo", chord(Key.Z, shift = true)) { app.redo() },
+        Shortcut("Edit", "Previous keyframe", chord(Key.DirectionLeft, alt = true)) { app.jumpToPreviousKeyframe() },
+        Shortcut("Edit", "Next keyframe", chord(Key.DirectionRight, alt = true)) { app.jumpToNextKeyframe() },
         Shortcut("View", "Frame", chord(Key.One)) { app.setViewMode(ViewMode.FRAME) },
         Shortcut("View", "Grid", chord(Key.Two)) { app.setViewMode(ViewMode.GRID) },
         Shortcut("View", "Compare", chord(Key.Three)) { app.setViewMode(ViewMode.COMPARE) },
+        Shortcut("View", "Keyframes", chord(Key.Four)) { app.setViewMode(ViewMode.KEYFRAMES) },
+        Shortcut("View", "Show only keyframes", chord(Key.K)) {
+            app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
+        },
+        Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },
         Shortcut("View", "Toggle right panel", chord(Key.R)) { toggle(Area.RIGHT) },
         Shortcut("View", "Toggle curves", chord(Key.J)) { toggle(Area.CURVES) },

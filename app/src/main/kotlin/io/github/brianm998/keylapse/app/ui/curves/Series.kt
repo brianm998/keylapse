@@ -6,7 +6,7 @@ import io.github.brianm998.keylapse.core.ResolvedFrame
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.smoothTarget
-import kotlin.math.log2
+import io.github.brianm998.keylapse.core.suggest.cameraExposure
 
 /** How a line is drawn besides its colour, so lines stay apart without colour. */
 internal enum class Dash { SOLID, DASHED, DOTTED, DASH_DOT }
@@ -57,14 +57,6 @@ internal fun Series.runs(axis: FrameAxis, widthPx: Float): List<List<CurvePoint>
     return out
 }
 
-/** Exposure value at ISO 100 from metadata: log2(N^2 / t) - log2(ISO / 100). NaN when a field is missing. */
-internal fun cameraExposure(info: FrameInfo?): Double {
-    val t = info?.shutterSeconds?.takeIf { it > 0 }
-    val n = info?.aperture?.takeIf { it > 0 }
-    val iso = info?.iso?.takeIf { it > 0 }
-    return if (t == null || n == null || iso == null) Double.NaN else log2(n * n / t) - log2(iso / 100.0)
-}
-
 /** All three lines use the same EV scale. Only the target changes with the draft window. */
 internal fun lightCurves(count: Int, previews: Map<Int, Double>, result: DeflickerAnalysis?, window: Int): List<Series> {
     fun samples(map: Map<Int, Double>) = DoubleArray(count) { map[it + 1] ?: Double.NaN }
@@ -108,3 +100,35 @@ internal fun curveSeries(
 
 internal const val EXPOSURE = "camera-exposure"
 internal const val LUMINANCE = "luminance"
+
+/** A keyframe marker of a series: its slider's control id and frame. */
+internal data class KeyframeHit(val controlId: String, val frame: Int)
+
+internal const val SETTING_PREFIX = "setting:"
+internal const val KEYFRAME_HIT_PX = 8f
+private const val CURVE_PAD = 6f
+
+/**
+ * The keyframe marker nearest to ([x], [y]) within [tolerance] pixels among [shown] series only
+ * (the ones drawn); on equal distance the series drawn last, the topmost, wins.
+ */
+internal fun hitKeyframe(shown: List<Series>, axis: FrameAxis, heightPx: Float, x: Float, y: Float, tolerance: Float = KEYFRAME_HIT_PX): KeyframeHit? {
+    val h = heightPx - 2 * CURVE_PAD
+    var best: KeyframeHit? = null
+    var bestDistance = Float.MAX_VALUE
+    for (s in shown) {
+        if (!s.id.startsWith(SETTING_PREFIX)) continue
+        for (frame in s.keyframes) {
+            val v = s.unit(frame)
+            if (v.isNaN()) continue
+            val dx = axis.center(frame) - x
+            val dy = CURVE_PAD + h * (1f - v.toFloat()) - y
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d <= tolerance && d <= bestDistance) {
+                best = KeyframeHit(s.id.removePrefix(SETTING_PREFIX), frame)
+                bestDistance = d
+            }
+        }
+    }
+    return best
+}

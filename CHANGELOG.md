@@ -10,11 +10,20 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 - Command-line tool: `doctor`, `render` and `verify`, with keyframed exposure, temperature and tint, ProRes 422 HQ, ProRes 4444 and HEVC output, resumable exports and cancellation with Ctrl-C.
 - RawTherapee and Adobe (DNG Converter previews, Photoshop finals) engines, each used for 16-bit only after its depth and settings checks pass on the machine.
+- Keyframe buttons and shortcuts to jump across all sliders, and dragging keyframe markers on the curves to other frames.
 - Desktop app: import, frame, compare and grid views, keyframe editing with undo, playback, deflicker, export with resume, first-run guide.
 - Bundled FFmpeg (GPL, with libx265), ffprobe and ExifTool in native packages; notices and licence files.
 - Packages: Linux `.deb` and portable archive, Windows `.msi` (unsigned), macOS `.dmg` script (signing and notarizing untested).
+- Vibrance and Saturation sliders for both engines, in a **Color** group with Temperature and Tint. Command-line names `vibrance` and `saturation` (Adobe) and `rt-vibrance` and `rt-saturation` (RawTherapee). An export interrupted by an older version is refused with a reason and must be started again.
+- Boost: a view-only switch (playback bar button, View > Boost, Command/Ctrl+B) that shows photos at maximum vibrance and saturation while you set white balance. It is labelled on the photo, paused during playback, off when a sequence is opened or closed, and never affects the project or the export.
+- Tone and Presence sliders, each shown only after it passed the slider check. Adobe: Contrast, Highlights, Shadows, Whites, Blacks (**Tone**), Clarity and Dehaze (**Presence**); command-line names `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `clarity`, `dehaze`. RawTherapee: Brightness, Contrast, Black point and Shadows/Highlights (**Tone**); names `rt-brightness`, `rt-contrast`, `rt-black`, `rt-highlights`, `rt-shadows`. All start at 0 and leave the picture as it was.
+- Keyframes view (Command/Ctrl+4): all keyframed frames fitted in the window with their temperature and tint, a switch between white-balance keyframes and all keyframes, click to select, double-click to open in Frame, and arrow-key navigation.
+
+- Suggest Keyframes dialog: opens after importing a new folder and from **Edit → Suggest Keyframes…** and the left panel. Measures only the frames it needs, follows camera exposure changes, and applies the keyframes as one undo step. Suggests by length alone, and says so, when no usable engine is there.
 
 ### Changed
+
+- Dragging exposure, temperature or tint in Boost mode now shows an estimate made from the normal picture (gains first, then an approximate vibrance and saturation boost) instead of gains on the already clipped boosted picture. Its numbers are starting guesses, [UNTESTED] against real renders.
 
 - On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [UNTESTED] on screen; folder mode was read in JDK 20 sources only.
 
