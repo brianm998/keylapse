@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.CardContents
+import io.github.brianm998.keylapse.app.state.CardGroupPlan
+import io.github.brianm998.keylapse.app.state.CardImportForm
+import io.github.brianm998.keylapse.app.state.CardImportSummary
 import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.CardImportOutcome
 import io.github.brianm998.keylapse.app.state.CardOpen
@@ -98,11 +101,13 @@ private fun CardImportChoices(controller: CardImportController, chooseFolder: (S
     Label("Sequence name")
     TextBox(form.sequenceName) { v -> controller.update { it.copy(sequenceName = v) } }
 
+    if (summary.foundGroups > 1) SplitChoices(controller, form, summary)
+
     CheckRow("Start the folder name with the date", form.datePrefix) { on -> controller.update { it.copy(datePrefix = on) } }
     CheckRow("Start each photo's name with its capture date and time", form.renamePhotos) { on -> controller.update { it.copy(renamePhotos = on) } }
 
     Column(Modifier.fillMaxWidth().background(KeylapseColors.Canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Note("Folder: " + (summary.folder?.toString() ?: "—"), bright = true)
+        if (!summary.split) Note("Folder: " + (summary.folder?.toString() ?: "—"), bright = true)
         Note("Example photo name: " + (summary.exampleName ?: "—"), bright = true)
     }
     summary.notes.forEach { Note(it) }
@@ -113,6 +118,52 @@ private fun CardImportChoices(controller: CardImportController, chooseFolder: (S
         ActionButton("Close", controller::close)
     }
 }
+
+private val timeFormat = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+
+internal fun groupTimes(g: CardGroupPlan): String {
+    val a = g.start
+    val b = g.end
+    return if (a == null || b == null) "No capture time" else "${timeFormat.format(a)} to ${timeFormat.format(b)}"
+}
+
+/** The gap setting and, when the card holds several timelapses, the list of them. */
+@Composable
+private fun SplitChoices(controller: CardImportController, form: CardImportForm, summary: CardImportSummary) {
+    Column(Modifier.fillMaxWidth().background(KeylapseColors.Canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Label("The card holds ${summary.foundGroups} separate shoots", dim = false)
+        CheckRow("Import as one sequence", form.oneSequence) { on -> controller.update { it.copy(oneSequence = on) } }
+        if (!form.oneSequence) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Label("New sequence after a gap of")
+                Box(Modifier.width(70.dp)) {
+                    TextBox(form.gapMinutes?.toString() ?: summary.gapMinutes.toString()) { v ->
+                        val minutes = v.trim().toIntOrNull()
+                        if (v.isBlank()) controller.update { it.copy(gapMinutes = null) }
+                        else if (minutes != null && minutes in 1..MAX_GAP_MINUTES) controller.update { it.copy(gapMinutes = minutes) }
+                    }
+                }
+                Label("minutes")
+            }
+            summary.groups.forEach { g -> GroupRow(controller, g) }
+        }
+    }
+}
+
+@Composable
+private fun GroupRow(controller: CardImportController, g: CardGroupPlan) {
+    Column(Modifier.fillMaxWidth().border(1.dp, KeylapseColors.Border).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CheckRow(
+            "${groupTimes(g)}: ${g.photos.size} ${if (g.photos.size == 1) "photo" else "photos"}, ${sizeText(g.bytes)}", g.ticked,
+        ) { on -> controller.update { f -> f.copy(unticked = if (on) f.unticked - g.key else f.unticked + g.key) } }
+        if (g.ticked) {
+            TextBox(g.name) { v -> controller.update { f -> f.copy(groupNames = f.groupNames + (g.key to v)) } }
+            Note("Folder: " + (g.folder?.toString() ?: "—"))
+        }
+    }
+}
+
+private const val MAX_GAP_MINUTES = 100_000
 
 @Composable
 private fun Contents(c: CardContents) {
@@ -164,8 +215,11 @@ private fun CardImportProgress(controller: CardImportController) {
                     ActionButton("Close") { controller.dismissResult(); controller.close() }
                 }
             }
-            is CardRun.Finished -> {
+            is CardRun.Finished -> if (r.groups.size > 1) {
+                GroupsResult(controller, r)
+            } else {
                 Result(r.outcome)
+                if (r.notSelected > 0) Note(notSelectedText(r.notSelected))
                 FinishedActions(controller, r.outcome)
             }
         }
@@ -214,6 +268,46 @@ private fun FinishedActions(controller: CardImportController, o: CardImportOutco
                 }
             }
         }
+    }
+}
+
+internal fun notSelectedText(n: Int) =
+    "$n ${if (n == 1) "photo" else "photos"} on the card ${if (n == 1) "was" else "were"} not selected and ${if (n == 1) "is" else "are"} left on the card."
+
+@Composable
+private fun GroupsResult(controller: CardImportController, r: CardRun.Finished) {
+    val opening by controller.opening.collectAsState()
+    fun close() { controller.dismissResult(); controller.close() }
+    val o = r.outcome
+    Label(
+        if (o.complete) "All ${r.groups.size} sequences were copied and checked" else "Some sequences are not complete",
+        dim = false,
+    )
+    r.groups.forEach { g ->
+        Column(Modifier.fillMaxWidth().background(KeylapseColors.Canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label("${g.name}: " + if (g.outcome.complete) "complete" else resultTitle(g.outcome), dim = false)
+            Note("Folder: ${g.outcome.folder}", bright = true)
+            Note("${g.outcome.copied} copied and checked of ${g.photos}" +
+                (if (g.outcome.alreadyThere > 0) ", ${g.outcome.alreadyThere} already there" else "") +
+                (if (g.outcome.failed.isNotEmpty()) ", ${g.outcome.failed.size} failed" else "") +
+                (if (g.outcome.notAttempted > 0) ", ${g.outcome.notAttempted} not copied" else ""))
+            g.outcome.stopped?.let { Note(it, bright = true) }
+            g.outcome.failed.take(LISTED).forEach { Note("${it.cardPath}: ${it.reason}", bright = true) }
+            if (g.outcome.complete && controller.canOpen) ActionButton("Open") { controller.openGroup(g.key) }
+        }
+    }
+    if (r.notSelected > 0) Note(notSelectedText(r.notSelected))
+    if (!o.complete) Note("Not every photo is in its folder yet, so the card is still needed. Do not erase it. Try again copies only what is missing.", bright = true)
+    when (val state = opening) {
+        CardOpen.Opening -> Note("Opening the sequence…", bright = true)
+        is CardOpen.OpenedWithNote -> Note(state.note, bright = true)
+        is CardOpen.Failed -> Note("Opening failed: ${state.message}", bright = true)
+        else -> {}
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!o.complete) ActionButton("Try again") { controller.tryAgain() }
+        ActionButton("Back to the choices", controller::dismissResult)
+        ActionButton("Close", ::close)
     }
 }
 
