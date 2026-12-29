@@ -28,6 +28,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ResourceBundle
 import java.util.UUID
+import io.github.brianm998.keylapse.app.ui.start.AwtFilePanel
+import io.github.brianm998.keylapse.app.ui.start.MacFileChooser
+import io.github.brianm998.keylapse.platform.FileDialogKind
+import io.github.brianm998.keylapse.platform.Platform
+import java.io.FilenameFilter
 import javax.swing.JFileChooser
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
@@ -66,9 +71,21 @@ internal fun guideEntries(facts: EngineFacts) = buildList {
     }
 }
 
-internal fun chooseSample(owner: java.awt.Window): Path? {
-    val chooser = JFileChooser().apply { dialogTitle = guideText("check") }
-    return if (chooser.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) chooser.selectedFile.toPath() else null
+/** Accepts exactly the names [FolderImport.isSupportedRaw] accepts. A convenience; [checkSample] validates. */
+internal val rawNameFilter = FilenameFilter { _, name -> FolderImport.isSupportedRaw(name) }
+
+/** The native panel on macOS, Swing elsewhere. */
+internal fun chooseSample(
+    owner: java.awt.Window,
+    kind: FileDialogKind = Platform.current().fileDialog,
+): Path? = when (kind) {
+    FileDialogKind.NATIVE_PANEL ->
+        MacFileChooser { title, accept -> AwtFilePanel(owner).show(title, accept) }
+            .choose(guideText("check"), rawNameFilter)
+    FileDialogKind.SWING -> {
+        val chooser = JFileChooser().apply { dialogTitle = guideText("check") }
+        if (chooser.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) chooser.selectedFile.toPath() else null
+    }
 }
 
 /** Probe Photoshop before it qualifies for normal selection. Only the verifier can record a pass. */

@@ -61,7 +61,7 @@ class ShellContext(
     /** The export of the open sequence. Without it the Export button does nothing. */
     val exports: ExportController? = null,
     /** Asks where to save the video; null when cancelled. */
-    val chooseExportFolder: () -> java.nio.file.Path? = { null },
+    val chooseExportFolder: (startFolder: String) -> java.nio.file.Path? = { null },
     val copyToClipboard: (String) -> Unit = {},
     /** Quits the app. Called once the user has agreed to stop a running export. */
     val quit: () -> Unit = {},

@@ -1,0 +1,114 @@
+package io.github.brianm998.keylapse.core.suggest
+
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+/** Tunable values of the keyframe suggestion. Starting values are [UNTESTED] until tuning. */
+data class SuggestOptions(
+    /** Longest allowed gap between neighbouring keyframes, in frames. */
+    val maxGap: Int = 250,
+    /** Brightness change, in stops, that calls for another keyframe. */
+    val brightnessLimit: Double = 1.0,
+    /** Colour change, in stops, that calls for another keyframe. */
+    val colourLimit: Double = 1.0,
+    /** Keyframes added for a change are never closer than this many frames. */
+    val minGap: Int = 12,
+    /** Ceiling on the number of keyframes; not a target. */
+    val maximum: Int? = null,
+    /** Divides both limits: higher gives more keyframes. */
+    val sensitivity: Double = 1.0,
+) {
+    init {
+        require(maxGap >= 1) { "maxGap must be at least 1" }
+        require(minGap >= 1) { "minGap must be at least 1" }
+        require(brightnessLimit > 0 && colourLimit > 0 && sensitivity > 0) { "limits must be positive" }
+        require(maximum == null || maximum >= 2) { "maximum must be at least 2" }
+    }
+}
+
+enum class KeyframeReason { End, Length, Brightness, Colour }
+
+data class PlannedKeyframe(val frame: Int, val reason: KeyframeReason)
+
+sealed interface PlannerStep {
+    /** Measure these frames (all of this round, sorted) and call the planner again. */
+    data class NeedMeasurements(val frames: List<Int>) : PlannerStep
+
+    /** The finished plan, sorted by frame. */
+    data class Plan(val keyframes: List<PlannedKeyframe>) : PlannerStep
+}
+
+/**
+ * Chooses which frames get suggested keyframes. A pure step function: the caller measures frames
+ * and passes every signature known so far. A frame present with a null value is unmeasurable and
+ * takes part by length only.
+ */
+object KeyframePlanner {
+    fun step(frameCount: Int, options: SuggestOptions, signatures: Map<Int, FrameSignature?>): PlannerStep {
+        require(frameCount >= 1) { "frameCount must be at least 1" }
+        if (frameCount == 1) return PlannerStep.Plan(listOf(PlannedKeyframe(0, KeyframeReason.End)))
+        val guess = firstGuess(frameCount, options)
+
+        // Round 1: expand every possible split with what is known; ask for what is missing.
+        val needed = sortedSetOf<Int>()
+        guess.filter { it !in signatures }.forEach { needed.add(it) }
+        val stack = ArrayDeque<Pair<Int, Int>>()
+        for (k in 0 until guess.size - 1) stack.add(guess[k] to guess[k + 1])
+        while (stack.isNotEmpty()) {
+            val (a, b) = stack.removeLast()
+            val split = evaluate(a, b, options, signatures) ?: continue
+            val mid = split.mid
+            if (mid !in signatures) {
+                needed.add(mid)
+            } else {
+                stack.add(a to mid)
+                stack.add(mid to b)
+            }
+        }
+        if (needed.isNotEmpty()) return PlannerStep.NeedMeasurements(needed.toList())
+
+        // Everything reachable is measured: take splits, strongest first, within the ceiling.
+        val kept = sortedMapOf<Int, KeyframeReason>()
+        for ((i, f) in guess.withIndex()) {
+            kept[f] = if (i == 0 || i == guess.size - 1) KeyframeReason.End else KeyframeReason.Length
+        }
+        var candidates = (0 until guess.size - 1).map { guess[it] to guess[it + 1] }
+        while (kept.size < (options.maximum ?: Int.MAX_VALUE)) {
+            val best = candidates
+                .mapNotNull { (a, b) -> evaluate(a, b, options, signatures)?.let { Triple(a, b, it) } }
+                .minWithOrNull(
+                    compareByDescending<Triple<Int, Int, Split>> { it.third.score }
+                        .thenByDescending { it.second - it.first }
+                        .thenBy { it.first },
+                ) ?: break
+            val (a, b, split) = best
+            kept[split.mid] = split.reason
+            candidates = candidates - (a to b) + (a to split.mid) + (split.mid to b)
+        }
+        return PlannerStep.Plan(kept.map { PlannedKeyframe(it.key, it.value) })
+    }
+
+    private class Split(val mid: Int, val score: Double, val reason: KeyframeReason)
+
+    /** The split of the pair (a, b), or null if either is unmeasured, unmeasurable, fine or too short. */
+    private fun evaluate(a: Int, b: Int, o: SuggestOptions, sigs: Map<Int, FrameSignature?>): Split? {
+        val mid = a + (b - a) / 2
+        if (mid - a < o.minGap || b - mid < o.minGap) return null
+        val sa = sigs[a] ?: return null
+        val sb = sigs[b] ?: return null
+        val d = sa.differenceTo(sb)
+        val bs = d.brightness / (o.brightnessLimit / o.sensitivity)
+        val cs = d.colour / (o.colourLimit / o.sensitivity)
+        val score = maxOf(bs, cs)
+        if (score <= 1.0) return null
+        return Split(mid, score, if (bs >= cs) KeyframeReason.Brightness else KeyframeReason.Colour)
+    }
+
+    private fun firstGuess(frameCount: Int, o: SuggestOptions): List<Int> {
+        var total = ceil((frameCount - 1).toDouble() / o.maxGap).toInt() + 1
+        if (o.maximum != null) total = minOf(total, maxOf(2, o.maximum / 2))
+        val last = frameCount - 1
+        return (0 until total).map { i -> if (i == total - 1) last else (i.toDouble() * last / (total - 1)).roundToInt() }
+            .distinct().sorted()
+    }
+}

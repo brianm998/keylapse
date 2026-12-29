@@ -13,6 +13,7 @@ import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
+import io.github.brianm998.keylapse.app.ui.start.startFolderOf
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.app.ui.firstrun.*
@@ -54,8 +55,8 @@ fun ApplicationScope.KeylapseWindow() {
     val exports = remember { ExportController(scope, session) }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
+    val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
     val commands = remember {
-        val meta = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK
         shortcuts(meta, app) { layout = layout.toggle(it) }
     }
     var normal by remember {
@@ -86,7 +87,7 @@ fun ApplicationScope.KeylapseWindow() {
         val folderChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
         val shell = ShellContext(
             session, folderChooser, wiring.toolProblems, exports,
-            chooseExportFolder = { folderChooser.choose("Choose where to save the video") },
+            chooseExportFolder = { start -> folderChooser.choose("Choose where to save the video", startFolderOf(start)) },
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
         )
@@ -103,7 +104,7 @@ fun ApplicationScope.KeylapseWindow() {
             val recent by session.recent.collectAsState()
             val busy by session.importState.collectAsState()
             Menu("File") {
-                Item("Open Folder…", onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
+                Item("Open Folder…", shortcut = openFolderShortcut(meta), onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
                 Menu("Open Recent", enabled = recent.isNotEmpty()) {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
