@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.app.ui.start.SwingFolderChooser
 import io.github.brianm998.keylapse.app.ui.start.startFolderOf
 import java.io.File
 import java.nio.file.Path
+import javax.swing.SwingUtilities
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -64,8 +65,16 @@ class MacFolderChooserTest {
 
     @Test
     fun `the start folder reaches the Swing dialog`() {
-        val dialog = SwingFolderChooser.build("t", Path.of("/tmp"))
-        assertEquals(File("/tmp").canonicalFile, dialog.currentDirectory.canonicalFile)
+        // Swing falls back to another folder when this one is missing, and Windows has no /tmp.
+        val dir = java.nio.file.Files.createTempDirectory("start").toFile()
+        try {
+            var seen: File? = null
+            // As in the app: a chooser made on any other thread races with Swing's own and can throw.
+            SwingUtilities.invokeAndWait { seen = SwingFolderChooser.build("t", dir.toPath()).currentDirectory }
+            assertEquals(dir.canonicalFile, seen?.canonicalFile)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
