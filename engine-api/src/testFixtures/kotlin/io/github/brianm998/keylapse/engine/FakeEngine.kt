@@ -21,6 +21,8 @@ class FakeEngine(
     private val outputDir: Path,
     override val id: String = "fake",
     private val detection: Detection = Detection.Installed("1.0", Path.of("fake-engine")),
+    /** Also exposes vibrance and saturation, named as the controls Boost raises. */
+    private val boostable: Boolean = false,
 ) : RawEngine {
     enum class Fault {
         /** Fails the first attempt with a retryable error, then works. */
@@ -53,10 +55,15 @@ class FakeEngine(
 
     override suspend fun detect(): Detection = detection
 
+    override fun boostControls() = if (boostable) BoostControls(VIBRANCE_KEY, SATURATION_KEY) else null
+
     override fun controls(version: String): List<ControlSpec> = listOf(
         ControlSpec(EXPOSURE_KEY, SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR),
         ControlSpec(TEMPERATURE_KEY, SharedControl.TEMPERATURE, "Temperature", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.MIRED),
         ControlSpec(TINT_KEY, SharedControl.TINT, "Tint", -50.0, 50.0, 0.0, 1.0, InterpolationKind.LINEAR),
+    ) + if (!boostable) emptyList() else listOf(
+        ControlSpec(VIBRANCE_KEY, null, "Vibrance", -100.0, 100.0, 0.0, 1.0, InterpolationKind.LINEAR),
+        ControlSpec(SATURATION_KEY, null, "Saturation", -100.0, 100.0, 0.0, 1.0, InterpolationKind.LINEAR),
     )
 
     override suspend fun canOpen(sample: Path): OpenResult =
@@ -127,6 +134,8 @@ class FakeEngine(
         const val EXPOSURE_KEY = "exposure"
         const val TEMPERATURE_KEY = "temperature"
         const val TINT_KEY = "tint"
+        const val VIBRANCE_KEY = "vibrance"
+        const val SATURATION_KEY = "saturation"
         const val FINAL_WIDTH = 32
         const val FINAL_HEIGHT = 24
         const val MAX_PREVIEW_EDGE = 4096

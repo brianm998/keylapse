@@ -35,6 +35,8 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import java.awt.Cursor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 // Shrink both neighbours towards their minima before temporarily folding either one.
@@ -79,12 +81,16 @@ fun Workspace(
     KeylapseTheme {
         val sequence = app?.sequence?.collectAsState()?.value
         val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
-        val queue = shell?.session?.let { rememberPreviews(it, sequence) }
-        val browser = app?.let { rememberBrowser(it, queue, metadata) }
+        val queues = shell?.session?.let { rememberPreviews(it, sequence) }
+        val queue = queues?.normal
+        val browser = app?.let { rememberBrowser(it, queue, metadata, queues?.boosted, queues?.let { q -> q::setViewport }) }
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
             .onKeyEvent(browser::navigate).focusable()
         val status = shell?.session?.engines?.status?.collectAsState()?.value
         val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
+        LaunchedEffect(app, status?.installed, status?.option) {
+            if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
+        }
         val stripState = rememberLazyListState()
         val viewer = shell?.let { rememberViewer(it.session, mode) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session) else Modifier

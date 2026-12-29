@@ -90,6 +90,9 @@ class LinearGainApproximation(
         const val MIRED_LOG_GAIN = 0.0008
     }
 }
+/** The engine keys of the two controls that Boost pushes to their maximum: vibrance and saturation. */
+data class BoostControls(val vibrance: String, val saturation: String)
+
 interface RawEngine {
     /** "adobe", "rawtherapee", ... */
     val id: String
@@ -110,6 +113,24 @@ interface RawEngine {
     /** Renders full-size 16-bit TIFFs; one result per job. */
     suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult>
 
+    /** The controls Boost raises, by engine key; null when the engine has none. Not part of [SharedControl]. */
+    fun boostControls(): BoostControls? = null
+
     /** For live sliders; null when the engine has none. */
     fun approximatePreview(): ApproximatePreview? = null
 }
+
+/**
+ * What Boost sets, by engine key: the exposed maximum of both controls. Null when the engine
+ * does not name them or does not expose both for [version], so Boost is unavailable.
+ */
+fun RawEngine.boostValues(version: String): Map<String, SettingValue>? {
+    val keys = boostControls() ?: return null
+    val exposed = controls(version).associateBy { it.key }
+    val vibrance = exposed[keys.vibrance] ?: return null
+    val saturation = exposed[keys.saturation] ?: return null
+    return mapOf(keys.vibrance to SettingValue.Numeric(vibrance.max), keys.saturation to SettingValue.Numeric(saturation.max))
+}
+
+/** A copy of [job] with the boost values replacing the frame's own; everything else is as edited. Only for viewing. */
+fun FrameJob.boosted(values: Map<String, SettingValue>): FrameJob = copy(settings = settings + values)

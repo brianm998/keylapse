@@ -40,6 +40,8 @@ class RawTherapeeEngine internal constructor(
     override fun controls(version: String) = RawTherapeeControls.entries.forVersion(version)
 
     /** RawTherapee's exposure compensation is linear light, so the gain is 1.0; green is a multiplier. */
+    override fun boostControls() = BoostControls("Vibrance/Pastels", "Exposure/Saturation")
+
     override fun approximatePreview(): ApproximatePreview = LinearGainApproximation(
         "Compensation", "Temperature", "Green",
         mapOf("Compensation" to 0.0, "Temperature" to 5500.0, "Green" to 1.0),
