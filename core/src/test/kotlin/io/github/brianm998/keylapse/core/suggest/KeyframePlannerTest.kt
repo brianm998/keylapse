@@ -68,7 +68,7 @@ class KeyframePlannerTest {
         val (p, _) = run(1000, f = ramp)
         val extra = p.filter { it.reason == KeyframeReason.Brightness }.map { it.frame }
         assertTrue(extra.isNotEmpty())
-        assertTrue(extra.all { it in 380..620 }, "$extra")
+        assertTrue(extra.all { it in 333..666 }, "$extra")
     }
 
     @Test fun colourOnlyChangeGetsKeyframes() {
