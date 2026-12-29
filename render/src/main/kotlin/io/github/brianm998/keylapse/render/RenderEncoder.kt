@@ -10,7 +10,13 @@ interface RenderEncoder {
     suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome =
         VideoOutcome.Failed("HEVC unavailable")
 
-    suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path): VideoOutcome
+    /** [extraSourceFormats] are source pixel formats accepted besides 16-bit RGB, e.g. [SourceFormats.EIGHT_BIT]. */
+    suspend fun encode(
+        images: ImageSequence,
+        expected: ExpectedVideo,
+        target: Path,
+        extraSourceFormats: Set<String> = emptySet(),
+    ): VideoOutcome
     suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome
 }
 
@@ -22,10 +28,12 @@ class ProResEncoder(private val ffmpeg: String, private val ffprobe: String) : R
     override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) =
         log(target).use { hevc.encode(master, expected, target, it) }
 
-    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) =
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>) =
         log(target).use {
-            SegmentEncoder(ffmpeg, ffprobe, expected.profile)
-                .encode(images, expected.rate, expected.width, expected.height, target, it)
+            SegmentEncoder(ffmpeg, ffprobe, expected.profile).encode(
+                images, expected.rate, expected.width, expected.height, target, it,
+                extraSourceFormats = extraSourceFormats,
+            )
         }
 
     override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) =

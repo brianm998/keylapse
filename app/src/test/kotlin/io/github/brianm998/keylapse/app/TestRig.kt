@@ -79,7 +79,7 @@ class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : Raw
 class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : RenderEncoder {
     override suspend fun hevcUnavailableReason(): String? = null
 
-    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path): VideoOutcome {
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>): VideoOutcome {
         beforeEncode(images)
         return done(target, expected, images.count)
     }
