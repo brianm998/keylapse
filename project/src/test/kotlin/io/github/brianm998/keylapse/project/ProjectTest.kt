@@ -8,6 +8,8 @@ import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.SettingsLayers
+import io.github.brianm998.keylapse.core.resolveAll
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
@@ -199,6 +201,30 @@ class ProjectTest {
         val other = p.withEngine(p.engineRef("adobe")).withKeyframes(layer(9 to 0.1))
         assertEquals(p.recordOf("rawtherapee"), other.recordOf("rawtherapee"))
         assertEquals(analysis, other.recordOf("rawtherapee").analysis)
+    }
+
+    private fun resolved(p: Project) =
+        resolveAll(SettingsLayers(p.base, p.keyframes, deflicker = p.deflicker), 2, listOf(exposure, wb, profile))
+
+    @Test
+    fun oneEnginesDeflickerNeverReachesAnotherEnginesResolvedSettings() {
+        // Only rawtherapee has offsets; adobe (set up, no deflicker) must resolve without them.
+        val p = sample().copy(engines = sample().engines + ("adobe" to EngineRecord(version = "16.1", keyframes = layer(1 to 0.0, 2 to 1.0))))
+        val adobe = p.withEngine(p.engineRef("adobe"))
+        assertEquals(listOf(0.0, 1.0), resolved(adobe).map { (it.values.getValue("exposure") as SettingValue.Numeric).value })
+        assertEquals(resolved(adobe), resolved(p.viewedThrough("adobe")!!))
+        // Back on rawtherapee its own offset applies again, on frame 2 only.
+        val back = adobe.withEngine(p.engine)
+        assertEquals(listOf(0.0, 0.75), resolved(back).map { (it.values.getValue("exposure") as SettingValue.Numeric).value })
+    }
+
+    @Test
+    fun aSingleEngineProjectResolvesAsTheSharedLayersDid() {
+        val p = sample()
+        val r = p.recordOf("rawtherapee")
+        val expected = resolveAll(SettingsLayers(r.base, r.keyframes, deflicker = r.deflicker), 2, listOf(exposure, wb, profile))
+        assertEquals(expected, resolved(p))
+        assertEquals(expected, resolved(ProjectFile.decode(asV4(p).toString())))
     }
 
     @Test
