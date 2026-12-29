@@ -27,7 +27,7 @@ application {
 
 tasks.test {
     systemProperty("keylapse.test.classpath", sourceSets["test"].runtimeClasspath.asPath)
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -68,6 +68,16 @@ tasks.register<Test>("milestone4Real") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("milestone4-real") }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: suggested keyframes on the real sequence with RawTherapee (task 4474).
+// Finds the sequence through KEYLAPSE_TEST_SEQUENCE or ~/.config/keylapse/test-sequence; the raw report goes to cli/build/suggest/suggest-raw.md.
+tasks.register<Test>("suggestReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("suggest-real") }
     outputs.upToDateWhen { false }
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
