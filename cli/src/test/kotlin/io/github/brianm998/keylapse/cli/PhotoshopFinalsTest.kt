@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.engine.AdobeProgram
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.TiffReader
 import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
@@ -14,6 +15,12 @@ import io.github.brianm998.keylapse.engine.adobe.AdobeSource
 import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.render.ProResEncoder
+import io.github.brianm998.keylapse.video.ExpectedVideo
+import io.github.brianm998.keylapse.video.FrameRate
+import io.github.brianm998.keylapse.video.ImageSequence
+import io.github.brianm998.keylapse.video.VideoOutcome
+import io.github.brianm998.keylapse.video.VideoProfile
 import io.github.brianm998.keylapse.verify.BitDepthCheck
 import io.github.brianm998.keylapse.verify.SettingsCheck
 import io.github.brianm998.keylapse.verify.SettingsVerdict
@@ -61,7 +68,8 @@ object FakeOsascript {
                 "stall" -> Thread.sleep(60_000)
                 "missing" -> Unit
                 "broken" -> Files.writeString(out, "broken")
-                else -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 })
+                // Photoshop on macOS writes big-endian TIFFs (rgb48be once FFmpeg reads them).
+                else -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 }, bigEndian = true)
             }
             val lineOut = when (mode) {
                 "silent" -> return@forEachIndexed
@@ -115,6 +123,36 @@ class PhotoshopFinalsTest {
         assertEquals("save failed", assertIs<FrameResult.Failed>(results[3]).reason)
         assertEquals(1, Files.readString(dir.resolve("notice")).split("Keylapse").size - 1)
         assertEquals(modes.size.toLong(), Files.list(source).use { it.count() })
+    }
+
+    @Test fun photoshopFinalsEncodeToProRes() = runBlocking {
+        val ffmpeg = System.getProperty("keylapse.ffmpeg", "ffmpeg")
+        val ffprobe = System.getProperty("keylapse.ffprobe", "ffprobe")
+        val available = listOf(ffmpeg, ffprobe).all {
+            try {
+                val p = ProcessBuilder(it, "-version").redirectErrorStream(true).start()
+                p.inputStream.readAllBytes()
+                p.waitFor() == 0
+            } catch (e: Exception) {
+                false
+            }
+        }
+        assumeTrue(available, "ffmpeg and ffprobe are not installed")
+        val jobs = (0 until 3).map { FrameJob(raw("ok$it"), it, emptyMap()) }
+        val files = engine().renderFinals(jobs).toList().map { assertIs<FrameResult.Ok>(it).file }
+        assertEquals(3, files.size)
+        files.forEach { assertTrue(TiffReader.readInfo(it).bigEndian, "${it.fileName} is not big-endian") }
+        val numbered = Files.createDirectories(dir.resolve("numbered"))
+        files.forEachIndexed { i, f -> Files.copy(f, numbered.resolve("f%03d.tif".format(i))) }
+        val expected = ExpectedVideo(VideoProfile.PRORES_422_HQ, 160, 160, FrameRate(24), files.size)
+        val target = dir.resolve("out.mov")
+        val outcome = ProResEncoder(ffmpeg, ffprobe).encode(ImageSequence(numbered, "f%03d.tif", 0, files.size), expected, target)
+        val info = assertIs<VideoOutcome.Done>(outcome).info
+        assertTrue(Files.size(target) > 0)
+        assertEquals("prores", info.codecName)
+        assertEquals("yuv422p10le", info.pixelFormat)
+        assertEquals(160 to 160, info.width to info.height)
+        assertEquals(files.size, info.decodedFrames)
     }
 
     @Test fun rejectsCameraOutputEvenWhenDepthPasses() = runBlocking {
