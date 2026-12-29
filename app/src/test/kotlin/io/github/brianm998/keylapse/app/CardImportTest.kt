@@ -83,6 +83,7 @@ class CardImportTest {
     private suspend fun CardImportController.scanned(card: Path) {
         setSource(card)
         until("the scan") { scan.value is CardScanState.Ready }
+        recompute()
     }
 
     private fun snapshot(root: Path): List<String> = Files.walk(root).use { s ->
@@ -565,5 +566,128 @@ class CardImportTest {
         assertEquals(before, app.sequence.value!!.project.sourceFolder, "the open project stays open")
         assertTrue(app.sequence.value!!.project.keyframesByEngine.isNotEmpty())
         assertIs<SaveStatus.Failed>(app.saveStatus.value)
+    }
+
+    // ---- several timelapses on one card (part 7) ----
+
+    /** Three photos five minutes apart from 20:05 and three from 22:05, named A1..A3 and B1..B3. */
+    private fun TestRig.twoShoots(): Path {
+        records = { f, _ ->
+            val n = f.fileName.toString()
+            val hour = if (n.startsWith("A")) 20 else 22
+            invented(n, n.substring(1, 2).toInt()).copy(dateTime = "2024:05:01 %02d:%02d:00".format(hour, 5 * n.substring(1, 2).toInt()))
+        }
+        return card("A1.ARW", "A2.ARW", "A3.ARW", "B1.ARW", "B2.ARW", "B3.ARW")
+    }
+
+    private fun CardImportController.names() = summary.value.groups.map { it.name }
+
+    @Test fun twoShootsAnHourApartAreListedTickedWithDefaultNamesAndCopiedToOwnFolders() = runBlocking {
+        val r = rig()
+        val card = r.twoShoots()
+        val c = r.controller()
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "Harbour") }
+        c.scanned(card)
+        val s = c.summary.value
+        assertTrue(s.split)
+        assertEquals(listOf("Harbour-1", "Harbour-2"), c.names())
+        assertTrue(s.groups.all { it.ticked && it.photos.size == 3 })
+        assertTrue(s.canStart, s.problems.toString())
+        c.update { it.copy(sequenceName = "") }
+        assertEquals(listOf("Sequence-1", "Sequence-2"), c.names())
+        assertTrue(c.summary.value.canStart)
+        c.update { it.copy(sequenceName = "Harbour") }
+        c.start()!!.join()
+        val done = assertIs<CardRun.Finished>(c.run.value)
+        assertEquals(2, done.groups.size)
+        assertTrue(done.outcome.complete)
+        assertEquals(0, done.notSelected)
+        val dest = r.root.resolve("dest")
+        fun list(d: String) = Files.list(dest.resolve(d)).use { st -> st.map { it.fileName.toString() }.sorted().toList() }
+        assertEquals(3, list("2024-05-01_Harbour-1").size)
+        assertEquals(3, list("2024-05-01_Harbour-2").size)
+        assertTrue(list("2024-05-01_Harbour-1").all { it.contains("A") })
+        // One sequence turns splitting off.
+        c.dismissResult()
+        c.update { it.copy(oneSequence = true) }
+        assertFalse(c.summary.value.split)
+        assertEquals(dest.resolve("2024-05-01_Harbour"), c.summary.value.folder)
+    }
+
+    @Test fun changingTheGapRegroupsKeepsTypedNamesAndUntickedGroupsStayOnTheCard() = runBlocking {
+        val r = rig()
+        val card = r.twoShoots()
+        val c = r.controller()
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "H") }
+        c.scanned(card)
+        val first = c.summary.value.groups[0].key
+        val second = c.summary.value.groups[1].key
+        c.update { it.copy(groupNames = mapOf(first to "Typed"), unticked = setOf(second)) }
+        assertEquals(listOf("Typed", "H-2"), c.names())
+        assertEquals(3, c.summary.value.notSelected)
+        c.update { it.copy(gapMinutes = 1) }
+        // At one minute every photo of a shoot is its own group; the first still starts with the same photo.
+        assertEquals(6, c.summary.value.groups.size)
+        assertEquals("Typed", c.summary.value.groups[0].name)
+        c.update { it.copy(gapMinutes = 600) }
+        assertFalse(c.summary.value.split)
+        c.update { it.copy(gapMinutes = null) }
+        assertEquals(listOf("Typed", "H-2"), c.names())
+        c.start()!!.join()
+        val done = assertIs<CardRun.Finished>(c.run.value)
+        assertEquals(3, done.notSelected)
+        assertEquals(1, done.groups.size)
+        assertTrue(Files.isDirectory(r.root.resolve("dest").resolve("2024-05-01_Typed")))
+        assertFalse(Files.exists(r.root.resolve("dest").resolve("2024-05-01_H-2")))
+    }
+
+    @Test fun twoTickedGroupsWithOneFolderStopTheImport() = runBlocking {
+        val r = rig()
+        val card = r.twoShoots()
+        val c = r.controller()
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "H", datePrefix = false) }
+        c.scanned(card)
+        val g = c.summary.value.groups
+        c.update { it.copy(groupNames = mapOf(g[0].key to "Same", g[1].key to "same")) }
+        assertFalse(c.summary.value.canStart)
+        assertTrue(c.summary.value.problems.any { it.contains("same folder") })
+        assertNull(c.start())
+        c.update { it.copy(unticked = setOf(g[1].key)) }
+        assertTrue(c.summary.value.canStart)
+    }
+
+    @Test fun aFailureInOneGroupDoesNotStopTheOthersAndOnlyCompleteGroupsCountAsComplete() = runBlocking {
+        val r = rig()
+        val card = r.twoShoots()
+        val hooks = object : CopyHooks() {
+            override fun wrapOutput(part: Path, out: OutputStream): OutputStream {
+                if (part.fileName.toString().contains("_A2.ARW")) throw IOException("the disk said no")
+                return out
+            }
+        }
+        val c = r.controller(copier = CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "H") }
+        c.scanned(card)
+        c.start()!!.join()
+        val done = assertIs<CardRun.Finished>(c.run.value)
+        assertFalse(done.groups[0].outcome.complete)
+        assertTrue(done.groups[1].outcome.complete)
+        assertEquals(3, done.groups[1].outcome.copied)
+        assertFalse(done.outcome.complete)
+        assertEquals(1, done.outcome.failed.size)
+        assertNull(c.openGroup(done.groups[0].key))
+        OffscreenRenderer.render("card-import-split-result", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+    }
+
+    @Test fun theGroupListRendersOffscreen() = runBlocking {
+        val r = rig()
+        val card = r.twoShoots()
+        val c = r.controller()
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "H") }
+        c.open()
+        c.scanned(card)
+        assertTrue(c.summary.value.split)
+        val shot = OffscreenRenderer.render("card-import-split-list", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        assertTrue(shot.file.toFile().isFile)
     }
 }

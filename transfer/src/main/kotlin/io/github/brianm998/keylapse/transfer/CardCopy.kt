@@ -100,16 +100,7 @@ class CardCopy(
         if (existing == null || !Files.isDirectory(existing) || !Files.isWritable(existing)) {
             throw CopyRefused("The destination is not writable: $destination")
         }
-        var needed = 0L
-        for (p in photos) {
-            val t = destination.resolve(ImportNaming.fileName(p.path.fileName.toString(), p.localCaptureTime, rename))
-            val there = try {
-                Files.isRegularFile(t) && Files.size(t) == p.size
-            } catch (e: IOException) {
-                false
-            }
-            if (!there) needed += p.size
-        }
+        val needed = bytesToCopy(destination, photos, rename)
         val free = diskSpace.freeBytes(destination)
         if (free == null) {
             warnings += "The free space on the destination is unknown."
@@ -120,6 +111,35 @@ class CardCopy(
             )
         }
         return warnings
+    }
+
+    private fun bytesToCopy(destination: Path, photos: List<CardPhoto>, rename: Boolean): Long {
+        var needed = 0L
+        for (p in photos) {
+            val t = destination.resolve(ImportNaming.fileName(p.path.fileName.toString(), p.localCaptureTime, rename))
+            val there = try {
+                Files.isRegularFile(t) && Files.size(t) == p.size
+            } catch (e: IOException) {
+                false
+            }
+            if (!there) needed += p.size
+        }
+        return needed
+    }
+
+    /**
+     * For several folders on one disk: checks once that the free space at [parent] holds everything that is still
+     * to be copied into all of them. Each folder is still checked by [preflight]. Throws [CopyRefused].
+     */
+    fun checkTotalSpace(parent: Path, targets: List<Pair<Path, List<CardPhoto>>>, rename: Boolean = true) {
+        val needed = targets.sumOf { (dir, photos) -> bytesToCopy(dir, photos, rename) }
+        val free = diskSpace.freeBytes(parent) ?: return
+        if (free < needed + MARGIN) {
+            throw CopyRefused(
+                "Not enough space on the destination for all the sequences: ${free / MIB} MiB free, " +
+                    "${needed / MIB} MiB to copy plus a ${MARGIN / MIB} MiB margin.",
+            )
+        }
     }
 
     /**

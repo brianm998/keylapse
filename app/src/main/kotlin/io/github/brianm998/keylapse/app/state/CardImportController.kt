@@ -3,6 +3,8 @@ package io.github.brianm998.keylapse.app.state
 import io.github.brianm998.keylapse.app.MissingToolException
 import io.github.brianm998.keylapse.app.Wiring
 import io.github.brianm998.keylapse.core.ImportNaming
+import io.github.brianm998.keylapse.core.ShotGroups
+import io.github.brianm998.keylapse.core.ShotPhoto
 import io.github.brianm998.keylapse.metadata.CardPhoto
 import io.github.brianm998.keylapse.metadata.CardScan
 import io.github.brianm998.keylapse.metadata.ImportIssue
@@ -25,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.coroutines.CoroutineContext
 
 /** What the user chose in the card import dialog. The sequence name and the source are never saved. */
@@ -35,6 +38,14 @@ data class CardImportForm(
     val sequenceName: String = "",
     val datePrefix: Boolean = true,
     val renamePhotos: Boolean = true,
+    /** Minutes of gap that start a new sequence; null means the automatic value. Never saved. */
+    val gapMinutes: Int? = null,
+    /** True turns splitting off: every photo goes to one sequence. */
+    val oneSequence: Boolean = false,
+    /** Names the user typed, by the group's first photo. Never saved. */
+    val groupNames: Map<String, String> = emptyMap(),
+    /** Groups the user unticked, by the group's first photo. All groups start ticked. */
+    val unticked: Set<String> = emptySet(),
 )
 
 /** What a scan found on the card. */
@@ -60,6 +71,23 @@ sealed interface CardScanState {
     data class Ready(val contents: CardContents) : CardScanState
 }
 
+/** One timelapse found on the card, as the dialog lists it and as it will be copied. */
+class CardGroupPlan(
+    /** The relative path of the group's first photo: names and ticks stay with it when the gap changes. */
+    val key: String,
+    val number: Int,
+    val photos: List<CardPhoto>,
+    val start: LocalDateTime?,
+    val end: LocalDateTime?,
+    val bytes: Long,
+    val ticked: Boolean,
+    /** The name as typed or the default; the folder uses its cleaned form. */
+    val name: String,
+    val typed: Boolean,
+    val folderName: String?,
+    val folder: Path?,
+)
+
 /** What the choices come to. [problems] stop the import; each is a plain sentence. */
 data class CardImportSummary(
     val folderName: String? = null,
@@ -70,6 +98,16 @@ data class CardImportSummary(
     val folderExists: Boolean = false,
     val notes: List<String> = emptyList(),
     val problems: List<String> = emptyList(),
+    /** Number of timelapses found, whether or not splitting is on. */
+    val foundGroups: Int = 0,
+    /** The gap in minutes the grouping uses. */
+    val gapMinutes: Int = 10,
+    /** True when the photos are listed as several sequences. */
+    val split: Boolean = false,
+    /** Every group when [split]; empty otherwise. */
+    val groups: List<CardGroupPlan> = emptyList(),
+    /** Photos of the groups that are not ticked; they stay on the card. */
+    val notSelected: Int = 0,
 ) {
     val canStart: Boolean get() = problems.isEmpty()
 }
@@ -90,6 +128,9 @@ class CardImportOutcome(
     val complete: Boolean,
 )
 
+/** What happened to one group of a split import. */
+class CardGroupOutcome(val key: String, val name: String, val photos: Int, val outcome: CardImportOutcome)
+
 sealed interface CardRun {
     data object Idle : CardRun
 
@@ -105,7 +146,15 @@ sealed interface CardRun {
         val fraction: Float get() = if (bytesTotal <= 0) 0f else (bytesDone.toFloat() / bytesTotal).coerceIn(0f, 1f)
     }
 
-    data class Finished(val outcome: CardImportOutcome) : CardRun
+    /**
+     * [outcome] is the one group's own, or with several groups the total ([CardImportOutcome.folder] is then the
+     * destination). [groups] has an entry per group when the import was split. [notSelected] photos stayed on the card.
+     */
+    data class Finished(
+        val outcome: CardImportOutcome,
+        val groups: List<CardGroupOutcome> = emptyList(),
+        val notSelected: Int = 0,
+    ) : CardRun
 
     /** The import did not start or stopped for a reason that is not a photo's. Nothing is claimed as copied. */
     data class Failed(val reason: String) : CardRun
@@ -254,7 +303,7 @@ class CardImportController(
     /** Asks to open an incomplete import's folder; nothing opens until [confirmOpenAnyway]. */
     fun openAnyway() {
         val finished = _run.value as? CardRun.Finished ?: return
-        if (finished.outcome.complete || session == null || isRunning) return
+        if (finished.outcome.complete || finished.groups.size > 1 || session == null || isRunning) return
         _open.value = CardOpen.ConfirmAnyway
     }
 
@@ -270,7 +319,9 @@ class CardImportController(
     fun retryOpen(): Job? = openFinished(requireConfirm = false)
 
     private fun openFinished(requireConfirm: Boolean): Job? {
-        val outcome = (_run.value as? CardRun.Finished)?.outcome ?: return null
+        val finished = _run.value as? CardRun.Finished ?: return null
+        if (finished.groups.size > 1) return null
+        val outcome = finished.outcome
         if (session == null || isRunning) return null
         if (requireConfirm && _open.value != CardOpen.ConfirmAnyway) return null
         if (!requireConfirm && !(outcome.complete && _open.value is CardOpen.Failed)) return null
@@ -282,7 +333,16 @@ class CardImportController(
      * Hands the folder to the session and waits for it. The copy's result is not touched: a failure here is shown
      * as a failure to open, never as a failed copy.
      */
-    private suspend fun openSequence(outcome: CardImportOutcome) {
+    /** Opens one complete group of a split import; the dialog stays up so the others can be opened too. */
+    fun openGroup(key: String): Job? {
+        val finished = _run.value as? CardRun.Finished ?: return null
+        val group = finished.groups.firstOrNull { it.key == key } ?: return null
+        if (session == null || isRunning || !group.outcome.complete || _open.value == CardOpen.Opening) return null
+        _open.value = CardOpen.Opening
+        return scope.launch(ioContext) { openSequence(group.outcome, closeDialog = false) }
+    }
+
+    private suspend fun openSequence(outcome: CardImportOutcome, closeDialog: Boolean = true) {
         val s = session ?: return
         _open.value = CardOpen.Opening
         try {
@@ -305,7 +365,7 @@ class CardImportController(
                     )
                 } else {
                     _open.value = CardOpen.Idle
-                    _dialog.value = false
+                    if (closeDialog) _dialog.value = false
                 }
             }
             is ImportState.Failed -> _open.value = CardOpen.Failed(state.message)
@@ -364,6 +424,32 @@ class CardImportController(
         _summary.value = summarize(_form.value, _scan.value)
     }
 
+    private class Grouping(val contents: CardContents, val gapMinutes: Int?, val defaultMinutes: Int, val groups: List<io.github.brianm998.keylapse.core.ShotGroup>)
+
+    @Volatile
+    private var grouping: Grouping? = null
+
+    /** Groups the card's photos; the last result is reused until the card or the gap changes. */
+    private fun groupsFor(contents: CardContents, gapMinutes: Int?): Grouping {
+        grouping?.takeIf { it.contents === contents && it.gapMinutes == gapMinutes }?.let { return it }
+        val shots = contents.photos.mapIndexed { i, p -> ShotPhoto(i, p.localCaptureTime, p.camera, p.relativePath) }
+        val default = ((ShotGroups.defaultGapSeconds(shots) + 59) / 60).toInt()
+        val groups = ShotGroups.group(shots, gapMinutes?.let { it * 60L })
+        return Grouping(contents, gapMinutes, default, groups).also { grouping = it }
+    }
+
+    private fun resolveParent(form: CardImportForm, problems: MutableList<String>): Path? {
+        if (form.destination.isBlank()) {
+            problems += "Choose the folder to put the new sequence folder in."
+            return null
+        }
+        val p = runCatching { Path.of(form.destination.trim()).toAbsolutePath().normalize() }.getOrNull()
+        if (p == null) problems += "That destination is not a usable folder path."
+        else if (Files.exists(p) && !Files.isDirectory(p)) problems += "The destination is a file, not a folder."
+        else if (!Files.exists(p)) problems += "The destination folder does not exist."
+        return p?.takeIf { Files.isDirectory(it) }
+    }
+
     /** Checks the choices against the scan, the destination and the disk. Reads files, writes none. */
     internal fun summarize(form: CardImportForm, scan: CardScanState): CardImportSummary {
         val problems = ArrayList<String>()
@@ -380,6 +466,12 @@ class CardImportController(
         if (contents != null && contents.issues.isNotEmpty()) {
             notes += "${contents.issues.size} places on the card could not be read, so photos in them are not included."
         }
+        val grouped = contents?.takeIf { it.photos.isNotEmpty() }?.let { groupsFor(it, form.gapMinutes) }
+        val found = grouped?.groups?.size ?: 0
+        val shownGap = form.gapMinutes ?: grouped?.defaultMinutes ?: (ShotGroups.MIN_GAP_SECONDS / 60).toInt()
+        if (contents != null && grouped != null && found > 1 && !form.oneSequence) {
+            return summarizeSplit(form, contents, grouped, shownGap, problems, notes)
+        }
         val cleaned = ImportNaming.cleanName(form.sequenceName)
         if (cleaned == null) problems += "Give the sequence a name."
         else if (cleaned != form.sequenceName.trim()) notes += "The name is used as \"$cleaned\" because the system does not allow some characters."
@@ -388,16 +480,7 @@ class CardImportController(
             notes += "No photo has a capture date, so the folder name cannot start with the date."
         }
         val folderName = cleaned?.let { ImportNaming.folderName(it, first, form.datePrefix) }
-        val parent: Path? = if (form.destination.isBlank()) {
-            problems += "Choose the folder to put the new sequence folder in."
-            null
-        } else {
-            val p = runCatching { Path.of(form.destination.trim()).toAbsolutePath().normalize() }.getOrNull()
-            if (p == null) problems += "That destination is not a usable folder path."
-            else if (Files.exists(p) && !Files.isDirectory(p)) problems += "The destination is a file, not a folder."
-            else if (!Files.exists(p)) problems += "The destination folder does not exist."
-            p?.takeIf { Files.isDirectory(it) }
-        }
+        val parent = resolveParent(form, problems)
         val folder = if (parent != null && folderName != null) parent.resolve(folderName) else null
         val exists = folder != null && Files.exists(folder, LinkOption.NOFOLLOW_LINKS)
         if (folder != null && exists && !Files.isDirectory(folder)) {
@@ -417,10 +500,88 @@ class CardImportController(
         val example = contents?.photos?.firstOrNull()?.let {
             ImportNaming.fileName(it.path.fileName.toString(), it.localCaptureTime, form.renamePhotos)
         }
-        return CardImportSummary(folderName, folder, example, exists, notes, problems)
+        return CardImportSummary(folderName, folder, example, exists, notes, problems, found, shownGap)
+    }
+
+    /** The summary when the card holds several timelapses and splitting is on. */
+    private fun summarizeSplit(
+        form: CardImportForm,
+        contents: CardContents,
+        grouped: Grouping,
+        shownGap: Int,
+        problems: MutableList<String>,
+        notes: MutableList<String>,
+    ): CardImportSummary {
+        val cleanedBase = if (form.sequenceName.isBlank()) null else ImportNaming.cleanName(form.sequenceName)
+        if (form.sequenceName.isNotBlank() && cleanedBase == null) problems += "Give the sequence a name."
+        else if (cleanedBase != null && cleanedBase != form.sequenceName.trim()) {
+            notes += "The name is used as \"$cleanedBase\" because the system does not allow some characters."
+        }
+        val base = cleanedBase ?: "Sequence"
+        val parent = resolveParent(form, problems)
+        val plans = grouped.groups.mapIndexed { i, g ->
+            val key = g.first.path
+            val typedName = form.groupNames[key]?.takeIf { it.isNotBlank() }
+            val name = typedName ?: "$base-${i + 1}"
+            val ticked = key !in form.unticked
+            val cleaned = ImportNaming.cleanName(name)
+            if (ticked && cleaned == null) problems += "Give sequence ${i + 1} a name."
+            val folderName = cleaned?.let { ImportNaming.folderName(it, g.start, form.datePrefix) }
+            val photos = g.photos.map { contents.photos[it.id] }
+            CardGroupPlan(
+                key, i + 1, photos, g.start, g.end, photos.sumOf { it.size }, ticked, name, typedName != null,
+                folderName, if (parent != null && folderName != null) parent.resolve(folderName) else null,
+            )
+        }
+        val ticked = plans.filter { it.ticked }
+        if (ticked.isEmpty()) problems += "Tick at least one sequence to import."
+        ticked.filter { it.folderName != null }.groupBy { it.folderName!!.lowercase() }.values.filter { it.size > 1 }.forEach { same ->
+            problems += "Sequences ${same.joinToString(" and ") { it.number.toString() }} would use the same folder, " +
+                "${same.first().folderName}. Give them different names."
+        }
+        var existing = 0
+        for (g in ticked) {
+            val f = g.folder ?: continue
+            if (Files.exists(f, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(f)) problems += "A file named ${g.folderName} is already in the destination. Choose another name."
+                else existing++
+            }
+        }
+        if (existing > 0) notes += "${if (existing == 1) "1 of these folders already exists" else "$existing of these folders already exist"}. Photos will be added to it and nothing there will be replaced."
+        if (parent != null && ticked.isNotEmpty() && problems.isEmpty()) {
+            try {
+                val targets = ticked.map { it.folder!! to it.photos }
+                val warnings = LinkedHashSet<String>()
+                for ((dir, photos) in targets) warnings += copier.preflight(contents.root, dir, photos, form.renamePhotos)
+                if (targets.size > 1) copier.checkTotalSpace(parent, targets, form.renamePhotos)
+                notes += warnings
+            } catch (e: CopyRefused) {
+                problems += e.message ?: "The import cannot start."
+            } catch (e: IOException) {
+                problems += "The destination cannot be used: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+        val example = ticked.firstOrNull()?.photos?.firstOrNull()?.let {
+            ImportNaming.fileName(it.path.fileName.toString(), it.localCaptureTime, form.renamePhotos)
+        }
+        val left = plans.filter { !it.ticked }.sumOf { it.photos.size }
+        return CardImportSummary(null, null, example, false, notes, problems, plans.size, shownGap, true, plans, left)
     }
 
     // ---- running ----
+
+    private class Target(val key: String, val name: String, val folder: Path, val photos: List<CardPhoto>)
+
+    private fun outcomeOf(folder: Path, r: io.github.brianm998.keylapse.transfer.CopyResult) = CardImportOutcome(
+        folder, r.copied.size, r.alreadyThere.size, r.renamed.size, r.withoutCaptureTime.size, r.failed,
+        r.notAttempted.size, r.cancelled, r.stopped, r.warnings, r.complete,
+    )
+
+    private fun total(parent: Path, all: List<CardImportOutcome>) = CardImportOutcome(
+        parent, all.sumOf { it.copied }, all.sumOf { it.alreadyThere }, all.sumOf { it.renamedForClash },
+        all.sumOf { it.withoutCaptureDate }, all.flatMap { it.failed }, all.sumOf { it.notAttempted },
+        all.any { it.cancelled }, all.firstNotNullOfOrNull { it.stopped }, all.flatMap { it.warnings }, all.all { it.complete },
+    )
 
     /** Copies the photos. Returns null when the choices do not allow it. */
     fun start(): Job? {
@@ -428,38 +589,66 @@ class CardImportController(
         recompute()
         val contents = (_scan.value as? CardScanState.Ready)?.contents ?: return null
         val s = _summary.value
-        val folder = s.folder
-        if (!s.canStart || folder == null) return null
+        if (!s.canStart) return null
+        val targets = if (s.split) {
+            s.groups.filter { it.ticked }.map { Target(it.key, it.name, it.folder ?: return null, it.photos) }
+        } else {
+            listOf(Target("", "", s.folder ?: return null, contents.photos))
+        }
+        val notSelected = s.notSelected
         val rename = _form.value.renamePhotos
         cancelCopy = false
         _open.value = CardOpen.Idle
         copying = true
         val begun = nanoTime()
-        _run.value = CardRun.Running(0, contents.photos.size, 0, contents.totalBytes, null, null, false)
+        val allFiles = targets.sumOf { it.photos.size }
+        val allBytes = targets.sumOf { t -> t.photos.sumOf { it.size } }
+        _run.value = CardRun.Running(0, allFiles, 0, allBytes, null, null, false)
         val job = scope.launch(ioContext) {
             try {
-                val result = copier.copy(
-                    contents.root, folder, contents.photos, rename,
-                    isCancelled = { cancelCopy },
-                    progress = { p ->
-                        val elapsed = (nanoTime() - begun) / 1e9
-                        val left = if (p.bytesDone > 0 && elapsed >= MIN_SECONDS_FOR_ESTIMATE && p.bytesTotal >= p.bytesDone) {
-                            ((p.bytesTotal - p.bytesDone) * elapsed / p.bytesDone).toLong()
-                        } else null
-                        _run.value = CardRun.Running(p.filesDone, p.filesTotal, p.bytesDone, p.bytesTotal, p.current, left, cancelCopy)
-                    },
-                )
-                _run.value = CardRun.Finished(
-                    CardImportOutcome(
-                        folder, result.copied.size, result.alreadyThere.size, result.renamed.size,
-                        result.withoutCaptureTime.size, result.failed, result.notAttempted.size,
-                        result.cancelled, result.stopped, result.warnings, result.complete,
-                    ),
-                )
-                val outcome = (_run.value as CardRun.Finished).outcome
+                val outcomes = ArrayList<CardGroupOutcome>()
+                var filesBefore = 0
+                var bytesBefore = 0L
+                for (t in targets) {
+                    val before = filesBefore
+                    val bytesStart = bytesBefore
+                    val outcome = if (cancelCopy) {
+                        CardImportOutcome(t.folder, 0, 0, 0, 0, emptyList(), t.photos.size, true, null, emptyList(), false)
+                    } else try {
+                        outcomeOf(
+                            t.folder,
+                            copier.copy(
+                                contents.root, t.folder, t.photos, rename,
+                                isCancelled = { cancelCopy },
+                                progress = { p ->
+                                    val elapsed = (nanoTime() - begun) / 1e9
+                                    val done = bytesStart + p.bytesDone
+                                    val left = if (done > 0 && elapsed >= MIN_SECONDS_FOR_ESTIMATE && allBytes >= done) {
+                                        ((allBytes - done) * elapsed / done).toLong()
+                                    } else null
+                                    _run.value = CardRun.Running(before + p.filesDone, allFiles, done, allBytes, p.current, left, cancelCopy)
+                                },
+                            ),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // One group failing does not stop the others; nothing of it is claimed as copied.
+                        if (targets.size == 1) throw e
+                        val why = if (e is CopyRefused) e.message ?: "The import cannot start."
+                        else "The import stopped: ${e.message ?: e.javaClass.simpleName}"
+                        CardImportOutcome(t.folder, 0, 0, 0, 0, emptyList(), t.photos.size, false, why, emptyList(), false)
+                    }
+                    outcomes += CardGroupOutcome(t.key, t.name, t.photos.size, outcome)
+                    filesBefore += t.photos.size
+                    bytesBefore += t.photos.sumOf { it.size }
+                }
+                val parent = targets.first().folder.parent ?: targets.first().folder
+                val shown = if (outcomes.size == 1) outcomes.single().outcome else total(parent, outcomes.map { it.outcome })
+                _run.value = CardRun.Finished(shown, if (s.split) outcomes else emptyList(), notSelected)
                 copying = false
-                // Only a complete copy opens by itself.
-                if (outcome.complete && session != null) openSequence(outcome)
+                // Only a complete copy of a single sequence opens by itself.
+                if (outcomes.size == 1 && shown.complete && session != null) openSequence(shown)
             } catch (e: CopyRefused) {
                 _run.value = CardRun.Failed(e.message ?: "The import cannot start.")
             } catch (e: Exception) {
