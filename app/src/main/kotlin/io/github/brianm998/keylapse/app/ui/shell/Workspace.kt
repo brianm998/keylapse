@@ -21,7 +21,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
+import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.ExportController
+import io.github.brianm998.keylapse.app.ui.cardimport.CardImportOverlay
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
@@ -62,6 +64,10 @@ class ShellContext(
     val exports: ExportController? = null,
     /** Asks where to save the video; null when cancelled. */
     val chooseExportFolder: (startFolder: String) -> java.nio.file.Path? = { null },
+    /** The card import dialog; without it the import buttons do nothing. */
+    val cardImport: CardImportController? = null,
+    /** Asks for a folder with a title; null when cancelled. */
+    val chooseImportFolder: (title: String, startFolder: String) -> java.nio.file.Path? = { _, _ -> null },
     val copyToClipboard: (String) -> Unit = {},
     /** Quits the app. Called once the user has agreed to stop a running export. */
     val quit: () -> Unit = {},
@@ -107,7 +113,7 @@ fun Workspace(
                         Handle(Area.LEFT, left, horizontal - right, layout, update)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
-                        if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems)
+                        if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems, shell.cardImport?.let { it::open })
                         else views.getValue(mode).Content(viewer, browser)
                     }
                     if (right > 0) {
@@ -131,6 +137,7 @@ fun Workspace(
                 }
             }
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
         }
     }
 }

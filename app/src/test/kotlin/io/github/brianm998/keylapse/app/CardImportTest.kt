@@ -1,0 +1,374 @@
+package io.github.brianm998.keylapse.app
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import io.github.brianm998.keylapse.app.state.CardImportController
+import io.github.brianm998.keylapse.app.state.CardImportStore
+import io.github.brianm998.keylapse.app.state.CardRun
+import io.github.brianm998.keylapse.app.state.CardScanState
+import io.github.brianm998.keylapse.app.state.ImportOptions
+import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.ui.cardimport.CardImportOverlay
+import io.github.brianm998.keylapse.platform.DiskSpace
+import io.github.brianm998.keylapse.transfer.CardCopy
+import io.github.brianm998.keylapse.transfer.CopyHooks
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CardImportTest {
+    private val rigs = ArrayList<TestRig>()
+    private fun rig(block: TestRig.() -> Unit = {}) = TestRig().apply(block).also { rigs += it }
+
+    private fun space(free: Long) = object : DiskSpace {
+        override fun freeBytes(path: Path): Long? = free
+    }
+
+    @AfterTest fun clean() = rigs.forEach { it.close() }
+
+    private fun TestRig.card(vararg names: String): Path {
+        val dir = Files.createDirectories(root.resolve("card").resolve("DCIM").resolve("100TEST"))
+        for (n in names) Files.writeString(dir.resolve(n), "raw $n")
+        Files.writeString(root.resolve("card").resolve("NOTE.TXT"), "not a photo")
+        return root.resolve("card")
+    }
+
+    private fun TestRig.destination(): Path = Files.createDirectories(root.resolve("dest"))
+
+    private fun TestRig.options() = CardImportStore(root.resolve("data").resolve("import-options.json"))
+
+    private fun TestRig.controller(
+        copier: CardCopy? = null,
+        store: CardImportStore = options(),
+    ) = CardImportController(
+        scope, wiring, store, copier = copier ?: CardCopy(space(Long.MAX_VALUE)),
+    )
+
+    private suspend fun until(what: String, cond: () -> Boolean) {
+        try {
+            withTimeout(20_000) { while (!cond()) delay(10) }
+        } catch (e: Exception) {
+            error("Timed out waiting for $what")
+        }
+    }
+
+    private suspend fun CardImportController.scanned(card: Path) {
+        setSource(card)
+        until("the scan") { scan.value is CardScanState.Ready }
+    }
+
+    private fun snapshot(root: Path): List<String> = Files.walk(root).use { s ->
+        s.sorted().map {
+            val data = if (Files.isRegularFile(it)) Files.readAllBytes(it).contentHashCode() else 0
+            "${root.relativize(it)} ${Files.isDirectory(it)} ${if (Files.isRegularFile(it)) Files.size(it) else 0} ${Files.getLastModifiedTime(it).toMillis()} $data"
+        }.toList()
+    }
+
+    private fun readyController(r: TestRig, name: String = "Harbour"): Pair<CardImportController, Path> {
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val dest = r.destination()
+        val c = r.controller()
+        c.update { it.copy(destination = dest.toString(), sequenceName = name) }
+        return c to card
+    }
+
+    @Test fun theSummaryShowsTheExactFolderAndAnExampleNameAndFollowsBothCheckboxes() = runBlocking {
+        val r = rig()
+        val (c, card) = readyController(r)
+        c.scanned(card)
+        val contents = (c.scan.value as CardScanState.Ready).contents
+        assertEquals(3, contents.photos.size)
+        assertEquals(1, contents.skipped)
+        assertEquals(java.time.LocalDate.of(2024, 5, 1), contents.firstDate)
+        val dest = r.root.resolve("dest")
+        assertEquals(dest.resolve("2024-05-01_Harbour"), c.summary.value.folder)
+        assertEquals("20240501-200000_A.ARW", c.summary.value.exampleName)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        c.update { it.copy(datePrefix = false) }
+        assertEquals(dest.resolve("Harbour"), c.summary.value.folder)
+        c.update { it.copy(renamePhotos = false) }
+        assertEquals("A.ARW", c.summary.value.exampleName)
+        c.update { it.copy(sequenceName = "My: Harbour") }
+        assertEquals(dest.resolve("My_-Harbour"), c.summary.value.folder)
+    }
+
+    @Test fun importCopiesWithTheChosenNamesAndTheCardSnapshotIsIdentical() = runBlocking {
+        val r = rig()
+        val (c, card) = readyController(r)
+        c.scanned(card)
+        val before = snapshot(card)
+        c.start()!!.join()
+        val done = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertTrue(done.complete)
+        assertEquals(3, done.copied)
+        val folder = r.root.resolve("dest").resolve("2024-05-01_Harbour")
+        assertEquals(
+            listOf("20240501-200000_A.ARW", "20240501-200100_B.ARW", "20240501-200200_C.ARW"),
+            Files.list(folder).use { s -> s.map { it.fileName.toString() }.sorted().toList() },
+        )
+        assertEquals(before, snapshot(card))
+        // Importing again adds nothing and replaces nothing.
+        c.dismissResult()
+        assertTrue(c.summary.value.notes.any { it.contains("nothing there will be replaced") })
+        c.start()!!.join()
+        val again = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertEquals(0, again.copied)
+        assertEquals(3, again.alreadyThere)
+    }
+
+    @Test fun withBothCheckboxesOffTheResultKeepsTheCardNames() = runBlocking {
+        val r = rig()
+        val (c, card) = readyController(r)
+        c.update { it.copy(datePrefix = false, renamePhotos = false) }
+        c.scanned(card)
+        c.start()!!.join()
+        assertTrue(assertIs<CardRun.Finished>(c.run.value).outcome.complete)
+        assertEquals(
+            listOf("A.ARW", "B.ARW", "C.ARW"),
+            Files.list(r.root.resolve("dest").resolve("Harbour")).use { s -> s.map { it.fileName.toString() }.sorted().toList() },
+        )
+    }
+
+    @Test fun eachProblemIsAPlainSentenceAndStopsTheImport() = runBlocking {
+        val r = rig()
+        val c = r.controller()
+        assertTrue(c.summary.value.problems.any { it.contains("Choose the card") })
+        assertNull(c.start())
+        val card = r.card("A.ARW")
+        c.scanned(card)
+        val problems = c.summary.value.problems
+        assertTrue(problems.any { it.contains("Choose the folder") }, problems.toString())
+        assertTrue(problems.any { it.contains("name") }, problems.toString())
+        assertFalse(c.summary.value.canStart)
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "...") }
+        assertTrue(c.summary.value.problems.any { it.contains("name") })
+        c.update { it.copy(sequenceName = "Ok") }
+        assertTrue(c.summary.value.canStart)
+        // No space: the check reads free bytes through the controller's disk.
+        val tight = CardImportController(r.scope, r.wiring, r.options(), copier = CardCopy(space(10L)))
+        tight.update { it.copy(destination = r.destination().toString(), sequenceName = "Ok") }
+        tight.scanned(card)
+        assertTrue(tight.summary.value.problems.any { it.contains("Not enough space") }, tight.summary.value.problems.toString())
+        assertNull(tight.start())
+        // A folder with no raws.
+        val empty = Files.createDirectories(r.root.resolve("empty"))
+        c.scanned(empty)
+        assertTrue(c.summary.value.problems.any { it.contains("no raw photos") })
+        // A destination inside the card.
+        c.scanned(card)
+        c.update { it.copy(destination = card.resolve("DCIM").toString()) }
+        assertFalse(c.summary.value.canStart)
+    }
+
+    @Test fun destinationAndCheckboxesSurviveARestartButNotTheNameOrSource() {
+        val r = rig()
+        val store = r.options()
+        val first = r.controller(store = store)
+        first.update { it.copy(destination = "/somewhere", sequenceName = "Secret", source = "/card", datePrefix = false, renamePhotos = false) }
+        val second = r.controller(store = store)
+        val f = second.form.value
+        assertEquals("/somewhere", f.destination)
+        assertFalse(f.datePrefix)
+        assertFalse(f.renamePhotos)
+        assertEquals("", f.sequenceName)
+        assertEquals("", f.source)
+        val text = Files.readString(r.root.resolve("data").resolve("import-options.json"))
+        assertFalse(text.contains("Secret") || text.contains("/card"))
+        // An unreadable file means defaults.
+        Files.writeString(r.root.resolve("data").resolve("import-options.json"), "{ not json")
+        assertEquals(ImportOptions(), store.load())
+        assertEquals(ImportOptions(), CardImportStore(r.root.resolve("missing").resolve("x.json")).load())
+    }
+
+    @Test fun cancelStopsAScanAndChoosingAnotherSourceCancelsTheRunningScan() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val entered = java.util.concurrent.atomic.AtomicInteger()
+        r.onRead = { entered.incrementAndGet(); awaitCancellation() }
+        val c = r.controller()
+        c.setSource(card)
+        until("the read") { entered.get() == 1 }
+        c.cancel()
+        assertEquals(CardScanState.Cancelled, c.scan.value)
+        assertTrue(c.summary.value.problems.any { it.contains("cancelled") })
+        r.onRead = {}
+        c.scanned(card)
+        // Another source replaces a scan in flight: only the second result is used.
+        r.onRead = { entered.incrementAndGet(); awaitCancellation() }
+        c.setSource(card)
+        until("the second read") { entered.get() == 2 }
+        r.onRead = {}
+        val other = Files.createDirectories(r.root.resolve("other"))
+        Files.writeString(other.resolve("Z.ARW"), "raw z")
+        c.setSource(other)
+        until("the second scan") { (c.scan.value as? CardScanState.Ready)?.contents?.root == other }
+        delay(100)
+        assertEquals(other, (c.scan.value as CardScanState.Ready).contents.root)
+    }
+
+    @Test fun cancelDuringTheCopyKeepsFinishedPhotosRemovesThePartAndNamesWhatWasNotCopied() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val dest = r.destination()
+        val opened = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hooks = object : CopyHooks() {
+            override fun openInput(path: Path): InputStream {
+                if (path.fileName.toString() == "B.ARW") {
+                    opened.countDown()
+                    release.await(20, TimeUnit.SECONDS)
+                }
+                return super.openInput(path)
+            }
+        }
+        val c = r.controller(copier = CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        c.update { it.copy(destination = dest.toString(), sequenceName = "Cancelled") }
+        c.scanned(card)
+        val job = c.start()!!
+        assertTrue(opened.await(20, TimeUnit.SECONDS))
+        assertNotNull(c.refusal(), "another folder is refused while the copy runs")
+        r.photos("a.ARW")
+        r.session.openGuard = c::refusal
+        r.session.importFolder(r.source).join()
+        val refused = assertIs<io.github.brianm998.keylapse.app.state.ImportState.Failed>(r.session.importState.value)
+        assertTrue(refused.message.contains("card import is running"))
+        assertTrue(r.app.sequence.value == null)
+        c.cancel()
+        assertTrue((c.run.value as CardRun.Running).cancelling)
+        release.countDown()
+        job.join()
+        val o = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertTrue(o.cancelled)
+        assertFalse(o.complete)
+        assertEquals(1, o.copied)
+        assertEquals(2, o.notAttempted)
+        val folder = dest.resolve("2024-05-01_Cancelled")
+        Files.list(folder).use { s -> assertTrue(s.noneMatch { it.fileName.toString().endsWith(".keylapse-part") }) }
+        assertNull(c.refusal())
+    }
+
+    private fun assertNotNull(v: Any?, message: String) = assertTrue(v != null, message)
+
+    @Test fun quittingDuringACopyCancelsItAndWaitsForThePartFileToGo() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW")
+        val dest = r.destination()
+        val opened = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hooks = object : CopyHooks() {
+            override fun openInput(path: Path): InputStream {
+                opened.countDown()
+                release.await(20, TimeUnit.SECONDS)
+                return super.openInput(path)
+            }
+        }
+        val c = r.controller(copier = CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        c.update { it.copy(destination = dest.toString(), sequenceName = "Quit") }
+        c.scanned(card)
+        c.start()
+        assertTrue(opened.await(20, TimeUnit.SECONDS))
+        Thread { Thread.sleep(200); release.countDown() }.start()
+        c.stopForQuit()
+        assertFalse(c.isRunning)
+        Files.list(dest.resolve("2024-05-01_Quit")).use { s -> assertTrue(s.noneMatch { it.fileName.toString().endsWith(".keylapse-part") }) }
+    }
+
+    @Test fun aFailedPhotoIsNamedAndTheResultIsNotCalledComplete() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val hooks = object : CopyHooks() {
+            override fun wrapOutput(part: Path, out: OutputStream): OutputStream {
+                if (part.fileName.toString().contains("_B.ARW")) throw IOException("the disk said no")
+                return out
+            }
+        }
+        val c = r.controller(copier = CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        c.update { it.copy(destination = r.destination().toString(), sequenceName = "Failing") }
+        c.scanned(card)
+        c.start()!!.join()
+        val o = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertFalse(o.complete)
+        assertEquals(2, o.copied)
+        assertEquals(listOf("DCIM/100TEST/B.ARW"), o.failed.map { it.cardPath })
+        assertTrue(o.failed.single().reason.contains("the disk said no"))
+    }
+
+    @Test fun withoutExifToolTheDialogShowsWhereToGetIt() = runBlocking {
+        val r = rig()
+        val w = r.wiring
+        val missing = Wiring(
+            metadata = { throw MissingToolException("ExifTool was not found.") }, facts = w.facts, engineFor = w.engineFor,
+            verificationFolder = w.verificationFolder, workBase = w.workBase, recentFile = w.recentFile, projectBase = w.projectBase,
+            toolProblems = listOf(ToolProblem("ExifTool", "ExifTool was not found.", "brew install exiftool")),
+        )
+        val c = CardImportController(r.scope, missing, r.options())
+        c.open()
+        assertIs<CardScanState.NoExifTool>(c.scan.value)
+        assertEquals("brew install exiftool", c.toolProblems.single().whereToGet)
+        assertFalse(c.summary.value.canStart)
+        val shot = OffscreenRenderer.render("card-import-no-exiftool", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        assertTrue(shot.file.toFile().isFile)
+    }
+
+    @Test fun theDialogRendersOffscreenEmptyReadyRunningCompleteAndWithFailures() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val dest = r.destination()
+        val gate = CountDownLatch(1)
+        val opened = CountDownLatch(1)
+        val hooks = object : CopyHooks() {
+            override fun openInput(path: Path): InputStream {
+                if (path.fileName.toString() == "B.ARW") { opened.countDown(); gate.await(20, TimeUnit.SECONDS) }
+                return super.openInput(path)
+            }
+
+            override fun wrapOutput(part: Path, out: OutputStream): OutputStream {
+                if (part.fileName.toString().contains("_C.ARW")) throw IOException("the disk said no")
+                return out
+            }
+        }
+        val c = r.controller(copier = CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        fun draw(name: String) = OffscreenRenderer.render(name, 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        val closed = OffscreenRenderer.render("card-import-closed", 700, 900) { KeylapseTheme { Box(Modifier.fillMaxSize()) {} } }
+        c.open()
+        val empty = draw("card-import-empty")
+        assertNotEquals(closed.pixel(350, 450), empty.pixel(350, 450), "the dialog draws")
+        c.update { it.copy(destination = dest.toString(), sequenceName = "Render") }
+        c.scanned(card)
+        val ready = draw("card-import-ready")
+        assertTrue(ready.file.toFile().isFile)
+        c.start()
+        assertTrue(opened.await(20, TimeUnit.SECONDS))
+        draw("card-import-running")
+        gate.countDown()
+        until("the end") { c.run.value is CardRun.Finished }
+        assertEquals(1, assertIs<CardRun.Finished>(c.run.value).outcome.failed.size)
+        draw("card-import-failures")
+        // A complete result.
+        c.dismissResult()
+        val plain = r.controller(store = CardImportStore(r.root.resolve("data2").resolve("o.json")))
+        plain.update { it.copy(destination = dest.toString(), sequenceName = "Complete") }
+        plain.scanned(card.also { Files.deleteIfExists(it.resolve("DCIM/100TEST/C.ARW")) })
+        plain.start()!!.join()
+        assertTrue(assertIs<CardRun.Finished>(plain.run.value).outcome.complete)
+        plain.open()
+        OffscreenRenderer.render("card-import-complete", 700, 900) { KeylapseTheme { CardImportOverlay(plain) } }
+    }
+}

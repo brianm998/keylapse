@@ -30,6 +30,21 @@ An 8-bit final frame holds 256 shades per colour channel, which can leave visibl
 
 ## Import and edit
 
+### Import from a card
+
+Choose **File → Import from Card…**, or **Import from card…** on the start screen next to **Open folder…**. ExifTool must be installed; the dialog says where to get it if it is missing.
+
+1. Under **From**, choose the card (or any folder of raws). Keylapse shows how many photos it found, their total size, the dates they were taken and how many other files it will leave alone. Cancel stops the reading.
+2. Under **To**, choose the folder that will hold the new sequence folder, and type a **Sequence name**. Characters the system does not allow are replaced.
+3. Leave **Start the folder name with the date** on to get a folder such as `2026-12-28_Harbour`, using the first photo's date. Leave **Start each photo's name with its capture date and time** on to get names such as `20261228-063015_DSC00123.ARW`, from the camera's own clock. Turn either off to keep the plain names. The dialog shows the full folder and a real example name, and updates as you type. Your destination and both choices are remembered; the name and the card are not.
+4. Select **Import**. It cannot start until there is a card with raws, a destination, a usable name and enough free space; the dialog says which is missing in a sentence.
+
+The card is never changed: Keylapse only reads it. Every photo is copied to a temporary part file, read back and compared with the original by checksum, and only then given its name. Nothing already in the destination is replaced. If the folder already exists, photos are added to it; an identical photo that is already there is left as it is, and a different file with the same name gets a number such as `-2` before the extension. Photos without a capture date keep their names. While a copy runs the dialog shows photos and bytes done, the current file and the time left. **Cancel** keeps the photos already copied and removes the unfinished one. Quitting during a copy cancels it first. You cannot open another folder until the import ends.
+
+The summary lists what was copied, what was already there, what was renamed because of a name clash, what had no capture date and any photo that failed, by name. Only a result with no failures and no cancellation says that every photo was copied and checked. Keylapse never tells you to erase the card; that is your decision, after you have checked the copy.
+
+After an import, open the new folder with **Open Folder…** as any other folder of raws.
+
 Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Windows) or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
 
 ![Frame workspace with a generated landscape, keyframes on the left, controls on the right and thumbnails below](design/mockup-frame.png)
