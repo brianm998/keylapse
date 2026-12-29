@@ -242,7 +242,7 @@ class CurvesTest {
     fun draggingAMarkerMovesTheKeyframeInOneUndoStepAndEscapeOrOccupiedChangeNothing() = runTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
-        app.open(dir.resolve("t.keylapse"), project(100, 10 to 3000.0, 60 to 6000.0, 80 to 4000.0))
+        app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0, 9 to 4000.0))
         dragScene(app, LazyListState()) { scene, axis ->
             fun settle() = repeat(3) { scene.render().close() }
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
@@ -264,20 +264,20 @@ class CurvesTest {
             // The plot fills the strip's 120 dp below the legend row; a value at the bottom of its range sits 6 px above the bottom.
             // The legend row's height is not fixed, so look for the row that grabs it; misses only scrub.
             val y = (96..119).map { it.toFloat() }.firstOrNull { y ->
-                drag(10, 25, y)
-                framesOf(app).any { it.frame == 25 }
+                drag(2, 4, y)
+                framesOf(app).any { it.frame == 4 }
             } ?: error("the marker could not be grabbed; frame ${app.currentFrame.value}, history ${app.history.value!!.labels}")
-            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
+            assertEquals(listOf(4, 5, 9), framesOf(app).map { it.frame })
             assertEquals(SettingValue.Numeric(3000.0), framesOf(app).first().value)
             assertEquals(labels + 1, app.history.value!!.labels.size)
             // Occupied target and Escape change nothing.
-            drag(25, 60, y)
-            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
-            drag(25, 40, y, escape = true)
-            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
+            drag(4, 5, y)
+            assertEquals(listOf(4, 5, 9), framesOf(app).map { it.frame })
+            drag(4, 7, y, escape = true)
+            assertEquals(listOf(4, 5, 9), framesOf(app).map { it.frame })
             assertEquals(labels + 1, app.history.value!!.labels.size)
             app.undo()
-            assertEquals(listOf(10, 60, 80), framesOf(app).map { it.frame })
+            assertEquals(listOf(2, 5, 9), framesOf(app).map { it.frame })
         }
     }
 }

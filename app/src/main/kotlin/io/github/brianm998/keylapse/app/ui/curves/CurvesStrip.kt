@@ -152,6 +152,7 @@ internal fun CurvesStrip(
                     } while (change.pressed)
                     return@awaitEachGesture
                 }
+                app.setCurrentFrame(hit.frame)
                 val taken = shownNow.firstOrNull { it.id == SETTING_PREFIX + hit.controlId }?.keyframes.orEmpty()
                 fun start(to: Int) = KeyframeDrag(hit.controlId, hit.frame, to, to == hit.frame || to !in taken)
                 drag = start(hit.frame)
