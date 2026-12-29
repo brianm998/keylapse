@@ -14,6 +14,10 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 - Bundled FFmpeg (GPL, with libx265), ffprobe and ExifTool in native packages; notices and licence files.
 - Packages: Linux `.deb` and portable archive, Windows `.msi` (unsigned), macOS `.dmg` script (signing and notarizing untested).
 
+### Changed
+
+- On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [UNTESTED] on screen; folder mode was read in JDK 20 sources only.
+
 ### Known limits
 
 - Photoshop finals, Windows Adobe support, signing and notarizing are untested: see the checklist.
