@@ -2,7 +2,14 @@ package io.github.brianm998.keylapse.app.ui
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import io.github.brianm998.keylapse.app.state.AppState
@@ -23,22 +30,39 @@ class PlaybackBarTest {
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
             Project("/photos/seq", (1..30).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val scene = ImageComposeScene(640, 34, Density(1f)) {
-            KeylapseTheme { rememberBrowser(app)?.let { Playback(null, it) } }
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(null, browser) }
+                }
+            }
         }
         try {
-            fun draw() = repeat(4) { scene.render().close() }
-            fun click(x: Float) {
-                scene.sendPointerEvent(PointerEventType.Press, Offset(x, 17f))
-                scene.sendPointerEvent(PointerEventType.Release, Offset(x, 17f))
-                draw()
+            // The x range of the selected (filled) choice, found from the pixels of the bar's middle row.
+            fun selectedSpan(): IntRange {
+                val image = scene.render()
+                val map = image.toComposeImageBitmap().toPixelMap()
+                image.close()
+                val xs = (0 until 640).filter { map[it, 17] == KeylapseColors.Selected }
+                assertTrue(xs.size > 20, "no selected choice drawn")
+                return xs.first()..xs.last()
             }
-            draw()
+            fun click(x: Int) {
+                scene.sendPointerEvent(PointerEventType.Press, Offset(x.toFloat(), 17f))
+                scene.sendPointerEvent(PointerEventType.Release, Offset(x.toFloat(), 17f))
+                repeat(4) { scene.render().close() }
+            }
+            repeat(4) { scene.render().close() }
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
-            // Keyframes is the rightmost choice, just inside the 14 dp padding.
-            click(640f - 14f - 20f)
+            val all = selectedSpan()
+            // Both choices fit inside the bar, inside its 14 dp padding.
+            assertTrue(all.last < 640 - 14 - 40, "Keyframes does not fit: ${all}")
+            click(all.last + 30)
             assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
-            // The choices do not move when the count appears: All frames is left of it.
-            click(640f - 14f - 90f - 25f)
+            // The choices do not move when the count appears.
+            val keyframes = selectedSpan()
+            assertEquals(all.last + 1, keyframes.first)
+            assertTrue(keyframes.last <= 640 - 14)
+            click(all.first + 30)
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
         } finally {
             scene.close()
