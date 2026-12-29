@@ -15,7 +15,35 @@ object Migration {
         1 to ::v1ToV2, 2 to ::v2ToV3,
         // New analysis fields have defaults. Existing rectangles remain in engine pixels.
         3 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(4))) },
+        4 to ::v4ToV5,
     )
+
+    /**
+     * Version 4 shared `layers.base`, `layers.deflicker` and `analysis` between engines and stored keyframes per
+     * engine. Version 5 has one record per engine under `engines`. The shared values go to the engine that was
+     * active; the other engines keep their keyframes, with unknown version, no deflicker and default base.
+     */
+    private fun v4ToV5(old: JsonObject): JsonObject {
+        val engine = old["engine"] as? JsonObject
+            ?: throw ProjectFormatException("Version 4 project file has no engine.")
+        val activeId = engine["id"]?.jsonPrimitive?.contentOrNull
+            ?: throw ProjectFormatException("Version 4 project file has no engine id.")
+        val layers = old["layers"] as? JsonObject ?: JsonObject(emptyMap())
+        val keyframes = layers["keyframes"] as? JsonObject ?: JsonObject(emptyMap())
+        val records = LinkedHashMap<String, JsonElement>()
+        for ((id, list) in keyframes) records[id] = JsonObject(mapOf("keyframes" to list))
+        val active = LinkedHashMap<String, JsonElement>((records[activeId] as? JsonObject) ?: emptyMap())
+        active["version"] = engine["version"] ?: JsonNull
+        layers["base"]?.let { active["base"] = it }
+        layers["deflicker"]?.let { active["deflicker"] = it }
+        old["analysis"]?.takeIf { it !is JsonNull }?.let { active["analysis"] = it }
+        records[activeId] = JsonObject(active.filterValues { it !is JsonNull })
+        val out = LinkedHashMap<String, JsonElement>()
+        for ((k, v) in old) if (k != "layers" && k != "analysis") out[k] = v
+        out["schemaVersion"] = JsonPrimitive(5)
+        out["engines"] = JsonObject(records)
+        return JsonObject(out)
+    }
 
     // Older offsets have no measured target to establish that they are current.
     private fun v2ToV3(old: JsonObject): JsonObject {

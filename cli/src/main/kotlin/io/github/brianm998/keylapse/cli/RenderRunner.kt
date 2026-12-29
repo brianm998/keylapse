@@ -16,6 +16,7 @@ import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.metadata.ImportIssue
 import io.github.brianm998.keylapse.metadata.IssueKind
+import io.github.brianm998.keylapse.project.EngineRecord
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.ExportSettings
 import io.github.brianm998.keylapse.project.FrameRecord
@@ -186,10 +187,12 @@ class RenderRunner(
                     FrameRecord(it.fileName, Files.size(path), Files.getLastModifiedTime(path).toMillis())
                 },
                 engine = EngineRef(probe.id, installed.version),
-                base = plan.layers.base,
-                keyframesByEngine = mapOf(probe.id to plan.layers.keyframes),
-                deflicker = result.layer,
-                analysis = result.analysis,
+                engines = mapOf(
+                    probe.id to EngineRecord(
+                        version = installed.version, base = plan.layers.base, keyframes = plan.layers.keyframes,
+                        deflicker = result.layer, analysis = result.analysis,
+                    ),
+                ),
                 preview = PreviewSettings(640, 640),
                 export = ExportSettings(
                     (request.rate.numerator.toDouble() / request.rate.denominator).roundToInt(),

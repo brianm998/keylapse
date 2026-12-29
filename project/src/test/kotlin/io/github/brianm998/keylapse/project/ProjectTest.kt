@@ -11,6 +11,8 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -35,18 +37,56 @@ class ProjectTest {
         sourceFolder = "/photos/seq",
         frames = listOf(FrameRecord("a.ARW", 10, 1000), FrameRecord("b.ARW", 20, 2000)),
         engine = EngineRef("rawtherapee", "5.10"),
-        base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.5), "profile" to SettingValue.Text("x"))),
-        keyframesByEngine = mapOf(
-            "rawtherapee" to KeyframeLayer(
-                listOf(
-                    Keyframes(exposure, listOf(Keyframe(1, SettingValue.Numeric(0.0)), Keyframe(2, SettingValue.Numeric(1.0)))),
-                    Keyframes(wb, listOf(Keyframe(1, SettingValue.Numeric(4000.0)))),
-                    Keyframes(profile, listOf(Keyframe(2, SettingValue.Text("b")))),
+        engines = mapOf(
+            "rawtherapee" to EngineRecord(
+                version = "5.10",
+                base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.5), "profile" to SettingValue.Text("x"))),
+                keyframes = KeyframeLayer(
+                    listOf(
+                        Keyframes(exposure, listOf(Keyframe(1, SettingValue.Numeric(0.0)), Keyframe(2, SettingValue.Numeric(1.0)))),
+                        Keyframes(wb, listOf(Keyframe(1, SettingValue.Numeric(4000.0)))),
+                        Keyframes(profile, listOf(Keyframe(2, SettingValue.Text("b")))),
+                    ),
                 ),
+                deflicker = DeflickerLayer(mapOf(2 to -0.25)),
             ),
-        ),
-        deflicker = DeflickerLayer(mapOf(2 to -0.25)),
+        )
     )
+
+    private val analysis = DeflickerAnalysis(mapOf(1 to -2.5, 2 to -2.3), 9, Area(1, 2, 8, 9), DeflickerState.CONVERGED)
+
+    /** [sample] plus a second, set-up engine with its own version, base, keyframes and deflicker result. */
+    private fun twoEngines(): Project = sample().let {
+        it.copy(
+            engines = it.engines + ("adobe" to EngineRecord(
+                version = "16.1",
+                base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(-1.0))),
+                keyframes = layer(3 to 0.7),
+                deflicker = DeflickerLayer(mapOf(1 to 0.9, 2 to 0.8)),
+                analysis = analysis.copy(window = 5),
+            )),
+        ).withAnalysis(analysis)
+    }
+
+    /** The JSON of [p] as schema version 4 wrote it: shared base, deflicker and analysis, keyframes per engine. */
+    private fun asV4(p: Project, version: Int = 4): JsonObject {
+        val json = ProjectFile.json.parseToJsonElement(ProjectFile.encode(p)).jsonObject
+        val engines = json.getValue("engines").jsonObject
+        val active = engines.getValue(p.engine.id).jsonObject
+        val layers = JsonObject(
+            mapOf(
+                "base" to (active["base"] ?: JsonObject(emptyMap())),
+                "keyframes" to JsonObject(engines.mapValues { it.value.jsonObject["keyframes"] ?: JsonArray(emptyList()) }),
+                "deflicker" to (active["deflicker"] ?: JsonObject(emptyMap())),
+            ),
+        )
+        return JsonObject(
+            json.filterKeys { it != "engines" } + mapOf(
+                "schemaVersion" to JsonPrimitive(version), "layers" to layers,
+                "analysis" to (active["analysis"] ?: JsonNull),
+            ),
+        )
+    }
 
     private fun tmp(): Path = Files.createTempDirectory("keylapse-project-test")
 
@@ -71,6 +111,7 @@ class ProjectTest {
         assertEquals(p.sourceFolder, back.sourceFolder)
         assertEquals(p.frames, back.frames)
         assertEquals(p.engine, back.engine)
+        assertEquals(p.engines, back.engines)
         assertEquals(p.base.values, back.base.values)
         assertEquals(p.deflicker.offsets, back.deflicker.offsets)
         assertEquals(p.preview, back.preview)
@@ -84,10 +125,9 @@ class ProjectTest {
 
     @Test
     fun deflickerAnalysisSurvivesSaveAndBecomesStaleAfterEditing() {
-        val analysis = DeflickerAnalysis(mapOf(1 to -2.5, 2 to -2.3), 9, Area(1, 2, 8, 9), DeflickerState.CONVERGED)
-        val saved = ProjectFile.decode(ProjectFile.encode(sample().copy(analysis = analysis)))
+        val saved = ProjectFile.decode(ProjectFile.encode(sample().withAnalysis(analysis)))
         assertEquals(analysis, saved.analysis)
-        val json = ProjectFile.json.parseToJsonElement(ProjectFile.encode(saved)).jsonObject
+        val json = asV4(saved)
         val oldFields = json.getValue("analysis").jsonObject.filterKeys { it in setOf("target", "window", "area", "state") }
         val legacy = JsonObject(json + mapOf("schemaVersion" to JsonPrimitive(3), "analysis" to JsonObject(oldFields)))
         assertEquals(analysis, ProjectFile.decode(legacy.toString()).analysis)
@@ -98,9 +138,8 @@ class ProjectTest {
 
     @Test
     fun versionTwoKeepsOffsetsWithoutClaimingTheyAreCurrent() {
-        val v2 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 4", "\"schemaVersion\": 2")
-            .replace(",\n    \"analysis\": null", "")
-        val migrated = ProjectFile.decode(v2)
+        val v2 = JsonObject(asV4(sample(), 2).filterKeys { it != "analysis" })
+        val migrated = ProjectFile.decode(v2.toString())
         assertEquals(sample().deflicker.offsets, migrated.deflicker.offsets)
         assertEquals(DeflickerState.STALE, migrated.analysis?.state)
     }
@@ -114,6 +153,86 @@ class ProjectTest {
         assertEquals(setOf("rawtherapee", "other"), back.keyframesByEngine.keys)
         assertEquals(3, back.keyframesByEngine.getValue("rawtherapee").byControl.size)
         assertEquals(1, back.keyframes.byControl.size)
+    }
+
+    @Test
+    fun saveAndLoadKeepsTwoEnginesApart() {
+        val p = twoEngines()
+        val back = ProjectFile.decode(ProjectFile.encode(p))
+        assertEquals(p, back)
+        assertEquals("5.10", back.engine.version)
+        assertEquals("16.1", back.engineRef("adobe").version)
+        val adobe = back.withEngine(back.engineRef("adobe"))
+        assertEquals(EngineRef("adobe", "16.1"), adobe.engine)
+        assertEquals(SettingValue.Numeric(-1.0), adobe.base.values["exposure"])
+        assertEquals(mapOf(1 to 0.9, 2 to 0.8), adobe.deflicker.offsets)
+        assertEquals(5, adobe.analysis?.window)
+        assertEquals(listOf(3), adobe.keyframes.byControl.getValue("exposure").frames.map { it.frame })
+        assertEquals(mapOf(2 to -0.25), back.deflicker.offsets)
+    }
+
+    @Test
+    fun everyOlderVersionLoadsWithNothingLost() {
+        val p = twoEngines()
+        for (v in 2..4) {
+            val old = ProjectFile.decode(asV4(p, v).toString())
+            // Everything of the active engine, and the other engine's keyframes; the rest of that one is default.
+            val rt = old.recordOf("rawtherapee")
+            assertEquals(p.recordOf("rawtherapee").keyframes, rt.keyframes, "v$v")
+            assertEquals(p.base, old.base, "v$v")
+            assertEquals(p.deflicker, old.deflicker, "v$v")
+            assertEquals("5.10", old.engine.version)
+            val other = old.recordOf("adobe")
+            assertEquals(p.recordOf("adobe").keyframes, other.keyframes, "v$v")
+            assertEquals(EngineRecord(keyframes = other.keyframes), other, "v$v")
+            if (v == 4) assertEquals(analysis, old.analysis)
+        }
+    }
+
+    @Test
+    fun editingOneEngineLeavesTheOtherRecordEqual() {
+        val p = twoEngines()
+        val before = p.recordOf("adobe")
+        val edited = p.withKeyframes(layer(1 to 0.4)).withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(2.0))))
+            .withDeflicker(DeflickerLayer(mapOf(1 to 1.0)), null)
+        assertEquals(before, edited.recordOf("adobe"))
+        val other = p.withEngine(p.engineRef("adobe")).withKeyframes(layer(9 to 0.1))
+        assertEquals(p.recordOf("rawtherapee"), other.recordOf("rawtherapee"))
+        assertEquals(analysis, other.recordOf("rawtherapee").analysis)
+    }
+
+    @Test
+    fun switchingBackBringsBackTheDeflickerResultNotStale() {
+        val p = twoEngines()
+        val there = p.withEngine(p.engineRef("adobe"))
+        assertEquals(DeflickerState.CONVERGED, there.analysis?.state)
+        val back = there.withEngine(EngineRef("rawtherapee", "5.10"))
+        assertEquals(p.deflicker, back.deflicker)
+        assertEquals(analysis, back.analysis)
+    }
+
+    @Test
+    fun anotherEnginesVersionChangeIsNoticedAndAnUnknownOneTakesTheInstalled() {
+        val p = twoEngines()
+        val newer = EngineRef("adobe", "17.0")
+        val there = p.withEngine(newer)
+        assertEquals(EngineRef("adobe", "16.1"), there.engine)
+        val status = there.checkEngine(newer)
+        assertTrue(status is EngineLockStatus.VersionChanged)
+        assertEquals(newer, there.relockedTo(newer).engine)
+        val unknown = p.copy(engines = p.engines + ("adobe" to p.recordOf("adobe").copy(version = null)))
+        assertEquals(newer, unknown.withEngine(newer).engine)
+        assertEquals(EngineLockStatus.Same, unknown.withEngine(newer).checkEngine(newer))
+    }
+
+    @Test
+    fun setUpEnginesAndViewsThroughAnotherEngine() {
+        val p = twoEngines()
+        assertEquals(listOf("rawtherapee", "adobe"), p.setUpEngines.map { it.id })
+        val view = p.viewedThrough("adobe")!!
+        assertEquals(p.recordOf("adobe").deflicker, view.deflicker)
+        assertEquals("rawtherapee", p.engine.id)
+        assertEquals(null, p.viewedThrough("capture-one"))
     }
 
     @Test
@@ -139,7 +258,7 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 4", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 5", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
     }
@@ -177,7 +296,7 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 4" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 5" in ProjectFile.encode(p))
     }
 
     @Test

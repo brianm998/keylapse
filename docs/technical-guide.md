@@ -66,10 +66,11 @@ sealed interface FrameResult {
 
 ### Project file and working folder [DESIGN]
 
-- Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, engine ID and version, layers, preview and export settings. Save atomically.
-- Keyframes are stored per engine. Switching engine starts a new set and keeps the old one.
+- Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, the active engine, one record per engine id (version, base values, keyframes, deflicker offsets and analysis), preview and export settings. Save atomically.
+- Each engine has its own record (D16 in `STARTUP.md`). `Project.base`, `keyframes`, `deflicker` and `analysis` read the active engine's record; `setUpEngines` lists engines with keyframes and `viewedThrough(id)` shows the project through another set-up engine without changing the active one. Edits, deflicker runs and stale marking touch the active engine only. Switching engine starts an empty record or brings back the engine's own, including its deflicker result, not marked stale.
+- A stored version that differs from the installed one after switching back shows the version notice; an unknown version (from migration) takes the installed one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
-- Implemented in the `project` module: `ProjectFile` (schema version 4, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 4), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
+- Implemented in the `project` module: `ProjectFile` (schema version 5, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 5; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 

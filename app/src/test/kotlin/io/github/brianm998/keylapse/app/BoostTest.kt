@@ -28,9 +28,8 @@ class BoostTest {
 
     private fun project(dir: Path, count: Int) = Project(
         dir.toString(), (1..count).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", version),
-        base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25), "vibrance" to SettingValue.Numeric(-20.0))),
         preview = PreviewSettings(64, 48),
-    )
+    ).withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25), "vibrance" to SettingValue.Numeric(-20.0))))
 
     private fun sources(dir: Path, count: Int): Path {
         val src = Files.createDirectory(dir.resolve("src"))

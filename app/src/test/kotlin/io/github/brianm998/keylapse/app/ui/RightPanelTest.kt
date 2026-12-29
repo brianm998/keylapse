@@ -13,6 +13,7 @@ import io.github.brianm998.keylapse.app.ui.right.*
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.app.thumbs.resolvedSettings
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.FrameRecord
 import io.github.brianm998.keylapse.project.Project
@@ -49,8 +50,7 @@ class RightPanelTest {
         sourceFolder = "src",
         frames = (1..20).map { FrameRecord("f$it.raw", 1, 1) },
         engine = EngineRef("invented", "1"),
-        deflicker = deflicker,
-    )
+    ).withDeflicker(deflicker, null)
 
     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
     @Test fun sliderDragResponse(@org.junit.jupiter.api.io.TempDir dir: Path) = runBlocking {
@@ -199,10 +199,21 @@ class RightPanelTest {
         assertFalse(app.model(4).state(glow).isKeyframe)
     }
 
+    @Test fun deflickerOffsetsOfOneEngineNeverReachAnother() {
+        val shared = ControlSpec("Lum", SharedControl.EXPOSURE, "Level", -5.0, 5.0, 0.0, 0.1, InterpolationKind.LINEAR)
+        val a = project().withDeflicker(DeflickerLayer(mapOf(3 to 0.25)), null)
+        val b = a.withEngine(EngineRef("other", "1"))
+        fun exposure(p: io.github.brianm998.keylapse.project.Project) =
+            p.resolvedSettings(listOf(shared))[2].values.values.single()
+        assertEquals(SettingValue.Numeric(0.25), exposure(a))
+        assertEquals(SettingValue.Numeric(0.0), exposure(b))
+        assertEquals(SettingValue.Numeric(0.25), exposure(b.withEngine(a.engine)))
+    }
+
     @Test fun clampedValueShowsRequestedAndUsed() {
         val shared = ControlSpec("Lum", SharedControl.EXPOSURE, "Level", -1.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR)
         val p = project(DeflickerLayer(mapOf(3 to 0.25)))
-            .copy(base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.9))))
+            .withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.9))))
         val s = ControlsModel(p, listOf(shared), 3).state(shared)
         assertEquals(1.15, s.clamp!!.requested, 1e-9)
         assertEquals(1.0, s.clamp!!.used, 1e-9)

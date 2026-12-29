@@ -29,24 +29,100 @@ data class PreviewSettings(val width: Int = 1920, val height: Int = 1280, val jp
 
 data class ExportSettings(val fps: Int = 25, val codec: String = "h264", val bitDepth: Int = 16)
 
-/** Everything saved for one sequence. Keyframes are kept per engine id. */
+/**
+ * Everything one engine has for a sequence. [version] is null when it is not known (an engine that was
+ * only migrated from an older file); it then takes the installed version when the engine becomes active.
+ * An engine is "set up" when it has at least one keyframe.
+ */
+data class EngineRecord(
+    val version: String? = null,
+    val base: BaseLayer = BaseLayer(),
+    val keyframes: KeyframeLayer = KeyframeLayer(),
+    val deflicker: DeflickerLayer = DeflickerLayer(),
+    val analysis: DeflickerAnalysis? = null,
+) {
+    val isSetUp: Boolean get() = keyframes.byControl.values.any { it.frames.isNotEmpty() }
+}
+
+/**
+ * Everything saved for one sequence. [engine] is the active engine (id and locked version). Each engine id has
+ * its own [EngineRecord] in [engines]; the active engine's version is [engine]`.version`, which wins over the
+ * version in its record.
+ */
 data class Project(
     val sourceFolder: String,
     val frames: List<FrameRecord>,
     val engine: EngineRef,
-    val base: BaseLayer = BaseLayer(),
-    val keyframesByEngine: Map<String, KeyframeLayer> = emptyMap(),
-    val deflicker: DeflickerLayer = DeflickerLayer(),
+    val engines: Map<String, EngineRecord> = emptyMap(),
     val preview: PreviewSettings = PreviewSettings(),
     val export: ExportSettings = ExportSettings(),
-    val analysis: DeflickerAnalysis? = null,
 ) {
-    /** The keyframes of the current engine; empty if it has none yet. */
-    val keyframes: KeyframeLayer get() = keyframesByEngine[engine.id] ?: KeyframeLayer()
+    private val activeRecord: EngineRecord get() = engines[engine.id] ?: EngineRecord()
 
-    /** Switches engine. The old engine's keyframes stay stored under its id. */
-    fun withEngine(newEngine: EngineRef): Project = if (newEngine == engine) this else
-        copy(engine = newEngine, analysis = analysis?.copy(state = DeflickerState.STALE))
+    /** The active engine's base values. */
+    val base: BaseLayer get() = activeRecord.base
+
+    /** The active engine's keyframes; empty if it has none yet. */
+    val keyframes: KeyframeLayer get() = activeRecord.keyframes
+
+    /** The active engine's deflicker offsets. */
+    val deflicker: DeflickerLayer get() = activeRecord.deflicker
+
+    /** The active engine's deflicker analysis. */
+    val analysis: DeflickerAnalysis? get() = activeRecord.analysis
+
+    /** Keyframes per engine id, for engines that have a record. */
+    val keyframesByEngine: Map<String, KeyframeLayer> get() = engines.mapValues { it.value.keyframes }
+
+    /** The record of [id]; an engine without one has the defaults. */
+    fun recordOf(id: String): EngineRecord = engines[id] ?: EngineRecord()
+
+    /** The engines that have at least one keyframe, with their locked versions (the active one first). */
+    val setUpEngines: List<EngineRef>
+        get() = engines.filter { it.value.isSetUp }.map { (id, r) -> refOf(id, r) }.sortedBy { it.id != engine.id }
+
+    /** The engine [id] as locked in this project; its version may be blank when unknown. */
+    fun engineRef(id: String): EngineRef = refOf(id, recordOf(id))
+
+    private fun refOf(id: String, r: EngineRecord) =
+        if (id == engine.id) engine else EngineRef(id, r.version ?: "")
+
+    /**
+     * This project seen through another engine that is set up, without changing the active one in
+     * the stored project. Returns null if [id] is not set up.
+     */
+    fun viewedThrough(id: String): Project? =
+        if (id == engine.id) this else if (recordOf(id).isSetUp) withEngine(engineRef(id)) else null
+
+    private fun updateActive(change: (EngineRecord) -> EngineRecord): Project =
+        copy(engines = engines + (engine.id to change(activeRecord)))
+
+    /** Replaces the active engine's base values only. */
+    fun withBase(layer: BaseLayer): Project = updateActive { it.copy(base = layer) }
+
+    /** Replaces the active engine's deflicker result only. */
+    fun withDeflicker(layer: DeflickerLayer, analysis: DeflickerAnalysis?): Project =
+        updateActive { it.copy(deflicker = layer, analysis = analysis) }
+
+    /** Replaces the active engine's analysis only. */
+    fun withAnalysis(analysis: DeflickerAnalysis?): Project = updateActive { it.copy(analysis = analysis) }
+
+    /**
+     * Switches engine. The old engine's record, with its version, stays stored under its id, and the new
+     * engine comes back with its own record. A version stored for the new engine is kept, so that
+     * [checkEngine] can report a changed version; an unknown one takes [newEngine]'s. The same engine at
+     * another version is a relock: its deflicker result is marked stale.
+     */
+    fun withEngine(newEngine: EngineRef): Project {
+        if (newEngine == engine) return this
+        if (newEngine.id == engine.id) {
+            return updateActive { it.copy(analysis = it.analysis?.copy(state = DeflickerState.STALE)) }
+                .copy(engine = newEngine)
+        }
+        val stored = engines + (engine.id to activeRecord.copy(version = engine.version))
+        val locked = stored[newEngine.id]?.version?.takeIf { it.isNotEmpty() } ?: newEngine.version
+        return copy(engine = EngineRef(newEngine.id, locked), engines = stored)
+    }
 
     /** Compares the engine locked in this project with the one installed now. */
     fun checkEngine(installed: EngineRef): EngineLockStatus = when {
@@ -63,10 +139,7 @@ data class Project(
 
     /** Replaces the current engine's keyframes only. */
     fun withKeyframes(layer: KeyframeLayer): Project =
-        copy(
-            keyframesByEngine = keyframesByEngine + (engine.id to layer),
-            analysis = analysis?.copy(state = DeflickerState.STALE),
-        )
+        updateActive { it.copy(keyframes = layer, analysis = it.analysis?.copy(state = DeflickerState.STALE)) }
 }
 
 /** How the installed engine compares with the one a project is locked to. */
@@ -88,7 +161,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 4
+    const val CURRENT_VERSION = 5
 
     internal val json = Json {
         prettyPrint = true
@@ -161,12 +234,14 @@ internal data class KeyframeDto(val frame: Int, val value: ValueDto)
 internal data class ControlKeyframesDto(val control: ControlDto, val points: List<KeyframeDto>)
 
 @Serializable
-internal data class LayersDto(
+internal data class EngineRecordDto(
+    /** Absent when unknown. */
+    val version: String? = null,
     val base: Map<String, ValueDto> = emptyMap(),
-    /** Engine id to that engine's keyframes. */
-    val keyframes: Map<String, List<ControlKeyframesDto>> = emptyMap(),
+    val keyframes: List<ControlKeyframesDto> = emptyList(),
     /** 1-based frame number (as text) to exposure offset. */
     val deflicker: Map<String, Double> = emptyMap(),
+    val analysis: AnalysisDto? = null,
 )
 
 @Serializable
@@ -201,10 +276,10 @@ internal data class ProjectDto(
     val sourceFolder: String,
     val frames: List<FrameDto>,
     val engine: EngineDto,
-    val layers: LayersDto,
+    /** Engine id to that engine's own record. */
+    val engines: Map<String, EngineRecordDto>,
     val preview: PreviewDto,
     val export: ExportDto,
-    val analysis: AnalysisDto?,
 )
 
 private fun SettingValue.toDto() = when (this) {
@@ -218,29 +293,37 @@ private fun ValueDto.toValue(): SettingValue = when {
     else -> throw IllegalArgumentException("a setting value needs exactly one of number and text")
 }
 
+private fun AnalysisDto.toAnalysis() = DeflickerAnalysis(
+    target, window, area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(state),
+    reference?.let { RelativeArea(it.left, it.top, it.right, it.bottom) },
+    before, after, skipped, passes, rms,
+)
+
+private fun DeflickerAnalysis.toDto() = AnalysisDto(
+    target, window, area?.let { AreaDto(it.x, it.y, it.width, it.height) }, state.name,
+    reference?.let { ReferenceDto(it.left, it.top, it.right, it.bottom) },
+    before, after, skipped, passes, rms,
+)
+
 internal fun Project.toDto() = ProjectDto(
     schemaVersion = ProjectFile.CURRENT_VERSION,
-    analysis = analysis?.let { a ->
-        AnalysisDto(a.target, a.window, a.area?.let { AreaDto(it.x, it.y, it.width, it.height) }, a.state.name,
-            a.reference?.let { ReferenceDto(it.left, it.top, it.right, it.bottom) },
-            a.before, a.after, a.skipped, a.passes, a.rms,
-        )
-    },
     sourceFolder = sourceFolder,
     frames = frames.map { FrameDto(it.name, it.size, it.modifiedMillis) },
     engine = EngineDto(engine.id, engine.version),
-    layers = LayersDto(
-        base = base.values.mapValues { it.value.toDto() },
-        keyframes = keyframesByEngine.mapValues { (_, layer) ->
-            layer.byControl.values.sortedBy { it.control.id }.map { kf ->
+    engines = engines.mapValues { (id, r) ->
+        EngineRecordDto(
+            version = if (id == engine.id) engine.version else r.version,
+            base = r.base.values.mapValues { it.value.toDto() },
+            keyframes = r.keyframes.byControl.values.sortedBy { it.control.id }.map { kf ->
                 ControlKeyframesDto(
                     ControlDto(kf.control.id, kf.control.kind.name, kf.control.default.toDto()),
                     kf.frames.map { KeyframeDto(it.frame, it.value.toDto()) },
                 )
-            }
-        },
-        deflicker = deflicker.offsets.mapKeys { it.key.toString() },
-    ),
+            },
+            deflicker = r.deflicker.offsets.mapKeys { it.key.toString() },
+            analysis = r.analysis?.toDto(),
+        )
+    },
     preview = PreviewDto(preview.width, preview.height, preview.jpegQuality),
     export = ExportDto(export.fps, export.codec, export.bitDepth),
 )
@@ -248,25 +331,23 @@ internal fun Project.toDto() = ProjectDto(
 internal fun ProjectDto.toProject(): Project {
     require(schemaVersion == ProjectFile.CURRENT_VERSION) { "unexpected schema version $schemaVersion" }
     return Project(
-        analysis = analysis?.let { a ->
-            DeflickerAnalysis(a.target, a.window, a.area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(a.state),
-                a.reference?.let { RelativeArea(it.left, it.top, it.right, it.bottom) },
-                a.before, a.after, a.skipped, a.passes, a.rms,
-            )
-        },
         sourceFolder = sourceFolder,
         frames = frames.map { FrameRecord(it.name, it.size, it.modifiedMillis) },
         engine = EngineRef(engine.id, engine.version),
-        base = BaseLayer(layers.base.mapValues { it.value.toValue() }),
-        keyframesByEngine = layers.keyframes.mapValues { (_, list) ->
-            KeyframeLayer(
-                list.map { c ->
-                    val key = ControlKey(c.control.id, InterpolationKind.valueOf(c.control.kind), c.control.default.toValue())
-                    Keyframes(key, c.points.map { Keyframe(it.frame, it.value.toValue()) })
-                },
+        engines = engines.mapValues { (_, r) ->
+            EngineRecord(
+                version = r.version,
+                base = BaseLayer(r.base.mapValues { it.value.toValue() }),
+                keyframes = KeyframeLayer(
+                    r.keyframes.map { c ->
+                        val key = ControlKey(c.control.id, InterpolationKind.valueOf(c.control.kind), c.control.default.toValue())
+                        Keyframes(key, c.points.map { Keyframe(it.frame, it.value.toValue()) })
+                    },
+                ),
+                deflicker = DeflickerLayer(r.deflicker.mapKeys { it.key.toInt() }),
+                analysis = r.analysis?.toAnalysis(),
             )
         },
-        deflicker = DeflickerLayer(layers.deflicker.mapKeys { it.key.toInt() }),
         preview = PreviewSettings(preview.width, preview.height, preview.jpegQuality),
         export = ExportSettings(export.fps, export.codec, export.bitDepth),
     )

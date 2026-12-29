@@ -14,7 +14,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 
 - Import a folder of raw frames and read its metadata.
 - Keyframe development settings, with interpolation between keyframes.
-- Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop), one locked per sequence.
+- Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop), several per sequence, each with its own settings and its own locked version.
 - Edit against fast 8-bit previews, then render finals again from the raws in 16-bit.
 - Remove flicker by measuring previews and correcting exposure in the raw settings.
 - Export 10-bit or better video.
@@ -28,7 +28,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 Not planned:
 
 - A raw decoder or developer of our own.
-- Matching one engine's look to another, or converting edits between engines.
+- Matching one engine's look to another, or converting edits between engines. Copying shared values (exposure, temperature, tint) as a starting point (D16) is not matching.
 - Intel Macs, or macOS older than 14.
 - Importing from a card never moves, erases or ejects anything, does not convert to DNG, and makes no second backup copy.
 
@@ -57,7 +57,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 ### Pipeline
 
 1. **Import:** ExifTool reads the whole folder in one batch.
-2. **Choose engine:** one per sequence; engine and version are locked to the project.
+2. **Choose engines:** one or more per sequence, one active at a time. Each engine keeps its own version, base values, keyframes and deflicker result in the project. An engine is set up for a sequence when it has at least one keyframe.
 3. **Edit:** the user sets keyframes.
 4. **Resolve:** combine the settings layers for each frame.
 5. **Write settings** in the engine's format, in an app-owned working folder.
@@ -172,6 +172,7 @@ The files stay out of the repository. Tests find them through the `KEYLAPSE_TEST
 | D13 | Platforms | macOS, Linux and Windows, including the command line |
 | D14 | Interface style | Close to Adobe Lightroom's layout: a switchable central view, a thumbnail strip at the bottom, and controls on the left and right. It must not look like LRTimelapse |
 | D15 | Import from card | Copy only. The card is a source folder and is never written to. Import may create files only in the destination the user chose, and never replaces a file there. Every copy is checked against the original by checksum. Files are renamed by default to `YYYYMMDD-HHMMSS_<original name>`, on the camera's own clock. Once imported, the destination is an ordinary source folder and the usual rule applies to it |
+| D16 | Several engines per sequence | Each engine has its own settings, keyframes (on the same frames), version, base values and deflicker result. Shared values (exposure, temperature, tint) are copied from one engine to another only as a starting point, never kept in step. Nothing tries to make two engines look alike. Edits, deflicker runs and stale marking touch the active engine only |
 
 Design choices that follow from these, approved with this specification:
 
