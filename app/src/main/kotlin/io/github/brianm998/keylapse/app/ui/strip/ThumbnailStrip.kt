@@ -22,44 +22,60 @@ internal fun ThumbnailStrip(browser: FrameBrowser, height: Dp, state: LazyListSt
     val width = stripPitch(height)
     val pitch = with(LocalDensity.current) { width.roundToPx() }
     val current = browser.current
+    val shown = browser.shown
     LaunchedEffect(state, browser) {
-        snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.index + 1 }.toSet() }
-            .collect { browser.strip = it }
+        snapshotFlow {
+            val shown = browser.shown
+            state.layoutInfo.visibleItemsInfo.filter { it.index < shown.size }.map { shown.frameAt(it.index) }.toSet()
+        }.collect { browser.strip = it }
     }
     DisposableEffect(browser) { onDispose { browser.strip = emptySet() } }
-    LaunchedEffect(current, pitch, browser) {
+    // Scrolls to the shown frame nearest to the current one, and again whenever the shown list changes.
+    LaunchedEffect(current, pitch, browser, shown) {
+        val target = shown.nearestPosition(current)
+        if (target < 0) return@LaunchedEffect
         val info = state.layoutInfo
-        val item = info.visibleItemsInfo.find { it.index == current - 1 }
+        val item = info.visibleItemsInfo.find { it.index == target }
         val viewport = info.viewportEndOffset
         if (item == null || item.offset < 0 || item.offset + pitch > viewport) {
-            val offset = if (current > state.firstVisibleItemIndex + 1) minOf(0, pitch - viewport) else 0
-            state.requestScrollToItem(current - 1, offset)
+            val offset = if (target > state.firstVisibleItemIndex) minOf(0, pitch - viewport) else 0
+            state.requestScrollToItem(target, offset)
         }
     }
-    LazyRow(state = state, modifier = Modifier.fillMaxWidth().height(height).background(KeylapseColors.Panel)
-        .pointerInput(browser, pitch) {
-            fun frame(x: Float) = FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset,
-                pitch, browser.count).frameAt(x)
-            awaitEachGesture {
-                val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                down.consume()
-                browser.focus.requestFocus()
-                val modifiers = currentEvent.keyboardModifiers
-                var dragging = false
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (change.isConsumed) break
-                    change.consume()
-                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragging = true
-                    if (dragging) browser.app.setCurrentFrame(frame(change.position.x))
-                    else if (!change.pressed) browser.app.selectFrame(frame(change.position.x),
-                        modifiers.isShiftPressed, modifiers.isCtrlPressed || modifiers.isMetaPressed)
-                } while (change.pressed)
+    Box(Modifier.fillMaxWidth().height(height).background(KeylapseColors.Panel)) {
+        LazyRow(state = state, modifier = Modifier.fillMaxSize()
+            .pointerInput(browser, pitch) {
+                fun frame(x: Float): Int? {
+                    val shown = browser.shown
+                    if (shown.size == 0) return null
+                    return FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset, pitch, shown)
+                        .frameAt(x)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    down.consume()
+                    browser.focus.requestFocus()
+                    val modifiers = currentEvent.keyboardModifiers
+                    var dragging = false
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        change.consume()
+                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) dragging = true
+                        val frame = frame(change.position.x)
+                        if (frame != null) {
+                            if (dragging) browser.app.setCurrentFrame(frame)
+                            else if (!change.pressed) browser.app.selectFrame(frame,
+                                modifiers.isShiftPressed, modifiers.isCtrlPressed || modifiers.isMetaPressed)
+                        }
+                    } while (change.pressed)
+                }
+            }) {
+            items(shown.size, key = { shown.frameAt(it) }) { index ->
+                browser.Tile(shown.frameAt(index), Modifier.width(width).fillMaxHeight())
             }
-        }) {
-        items(browser.count, key = { it + 1 }) { index ->
-            browser.Tile(index + 1, Modifier.width(width).fillMaxHeight())
         }
+        if (shown.size == 0) NoKeyframes(browser, Modifier.fillMaxSize())
     }
 }

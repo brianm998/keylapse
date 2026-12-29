@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.state
 
+import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.ProjectFile
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +14,13 @@ import kotlin.coroutines.CoroutineContext
 enum class ViewMode { FRAME, GRID, COMPARE }
 
 enum class PlaybackState { STOPPED, PLAYING }
+
+/** Which frames the filmstrip, the grid and the curves show. Only a view setting: never saved. */
+enum class FrameFilter { ALL, KEYFRAMES }
+
+/** Sorted frame numbers that have a keyframe on at least one control. This is the rule behind the ◆ mark. */
+fun keyframeFrames(layer: KeyframeLayer): List<Int> =
+    layer.byControl.values.flatMap { track -> track.frames.map { it.frame } }.distinct().sorted()
 
 /** The sequence that is open: the project file and its current content. */
 data class OpenSequence(val file: Path, val project: Project) {
@@ -52,6 +60,7 @@ class AppState(
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)
     private val _playback = MutableStateFlow(PlaybackState.STOPPED)
     private val _history = MutableStateFlow<History?>(null)
+    private val _frameFilter = MutableStateFlow(FrameFilter.ALL)
 
     val sequence: StateFlow<OpenSequence?> = _sequence
     val currentFrame: StateFlow<Int> = _currentFrame
@@ -59,6 +68,7 @@ class AppState(
     val viewMode: StateFlow<ViewMode> = _viewMode
     val playback: StateFlow<PlaybackState> = _playback
     val history: StateFlow<History?> = _history
+    val frameFilter: StateFlow<FrameFilter> = _frameFilter
 
     private val saver = Autosave(scope, clock, { _sequence.value }, autosaveDelayMillis, ioContext, saveFile)
     val saveStatus: StateFlow<SaveStatus> get() = saver.status
@@ -73,6 +83,7 @@ class AppState(
         anchor = 1
         _currentFrame.value = 1
         _selection.value = Selection()
+        _frameFilter.value = FrameFilter.ALL
         _playback.value = PlaybackState.STOPPED
     }
 
@@ -85,6 +96,7 @@ class AppState(
         _sequence.value = null
         _currentFrame.value = 1
         _selection.value = Selection()
+        _frameFilter.value = FrameFilter.ALL
         _playback.value = PlaybackState.STOPPED
     }
 
@@ -140,13 +152,14 @@ class AppState(
         val n = clampFrame(frame)
         val old = _selection.value.frames
         val range = minOf(anchor, n)..maxOf(anchor, n)
+        val shown = shownFrames()
         val frames = when {
-            extend && toggle -> old + range
-            extend -> range.toSet()
+            extend && toggle -> old + range.filter { shown == null || it in shown }
+            extend -> range.filter { shown == null || it in shown }.toSet()
             toggle && n in old -> old - n
             toggle -> old + n
             else -> setOf(n)
-        }
+        }.let { if (shown == null) it else it.filter { f -> f in shown }.toSet() }
         if (!extend) anchor = n
         _currentFrame.value = n
         _selection.value = Selection(frames)
@@ -157,7 +170,27 @@ class AppState(
 
     fun setSelection(frames: Set<Int>) = synchronized(lock) {
         val max = _sequence.value?.frameCount ?: 0
-        _selection.value = Selection(frames.filter { it in 1..max }.toSet())
+        val shown = shownFrames()
+        _selection.value = Selection(frames.filter { it in 1..max && (shown == null || it in shown) }.toSet())
+    }
+
+    /** Changes what the views show. Hidden frames leave the selection; the current frame stays. */
+    fun setFrameFilter(filter: FrameFilter) = synchronized(lock) {
+        _frameFilter.value = filter
+        pruneSelection()
+    }
+
+    /** The frames the filter shows, or null when it shows every frame. */
+    private fun shownFrames(): Set<Int>? {
+        if (_frameFilter.value == FrameFilter.ALL) return null
+        val seq = _sequence.value ?: return emptySet()
+        return keyframeFrames(seq.project.keyframes).filter { it in 1..seq.frameCount }.toSet()
+    }
+
+    private fun pruneSelection() {
+        val shown = shownFrames() ?: return
+        val old = _selection.value.frames
+        if (old.any { it !in shown }) _selection.value = Selection(old.filter { it in shown }.toSet())
     }
 
     /** Changing the view never changes the current frame or the selection. */
@@ -176,6 +209,7 @@ class AppState(
         _history.value = h
         val seq = _sequence.value!!
         _sequence.value = seq.copy(project = h.project)
+        pruneSelection()
         saver.markChanged()
     }
 }
