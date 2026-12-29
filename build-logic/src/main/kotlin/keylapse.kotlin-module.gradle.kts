@@ -1,3 +1,5 @@
+import java.nio.file.Files
+import java.nio.file.Path
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -14,10 +16,30 @@ dependencies {
     "testImplementation"(libs.findLibrary("kotlin-test").get())
 }
 
+// The sequence folder the opt-in tests read: KEYLAPSE_TEST_SEQUENCE, else the first line of ~/.config/keylapse/test-sequence.
+val testSequence: String? = System.getenv("KEYLAPSE_TEST_SEQUENCE")?.takeIf { it.isNotBlank() }
+    ?: Path.of(System.getProperty("user.home"), ".config", "keylapse", "test-sequence")
+        .takeIf { Files.isRegularFile(it) }
+        ?.let { Files.readAllLines(it).firstOrNull()?.takeIf { line -> line.isNotBlank() } }
+
+// Names, sizes and times of the files in the sequence folder, so a changed sequence reruns the tests that read it.
+fun sequenceFingerprint(folder: String): String =
+    File(folder).walkTopDown().filter { it.isFile }.sortedBy { it.path }
+        .joinToString("\n") { "${it.relativeTo(File(folder)).path} ${it.length()} ${it.lastModified()}" }
+
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    // Always run, so the suite always has fresh results to read.
-    outputs.upToDateWhen { false }
+    // Test tasks may be up to date or come from the build cache: MASON reads the JUnit XML that stays in
+    // build/test-results. Tasks named *Real and renderMockups always run (they set upToDateWhen themselves
+    // or are matched here), as do tasks that read what Gradle cannot see (see :app).
+    if (name.endsWith("Real") || name == "renderMockups") outputs.upToDateWhen { false }
+    // What tests read besides the classpath: the sequence folder and the optional tool and sample settings.
+    inputs.property("testSequence", testSequence ?: "")
+    inputs.property("testSequenceFiles", provider { testSequence?.let(::sequenceFingerprint) ?: "" })
+    for (variable in listOf("KEYLAPSE_CAMERA_SAMPLES", "KEYLAPSE_CAMERA_PHOTOSHOP", "KEYLAPSE_EXIFTOOL", "KEYLAPSE_CAMERA_REPORT")) {
+        inputs.property("env.$variable", System.getenv(variable) ?: "")
+    }
+    if (testSequence != null) environment("KEYLAPSE_TEST_SEQUENCE", testSequence)
 }
 
 // Allowed project dependencies. A module may depend on nothing else in this build.

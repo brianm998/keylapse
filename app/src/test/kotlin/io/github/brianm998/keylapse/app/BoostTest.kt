@@ -110,7 +110,7 @@ class BoostTest {
         val worker = launch(Dispatchers.IO) {
             watchPreviews(projects, viewport, { fake to cache }, boost = boost, onBoost = { boosted.value = it }) { normal.value = it }
         }
-        fun boostedJobs() = fake.jobs.filter { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) }
+        fun boostedJobs() = synchronized(fake.jobs) { fake.jobs.toList() }.filter { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) }
         try {
             withTimeout(20_000) {
                 normal.first { s -> s.size == 6 && s.values.all { it is PreviewStatus.Ready } }
@@ -163,7 +163,7 @@ class BoostTest {
         try {
             withTimeout(20_000) { statuses.first { s -> s.size == 3 && s.values.all { it is PreviewStatus.Ready } } }
             assertTrue(boosted.value.isEmpty())
-            assertTrue(fake.jobs.none { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) })
+            assertTrue(synchronized(fake.jobs) { fake.jobs.toList() }.none { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) })
         } finally { worker.cancelAndJoin() }
     }
 
@@ -180,7 +180,7 @@ class BoostTest {
         try {
             withTimeout(10_000) { queue.statuses.first { it[2] is PreviewStatus.Ready } }
             delay(200)
-            assertEquals(setOf(2), fake.jobs.map { it.index }.toSet())
+            assertEquals(setOf(2), synchronized(fake.jobs) { fake.jobs.toList() }.map { it.index }.toSet())
             queue.setHold(false)
             withTimeout(10_000) { queue.statuses.first { s -> s.size == 4 && s.values.all { it is PreviewStatus.Ready } } }
         } finally { coroutineContext.cancelChildren() }
