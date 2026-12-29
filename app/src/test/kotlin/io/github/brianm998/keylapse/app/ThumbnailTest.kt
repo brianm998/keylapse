@@ -3,12 +3,14 @@ package io.github.brianm998.keylapse.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -38,7 +40,7 @@ import javax.imageio.ImageIO
 import kotlin.system.measureNanoTime
 import kotlin.test.*
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class ThumbnailTest {
     @Test
     fun partialScrollAndExposureSteps() {
@@ -97,7 +99,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = grid) }
                     ThumbnailStrip(browser, 80.dp, row)
                 }
             }
@@ -133,6 +135,110 @@ class ThumbnailTest {
     }
 
     @Test
+    fun gridCaptionsShowWhiteBalanceOnlyWithTheKeyframeFilterAtBothSizes(@TempDir dir: Path) = runTest {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val temperature = io.github.brianm998.keylapse.engine.ControlSpec("Temperature", io.github.brianm998.keylapse.engine.SharedControl.TEMPERATURE,
+            "Temperature", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.LINEAR)
+        val tint = io.github.brianm998.keylapse.engine.ControlSpec("Tint", io.github.brianm998.keylapse.engine.SharedControl.TINT,
+            "Tint", -50.0, 50.0, 0.0, 1.0, InterpolationKind.LINEAR)
+        val app = AppState(backgroundScope)
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..12).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(temperature), 3, SettingValue.Numeric(4500.0)))
+        app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(tint), 3, SettingValue.Numeric(12.0)))
+        fun render(size: Float, controls: List<io.github.brianm998.keylapse.engine.ControlSpec>): List<Int> {
+            val scene = ImageComposeScene(900, 500, Density(1f)) {
+                KeylapseTheme {
+                    val browser = rememberBrowser(app)!!
+                    browser.size = size
+                    Box(Modifier.fillMaxSize().focusRequester(browser.focus).focusable()) { FrameGrid(browser, controls) }
+                }
+            }
+            try {
+                repeat(4) { scene.render().close() }
+                val image = scene.render()
+                val pixels = IntArray(900 * 500)
+                image.toComposeImageBitmap().readPixels(pixels)
+                image.close()
+                return pixels.toList()
+            } finally {
+                scene.close()
+            }
+        }
+        val controls = listOf(temperature, tint)
+        for (size in listOf(112f, 280f)) {
+            app.setFrameFilter(FrameFilter.ALL)
+            assertEquals(render(size, emptyList()), render(size, controls), "no captions with All frames at $size")
+            app.setFrameFilter(FrameFilter.KEYFRAMES)
+            assertNotEquals(render(size, emptyList()), render(size, controls), "captions with Keyframes at $size")
+            render(size, emptyList())
+        }
+    }
+
+    @Test
+    fun fittedGridFollowsTheFilterAndKeysAndClicksWork(@TempDir dir: Path) = runTest {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val app = AppState(backgroundScope)
+        val control = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..30).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        for (f in listOf(2, 5, 9, 14)) app.execute(EditCommand.AddKeyframe(control, f, SettingValue.Numeric(1.0)))
+        app.setFrameFilter(FrameFilter.KEYFRAMES)
+        lateinit var browser: FrameBrowser
+        val scene = ImageComposeScene(900, 400, Density(1f)) {
+            KeylapseTheme {
+                browser = rememberBrowser(app)!!
+                Box(Modifier.focusRequester(browser.focus).onKeyEvent(browser::navigate).focusable()) {
+                    FrameGrid(browser)
+                }
+            }
+        }
+        fun draw() = repeat(4) { scene.render().close() }
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyDown))
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyUp))
+            draw()
+        }
+        fun click(x: Float, y: Float, times: Int = 1) {
+            repeat(times) {
+                scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.geometry.Offset(x, y))
+                scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, androidx.compose.ui.geometry.Offset(x, y))
+            }
+            draw()
+        }
+        try {
+            draw()
+            val keys = androidx.compose.ui.input.key.Key
+            // Fit is on for Keyframes and off for All frames; all four keyframes are visible in two columns.
+            assertTrue(browser.fit(FrameFilter.KEYFRAMES))
+            assertFalse(browser.fit(FrameFilter.ALL))
+            assertEquals(setOf(2, 5, 9, 14), browser.grid)
+            assertEquals(2, browser.columns)
+            app.chooseFrame(2); draw()
+            press(keys.DirectionRight); assertEquals(5, app.currentFrame.value)
+            press(keys.DirectionDown); assertEquals(14, app.currentFrame.value)
+            press(keys.DirectionUp); assertEquals(5, app.currentFrame.value)
+            press(keys.MoveEnd); assertEquals(14, app.currentFrame.value)
+            press(keys.MoveHome); assertEquals(2, app.currentFrame.value)
+            click(460f, 20f); assertEquals(5, app.currentFrame.value)
+            click(440f, 20f, times = 2)
+            assertEquals(2, app.currentFrame.value)
+            assertEquals(io.github.brianm998.keylapse.app.state.ViewMode.FRAME, app.viewMode.value)
+            // Adding a keyframe updates the fitted layout.
+            app.execute(EditCommand.AddKeyframe(control, 20, SettingValue.Numeric(1.0)))
+            draw()
+            assertEquals(setOf(2, 5, 9, 14, 20), browser.grid)
+            // The slider's size takes over, and Fit turns it back on.
+            browser.setFit(FrameFilter.KEYFRAMES, false)
+            assertFalse(browser.fit(FrameFilter.KEYFRAMES))
+            browser.setFit(FrameFilter.KEYFRAMES, true)
+            assertTrue(browser.fit(FrameFilter.KEYFRAMES))
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun noKeyframesShowsTheMessageAndNothingCrashes(@TempDir dir: Path) = runTest {
         val app = AppState(backgroundScope)
         app.open(dir.resolve("test.keylapse"), Project("src", (1..10).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
@@ -142,7 +248,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, LazyGridState()) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = LazyGridState()) }
                     ThumbnailStrip(browser, 80.dp, LazyListState())
                 }
             }
@@ -213,7 +319,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app, queue)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = grid) }
                     ThumbnailStrip(browser, 80.dp, row)
                 }
             }
