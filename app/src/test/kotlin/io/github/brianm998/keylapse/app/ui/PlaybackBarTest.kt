@@ -65,9 +65,9 @@ class PlaybackBarTest {
             assertTrue(all.last < 640 - 14 - 40, "Keyframes does not fit: $all")
             click(all.last + 30)
             assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
-            // The choices do not move when the count appears.
+            // The filled choice is now the right-hand one; the count appears to its left.
             val keyframes = selectedSpan()
-            assertTrue(kotlin.math.abs(all.last + 1 - keyframes.first) <= 3, "the choices moved: $all then $keyframes")
+            assertTrue(keyframes.first > all.last, "Keyframes is right of All frames: $all then $keyframes")
             assertTrue(keyframes.last <= 640 - 14)
             click(all.first + 30)
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
