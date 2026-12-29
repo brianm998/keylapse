@@ -118,6 +118,49 @@ class RawTherapeeEngineTest {
         Files.walk(work).use { assertFalse(it.anyMatch { path -> path.extension in setOf("ARW", "pp3") }) }
     }
 
+    @Test fun everyFormatIsWrittenAndChecked() = runBlocking {
+        assertEquals(PhotoFormat.entries.toSet(), engine().supportedFormats())
+        for (format in PhotoFormat.entries) {
+            // A truncated strip only exists in TIFFs; each strip needs 3 bytes per pixel at 8 bits, 6 at 16.
+            val modes = if (format == PhotoFormat.JPEG) arrayOf("normal", "different") else arrayOf("normal", "different", "short")
+            val results = engine().renderFinals(jobs(*modes), format).toList()
+            val ok = results.filterIsInstance<FrameResult.Ok>()
+            assertEquals(listOf(10), ok.map { it.index }, "$format: $results")
+            assertEquals(modes.size - 1, results.count { it is FrameResult.Failed }, "$format: $results")
+            val file = ok.single().file
+            assertEquals(format.extension, file.extension)
+            if (format.imageFormat == ImageFormat.TIFF) {
+                assertEquals(format.bitsPerSample, TiffReader.readInfo(file).bitsPerSample)
+            } else {
+                assertEquals(ProbeResult.Ok(ImageInfo(ImageFormat.JPEG, 32, 24, 8, 3)), OutputProbe.probe(file))
+            }
+        }
+    }
+
+    @Test fun anOutputOfAnotherDepthOrFormatIsRejected() = runBlocking {
+        for (format in PhotoFormat.entries) {
+            for (mode in listOf("otherdepth", "otherformat")) {
+                if (format == PhotoFormat.JPEG && mode == "otherdepth") continue
+                val result = engine().renderFinals(jobs(mode), format).toList().single()
+                assertIs<FrameResult.Failed>(result, "$format $mode")
+            }
+        }
+        assertIs<FrameResult.Failed>(engine().renderFinals(jobs("otherdepth")).toList().single())
+        assertIs<FrameResult.Failed>(engine().renderFinals(jobs("otherdepth"), PhotoFormat.TIFF8).toList().single())
+    }
+
+    @Test fun commandArgumentsPerFormat() {
+        val scratch = Files.createDirectories(dir.resolve("args"))
+        val command = RawTherapeeCommand(scratch) { listOf("rt") }
+        val out = dir.resolve("o")
+        fun flags(format: PhotoFormat?) = command.arguments(Path.of("rt"), out, format).drop(3).dropLast(4)
+        assertEquals(listOf("-t", "-b16"), flags(PhotoFormat.TIFF16))
+        assertEquals(listOf("-t", "-b8"), flags(PhotoFormat.TIFF8))
+        assertEquals(listOf("-j95", "-js3"), flags(PhotoFormat.JPEG))
+        assertEquals(listOf("-f", "-j90"), flags(null))
+        for (format in PhotoFormat.entries) assertFalse("-f" in command.arguments(Path.of("rt"), out, format))
+    }
+
     @Test fun previewLimitAndOpenProbe() = runBlocking {
         val jobs = jobs("normal", "oversized", "missing")
         val engine = engine()

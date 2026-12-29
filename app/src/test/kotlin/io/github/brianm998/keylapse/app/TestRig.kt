@@ -11,6 +11,7 @@ import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.metadata.ExifRecord
@@ -51,8 +52,8 @@ fun invented(name: String, n: Int, camera: String = "One", width: Int = 6000, he
 
 /** The fake engine, whose first four finals are gradients with enough levels for the 16-bit check. */
 class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : RawEngine by fake {
-    override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
-        if (jobs.first().index != 0) return fake.renderFinals(jobs)
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
+        if (jobs.first().index != 0) return fake.renderFinals(jobs, format)
         Files.createDirectories(dir)
         return flowOf(
             *jobs.map { job ->
@@ -156,9 +157,9 @@ class TestRig(
                     return inner.renderPreviews(jobs, longEdge)
                 }
 
-                override suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult> {
+                override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                     onJobs(jobs)
-                    return inner.renderFinals(jobs)
+                    return inner.renderFinals(jobs, format)
                 }
             }
         },

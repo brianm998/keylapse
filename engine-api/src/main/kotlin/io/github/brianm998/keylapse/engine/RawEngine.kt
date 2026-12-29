@@ -129,8 +129,11 @@ interface RawEngine {
     /** Renders previews no larger than [longEdge] pixels on the long side; one result per job. */
     suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult>
 
-    /** Renders full-size 16-bit TIFFs; one result per job. */
-    suspend fun renderFinals(jobs: List<FrameJob>): Flow<FrameResult>
+    /** Renders full-size finals in [format]; one result per job. */
+    suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat = PhotoFormat.TIFF16): Flow<FrameResult>
+
+    /** The formats [renderFinals] can produce. */
+    fun supportedFormats(): Set<PhotoFormat> = setOf(PhotoFormat.TIFF16)
 
     /** The controls Boost raises, by engine key; null when the engine has none. Not part of [SharedControl]. */
     fun boostControls(): BoostControls? = null
