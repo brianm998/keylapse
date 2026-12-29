@@ -50,7 +50,7 @@ fun Modifier.folderDrop(session: Session): Modifier = dragAndDropTarget(
 
 /** Shown in the middle of the window while no sequence is open. */
 @Composable
-fun StartScreen(session: Session, chooser: FolderChooser, toolProblems: List<ToolProblem>) {
+fun StartScreen(session: Session, chooser: FolderChooser, toolProblems: List<ToolProblem>, onImportFromCard: (() -> Unit)? = null) {
     val state by session.importState.collectAsState()
     val recent by session.recent.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -59,7 +59,10 @@ fun StartScreen(session: Session, chooser: FolderChooser, toolProblems: List<Too
             Note("Choose the folder, or drop it on this window.")
             val running = state as? ImportState.Running
             if (running == null) {
-                ActionButton("Open folder…") { chooser.choose()?.let { session.importFolder(it) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Open folder…") { chooser.choose()?.let { session.importFolder(it) } }
+                    if (onImportFromCard != null) ActionButton("Import from card…", onImportFromCard)
+                }
             } else {
                 Progress(running, session)
             }

@@ -147,7 +147,7 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
 }
 
 @Composable
-private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Background, RoundedCornerShape(4.dp))
         .selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 9.dp, vertical = 4.dp)) {
         Label(text, dim = !selected)
@@ -155,7 +155,7 @@ private fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TextBox(value: String, onChange: (String) -> Unit) {
+internal fun TextBox(value: String, onChange: (String) -> Unit) {
     BasicTextField(
         value, onChange, singleLine = true,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),
