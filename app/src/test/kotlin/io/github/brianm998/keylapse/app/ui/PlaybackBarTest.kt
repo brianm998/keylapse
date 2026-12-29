@@ -44,9 +44,16 @@ class PlaybackBarTest {
                 image.close()
                 val xs = (0 until 640).filter { map[it, 17] == KeylapseColors.Selected }
                 assertTrue(xs.size > 20, "no selected choice drawn")
-                return xs.first()..xs.last()
+                // The control's 1 px border has the same colour; take the long run, which is the filled choice.
+                val runs = xs.fold(mutableListOf<IntRange>()) { acc, x ->
+                    if (acc.isNotEmpty() && acc.last().last == x - 1) acc[acc.lastIndex] = acc.last().first..x else acc.add(x..x)
+                    acc
+                }
+                return runs.maxBy { it.last - it.first }
             }
             fun click(x: Int) {
+                scene.sendPointerEvent(PointerEventType.Move, Offset(x.toFloat(), 17f))
+                repeat(2) { scene.render().close() }
                 scene.sendPointerEvent(PointerEventType.Press, Offset(x.toFloat(), 17f))
                 scene.sendPointerEvent(PointerEventType.Release, Offset(x.toFloat(), 17f))
                 repeat(4) { scene.render().close() }
@@ -55,12 +62,12 @@ class PlaybackBarTest {
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
             val all = selectedSpan()
             // Both choices fit inside the bar, inside its 14 dp padding.
-            assertTrue(all.last < 640 - 14 - 40, "Keyframes does not fit: ${all}")
+            assertTrue(all.last < 640 - 14 - 40, "Keyframes does not fit: $all")
             click(all.last + 30)
             assertEquals(FrameFilter.KEYFRAMES, app.frameFilter.value)
             // The choices do not move when the count appears.
             val keyframes = selectedSpan()
-            assertEquals(all.last + 1, keyframes.first)
+            assertEquals(all.last + 1, keyframes.first, "the choices moved")
             assertTrue(keyframes.last <= 640 - 14)
             click(all.first + 30)
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
