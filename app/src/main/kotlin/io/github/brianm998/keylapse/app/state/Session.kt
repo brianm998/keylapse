@@ -105,6 +105,11 @@ class Session(
     val sourceReport: StateFlow<SourceReport?> = _sourceReport
     val recent: StateFlow<List<RecentEntry>> = _recent
 
+    private val _newProjects = MutableStateFlow(0)
+
+    /** Counts the projects made by importing a new folder. It does not change when a saved project is opened. */
+    val newProjects: StateFlow<Int> = _newProjects
+
     @Volatile
     private var job: Job? = null
 
@@ -236,6 +241,7 @@ class Session(
         engines.refresh()
         remember(file, folder)
         _importState.value = ImportState.Finished(frames.size)
+        _newProjects.value += 1
     }
 
     private fun requireSaved() {

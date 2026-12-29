@@ -95,13 +95,16 @@ internal class DeflickerController(private val app: AppState, private val scope:
     }
 }
 
-internal fun Session.deflickerEngine(project: Project): Pair<RawEngine, PreviewCache> {
+internal fun Session.deflickerEngine(project: Project): Pair<RawEngine, PreviewCache> = workEngine(project, "deflicker-engine", "deflicker")
+
+/** An engine and a preview cache of their own in the project's working folder, for a background job. */
+internal fun Session.workEngine(project: Project, settingsName: String, cacheName: String): Pair<RawEngine, PreviewCache> {
     val status = engines.status.value
     check(status.installed == project.engine) { "Check the project's engine version." }
     val source = Path.of(project.sourceFolder)
     val work = WorkingFolder.create(wiring.workBase, Session.workName(source), source.toRealPath())
-    val settings = work.settings.resolve("deflicker-engine")
-    val cache = work.previews.resolve("deflicker")
+    val settings = work.settings.resolve(settingsName)
+    val cache = work.previews.resolve(cacheName)
     for (folder in listOf(settings, cache)) {
         val existing = if (java.nio.file.Files.exists(folder)) folder else folder.parent
         require(!existing.toRealPath().startsWith(source.toRealPath())) { "Working folder inside source folder" }
