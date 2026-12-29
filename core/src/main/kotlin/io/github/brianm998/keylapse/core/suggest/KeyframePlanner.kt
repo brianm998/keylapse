@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.core.suggest
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -44,10 +45,81 @@ sealed interface PlannerStep {
  * takes part by length only.
  */
 object KeyframePlanner {
-    fun step(frameCount: Int, options: SuggestOptions, signatures: Map<Int, FrameSignature?>): PlannerStep {
+    /**
+     * [exposure] is the camera exposure (EV at ISO 100) per frame, NaN where unknown; null means no metadata.
+     * It only ever adds keyframes the pictures alone could not show.
+     */
+    fun step(
+        frameCount: Int,
+        options: SuggestOptions,
+        signatures: Map<Int, FrameSignature?>,
+        exposure: DoubleArray? = null,
+    ): PlannerStep {
         require(frameCount >= 1) { "frameCount must be at least 1" }
         if (frameCount == 1) return PlannerStep.Plan(listOf(PlannedKeyframe(0, KeyframeReason.End)))
-        val guess = firstGuess(frameCount, options)
+        val base = firstGuess(frameCount, options)
+        val anchors = sortedMapOf<Int, KeyframeReason>()
+        while (true) {
+            val plan = when (val r = solve(base, anchors, options, signatures)) {
+                is PlannerStep.NeedMeasurements -> return r
+                is PlannerStep.Plan -> r
+            }
+            if (exposure == null) return plan
+            val ask = sortedSetOf<Int>()
+            var total = plan.keyframes.size
+            var added = false
+            for ((x, y) in plan.keyframes.zipWithNext()) {
+                val c = exposureCandidate(x.frame, y.frame, options, exposure) ?: continue
+                if (c !in signatures) { ask.add(c); continue }
+                val sc = signatures[c] ?: continue
+                if (total >= (options.maximum ?: Int.MAX_VALUE)) continue
+                val s1 = signatures[x.frame]
+                val s2 = signatures[y.frame]
+                val r1 = s1?.let { reasonOf(sc, it, options) }
+                val r2 = s2?.let { reasonOf(sc, it, options) }
+                val best = listOfNotNull(r1, r2).maxByOrNull { it.first } ?: continue
+                if (best.first <= 1.0) continue
+                anchors[c] = best.second
+                total++
+                added = true
+            }
+            if (added) continue
+            return if (ask.isEmpty()) plan else PlannerStep.NeedMeasurements(ask.toList())
+        }
+    }
+
+    /** Score (1.0 = at the limit) and reason of the difference between two signatures. */
+    private fun reasonOf(a: FrameSignature, b: FrameSignature, o: SuggestOptions): Pair<Double, KeyframeReason> {
+        val d = a.differenceTo(b)
+        val bs = d.brightness / (o.brightnessLimit / o.sensitivity)
+        val cs = d.colour / (o.colourLimit / o.sensitivity)
+        return maxOf(bs, cs) to (if (bs >= cs) KeyframeReason.Brightness else KeyframeReason.Colour)
+    }
+
+    /**
+     * The frame strictly between [a] and [b] (at least minGap from both) whose camera exposure differs most from
+     * both ends, if that is more than [EXPOSURE_STOPS]. Needs known exposure at both ends.
+     */
+    private fun exposureCandidate(a: Int, b: Int, o: SuggestOptions, exposure: DoubleArray): Int? {
+        val ea = exposure.getOrNull(a)?.takeIf { it.isFinite() } ?: return null
+        val eb = exposure.getOrNull(b)?.takeIf { it.isFinite() } ?: return null
+        var best = -1
+        var bestDiff = EXPOSURE_STOPS
+        for (f in a + o.minGap..b - o.minGap) {
+            val e = exposure.getOrNull(f)?.takeIf { it.isFinite() } ?: continue
+            val diff = minOf(abs(e - ea), abs(e - eb))
+            if (diff > bestDiff) { bestDiff = diff; best = f }
+        }
+        return if (best >= 0) best else null
+    }
+
+    private fun solve(
+        base: List<Int>,
+        anchors: Map<Int, KeyframeReason>,
+        options: SuggestOptions,
+        signatures: Map<Int, FrameSignature?>,
+    ): PlannerStep {
+        val guess = (base + anchors.keys).distinct().sorted()
 
         // Round 1: expand every possible split with what is known; ask for what is missing.
         val needed = sortedSetOf<Int>()
@@ -70,7 +142,7 @@ object KeyframePlanner {
         // Everything reachable is measured: take splits, strongest first, within the ceiling.
         val kept = sortedMapOf<Int, KeyframeReason>()
         for ((i, f) in guess.withIndex()) {
-            kept[f] = if (i == 0 || i == guess.size - 1) KeyframeReason.End else KeyframeReason.Length
+            kept[f] = if (i == 0 || i == guess.size - 1) KeyframeReason.End else anchors[f] ?: KeyframeReason.Length
         }
         var candidates = (0 until guess.size - 1).map { guess[it] to guess[it + 1] }
         while (kept.size < (options.maximum ?: Int.MAX_VALUE)) {
@@ -87,6 +159,9 @@ object KeyframePlanner {
         }
         return PlannerStep.Plan(kept.map { PlannedKeyframe(it.key, it.value) })
     }
+
+    /** [DESIGN] Camera exposure change, in stops, from both neighbours that is worth measuring. */
+    private const val EXPOSURE_STOPS = 1.0
 
     private class Split(val mid: Int, val score: Double, val reason: KeyframeReason)
 

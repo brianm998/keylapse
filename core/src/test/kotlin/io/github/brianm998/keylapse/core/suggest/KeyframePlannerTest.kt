@@ -22,12 +22,13 @@ class KeyframePlannerTest {
         n: Int,
         o: SuggestOptions = SuggestOptions(),
         unmeasurable: Set<Int> = emptySet(),
+        exposure: DoubleArray? = null,
         f: (Int) -> FrameSignature,
     ): Pair<List<PlannedKeyframe>, Set<Int>> {
         val known = HashMap<Int, FrameSignature?>()
         val asked = HashSet<Int>()
         repeat(100) {
-            when (val s = KeyframePlanner.step(n, o, known)) {
+            when (val s = KeyframePlanner.step(n, o, known, exposure)) {
                 is PlannerStep.NeedMeasurements -> s.frames.forEach {
                     assertTrue(it !in known, "asked again for $it")
                     asked.add(it)
@@ -113,5 +114,44 @@ class KeyframePlannerTest {
         assertEquals(null, dark.redGreen)
         assertEquals(0.0, dark.differenceTo(sig(0.5f, 0.4f, 0.3f)).colour, 1e-9)
         assertTrue(abs(dark.differenceTo(gray(0.0)).brightness) > 0.0)
+    }
+
+    private val night = { i: Int -> if (i in 300..450) gray(-4.0) else gray(0.0) }
+    private val nightEv = DoubleArray(1000) { if (it in 300..450) 14.0 else 10.0 }
+
+    @Test fun exposureCatchesNightBetweenAlikeEnds() {
+        val without = run(1000, f = night).first
+        assertTrue(without.none { it.frame in 300..450 }, "missed without metadata")
+        val (p, asked) = run(1000, exposure = nightEv, f = night)
+        assertTrue(p.any { it.frame in 300..450 && it.reason == KeyframeReason.Brightness }, "${frames(p)}")
+        assertTrue(asked.size < 60, "only few frames measured: ${asked.size}")
+    }
+
+    @Test fun exposureChangeWithAlikePicturesAddsNothing() {
+        val steady = gray(0.0)
+        val base = run(1000) { steady }.first
+        assertEquals(base, run(1000, exposure = nightEv) { steady }.first)
+    }
+
+    @Test fun missingMetadataIsHarmless() {
+        val base = run(1000, f = night).first
+        assertEquals(base, run(1000, exposure = DoubleArray(1000) { Double.NaN }, f = night).first)
+        val partial = DoubleArray(1000) { if (it % 2 == 0) Double.NaN else nightEv[it] }
+        run(1000, exposure = partial, f = night)
+        run(1000, exposure = DoubleArray(10), f = night)
+    }
+
+    @Test fun thirdStopStepsAddNothing() {
+        val ev = DoubleArray(1000) { 10.0 + (it % 2) / 3.0 }
+        assertEquals(run(1000, f = night).first, run(1000, exposure = ev, f = night).first)
+    }
+
+    @Test fun exposureKeyframesRespectMaximumAndMinGap() {
+        val capped = run(1000, SuggestOptions(maximum = 5), exposure = nightEv, f = night).first
+        assertTrue(capped.size <= 5)
+        val p = run(1000, SuggestOptions(minGap = 100), exposure = nightEv, f = night).first
+        assertTrue(p.filter { it.reason == KeyframeReason.Brightness }.all { x ->
+            p.filter { it !== x }.all { abs(it.frame - x.frame) >= 100 || it.reason == KeyframeReason.Length || it.reason == KeyframeReason.End }
+        })
     }
 }
