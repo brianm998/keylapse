@@ -18,9 +18,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 /** What the panel says about the final bit depth. Only [Verified16] may be shown as "16-bit". */
@@ -91,16 +95,33 @@ class EngineController(
 
     private val probeFolder: Path get() = wiring.workBase.resolve("engine-probe")
 
+    /** Counts refreshes as they start. A result of an older one is dropped, so the newest change wins. */
+    private val generation = AtomicLong()
+
+    init {
+        // The project's engine and version can change by undo, redo, a history jump, open or close, not only by choose.
+        scope.launch {
+            app.sequence
+                .map { it?.project?.engine }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { refresh() }
+        }
+    }
+
     /**
-     * Works out the status again. With [followProject] the engine of the open project is the one wanted, unless
-     * the user chose another. A new sequence is imported with [followProject] false.
+     * Works out the status again. With [followProject] and a sequence open, the engine of its project is the one
+     * wanted and the preference in [requested] is ignored. Without a sequence, or for a new import
+     * ([followProject] false), [requested] is the engine wanted. A newer refresh makes an older result stale:
+     * it is returned but not published.
      */
     suspend fun refresh(followProject: Boolean = true): EngineStatus = withContext(ioContext) {
+        val mine = generation.incrementAndGet()
         val project = if (followProject) app.sequence.value?.project else null
         val store = VerificationStore(wiring.verificationFolder)
         val facts = wiring.facts(store)
         val decision = EngineChoice.decide(facts)
-        val want = requested ?: project?.let { EngineKind.parse(it.engine.id) }
+        val want = if (project != null) EngineKind.parse(project.engine.id) else requested
         val selection = EngineChoice.select(facts, want)
         val chosen = (selection as? EngineSelection.Chosen)?.option
         val rows = EngineKind.entries.map { kind ->
@@ -128,7 +149,7 @@ class EngineController(
                 }
             }
         }
-        _status.value = next
+        synchronized(generation) { if (generation.get() == mine) _status.value = next }
         next
     }
 
@@ -166,13 +187,13 @@ class EngineController(
     suspend fun choose(kind: EngineKind) {
         requested = kind
         checkError = null
-        val after = refresh()
-        val ref = after.installed ?: return
-        val project = app.sequence.value?.project ?: return
-        if (project.engine.id != ref.id) {
+        val after = refresh(followProject = false)
+        val ref = after.installed
+        val project = app.sequence.value?.project
+        if (ref != null && project != null && project.engine.id != ref.id) {
             app.execute(EditCommand.ChangeEngine(ref))
-            refresh()
         }
+        refresh()
     }
 
     fun chooseInBackground(kind: EngineKind): Job = scope.launch { choose(kind) }
