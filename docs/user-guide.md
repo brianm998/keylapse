@@ -43,7 +43,9 @@ The card is never changed: Keylapse only reads it. Every photo is copied to a te
 
 The summary lists what was copied, what was already there, what was renamed because of a name clash, what had no capture date and any photo that failed, by name. Only a result with no failures and no cancellation says that every photo was copied and checked. Keylapse never tells you to erase the card; that is your decision, after you have checked the copy.
 
-After an import, open the new folder with **Open Folder…** as any other folder of raws.
+When every photo is copied and checked, Keylapse opens the new sequence by itself, with its frames in capture order, and closes the dialog. Edits of the project that was open are saved first; if that save fails, nothing is opened and the dialog says so. If opening fails (for example, no engine is installed), the dialog stays up, says the photos were copied safely and where they are, and says what went wrong with opening; the copy is still reported as complete.
+
+If any photo failed or you cancelled, nothing opens. The dialog lists the failed photos and says the card is still needed, so do not erase it. **Try again** copies only what is missing and then opens the sequence. **Open anyway** first explains that a project keeps the frames it started with: photos imported later are reported as new and do not join it. If the folder already holds a project, it opens with its edits, and the dialog says how many photos of this import are not in it.
 
 Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Windows) or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
 

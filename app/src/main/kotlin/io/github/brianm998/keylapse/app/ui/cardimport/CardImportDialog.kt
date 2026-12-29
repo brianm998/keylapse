@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.CardContents
 import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.CardImportOutcome
+import io.github.brianm998.keylapse.app.state.CardOpen
 import io.github.brianm998.keylapse.app.state.CardRun
 import io.github.brianm998.keylapse.app.state.CardScanState
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -165,9 +166,51 @@ private fun CardImportProgress(controller: CardImportController) {
             }
             is CardRun.Finished -> {
                 Result(r.outcome)
+                FinishedActions(controller, r.outcome)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FinishedActions(controller: CardImportController, o: CardImportOutcome) {
+    val opening by controller.opening.collectAsState()
+    fun close() { controller.dismissResult(); controller.close() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (val state = opening) {
+            CardOpen.Opening -> Note("Opening the sequence…", bright = true)
+            is CardOpen.OpenedWithNote -> {
+                Note(state.note, bright = true)
+                ActionButton("Close", ::close)
+            }
+            is CardOpen.Failed -> {
+                Note("The photos were copied safely to ${o.folder}. Opening them failed: ${state.message}", bright = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (o.complete && controller.canOpen) ActionButton("Try opening again", controller::retryOpen)
+                    ActionButton("Close", ::close)
+                }
+            }
+            CardOpen.ConfirmAnyway -> {
+                Note(
+                    "A project keeps the frames it started with. Photos imported later are reported as new and do not join it. " +
+                        "Opening now makes the project from the photos that are in the folder, without the ones still missing.",
+                    bright = true,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Open anyway", controller::confirmOpenAnyway)
+                    ActionButton("Back", controller::declineOpenAnyway)
+                }
+            }
+            CardOpen.Idle -> if (o.complete) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Back to the choices", controller::dismissResult)
-                    ActionButton("Close") { controller.dismissResult(); controller.close() }
+                    ActionButton("Close", ::close)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Try again") { controller.tryAgain() }
+                    if (controller.canOpen) ActionButton("Open anyway", controller::openAnyway)
+                    ActionButton("Close", ::close)
                 }
             }
         }
@@ -205,7 +248,7 @@ private fun Result(o: CardImportOutcome) {
         }
     }
     o.warnings.forEach { Note(it) }
-    if (!o.complete) Note("Not every photo is in the folder yet. Import again to add the missing ones.", bright = true)
+    if (!o.complete) Note("Not every photo is in the folder yet, so the card is still needed. Do not erase it. Try again copies only what is missing.", bright = true)
 }
 
 private const val LISTED = 8
