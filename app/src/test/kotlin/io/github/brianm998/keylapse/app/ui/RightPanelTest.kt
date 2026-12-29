@@ -95,6 +95,40 @@ class RightPanelTest {
         for (spec in specs) assertEquals(spec.default, model.state(spec).value)
     }
 
+    @Test fun bothEnginesOfferAColourGroupWithUndoableKeyframes() {
+        val dir = Files.createTempDirectory("keylapse-colour")
+        try {
+            val engines = mapOf(
+                "adobe" to (io.github.brianm998.keylapse.engine.adobe.AdobeEngine(null, dir).controls("19.1") to listOf("temperature", "tint", "vibrance", "saturation")),
+                "rawtherapee" to (io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine(dir).controls("5.13") to listOf("temperature", "tint", "rt-vibrance", "rt-saturation")),
+            )
+            for ((name, pair) in engines) {
+                val (controls, colour) = pair
+                val app = rig()
+                fun model(frame: Int) = ControlsModel(app.sequence.value!!.project, controls, frame, 1)
+                val groups = model(5).groups
+                assertEquals(listOf(DEFAULT_GROUP, "Color"), groups.map { it.name }, name)
+                assertEquals(colour, groups.last().controls.map { it.cliName }, name)
+                for (cli in colour.drop(2)) {
+                    val spec = controls.single { it.cliName == cli }
+                    val low = spec.min / 4
+                    app.execute(model(5).setValue(spec, low))
+                    app.execute(model(15).setValue(spec, low * 3))
+                    assertTrue(model(5).state(spec).isKeyframe, "$name $cli")
+                    assertEquals(low * 2, model(10).state(spec).value, 1e-6, "$name $cli interpolates")
+                    app.undo()
+                    assertFalse(model(15).state(spec).isKeyframe, "$name $cli undo")
+                    app.redo()
+                    assertTrue(model(15).state(spec).isKeyframe, "$name $cli redo")
+                    app.execute(model(15).toggleKeyframe(spec))
+                    assertFalse(model(15).state(spec).isKeyframe, "$name $cli toggle")
+                }
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun interfaceCodeNamesNoControl() {
         val names = Regex("exposure|temperature|tint|contrast|highlights|shadows|vibrance|saturation|clarity", RegexOption.IGNORE_CASE)
         val root = Path.of("src/main/kotlin/io/github/brianm998/keylapse/app/ui")

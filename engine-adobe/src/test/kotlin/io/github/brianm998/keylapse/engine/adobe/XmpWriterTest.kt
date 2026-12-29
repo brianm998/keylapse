@@ -107,7 +107,22 @@ class XmpWriterTest {
         assertTrue("crs:Whites2012=\"0\"" in text)
         assertFailsWith<IllegalArgumentException> { XmpWriter().write("b.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Contrast2012" to 101.0))) }
         assertFailsWith<IllegalArgumentException> { XmpWriter().write("b.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Compensation" to 1.0))) }
-        assertEquals(listOf("Exposure2012", "Temperature", "Tint"), AdobeEngine(null, dir).controls("1.0").map { it.key })
+        assertEquals(listOf("Exposure2012", "Temperature", "Tint", "Vibrance", "Saturation"), AdobeEngine(null, dir).controls("1.0").map { it.key })
         assertTrue("Whites2012" in AdobeEngine(null, dir).candidateControls("1.0").map { it.key })
+    }
+
+    @Test fun colourControlsAreGroupedAndWrittenForPreviewsAndFinals() {
+        val dir = Files.createTempDirectory("keylapse-xmp-colour")
+        val specs = AdobeEngine(null, dir).controls("19.1")
+        assertEquals(listOf("Temperature", "Tint", "Vibrance", "Saturation"), specs.filter { it.group == "Color" }.map { it.key })
+        assertEquals(listOf("temperature", "tint", "vibrance", "saturation"), specs.filter { it.group == "Color" }.map { it.cliName })
+        assertEquals(null, specs.single { it.key == "Exposure2012" }.group)
+        assertTrue(specs.none { it.cliName.startsWith("rt-") })
+        // Both routes go through the same job settings, so one write covers previews and finals.
+        val out = XmpWriter().write("a.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Vibrance" to 30.0, "Saturation" to -45.0)))
+        val text = Files.readString(out)
+        assertTrue("crs:Vibrance=\"30\"" in text, text)
+        assertTrue("crs:Saturation=\"-45\"" in text, text)
+        assertTrue("crs:Vibrance=\"0\"" in Files.readString(XmpWriter().write("b.ARW", dir, XmpFrameSettings(0.0, scalars = mapOf("Vibrance" to 0.0)))))
     }
 }
