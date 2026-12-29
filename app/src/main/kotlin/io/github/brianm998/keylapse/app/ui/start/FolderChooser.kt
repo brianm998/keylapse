@@ -139,8 +139,9 @@ sealed interface DropAction {
     companion object {
         /** A card or a folder of a card goes to the card import; a folder is imported; a project file is opened; a photo stands for the folder it is in. */
         fun of(
-            dropped: List<Path>, isDirectory: (Path) -> Boolean = java.nio.file.Files::isDirectory,
+            dropped: List<Path>,
             holdsDcimFolder: (Path) -> Boolean = ::holdsDcim,
+            isDirectory: (Path) -> Boolean = java.nio.file.Files::isDirectory,
         ): DropAction {
             val first = dropped.firstOrNull() ?: return Refuse("Nothing was dropped.")
             if (dropped.size > 1) return Refuse("Drop one folder at a time.")
