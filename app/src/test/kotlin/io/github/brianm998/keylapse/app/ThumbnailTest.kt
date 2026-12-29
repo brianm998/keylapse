@@ -40,7 +40,7 @@ import javax.imageio.ImageIO
 import kotlin.system.measureNanoTime
 import kotlin.test.*
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class ThumbnailTest {
     @Test
     fun partialScrollAndExposureSteps() {
