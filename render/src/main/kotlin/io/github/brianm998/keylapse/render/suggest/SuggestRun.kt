@@ -59,6 +59,9 @@ class SuggestRun(
     private val measured = HashMap<Int, FrameSignature>()
     private val failed = HashMap<Int, String>()
 
+    /** The signature measured for the job at [position] (0-based in the list given to [run]), or null if it was not measured. */
+    fun signatureAt(position: Int): FrameSignature? = measured[position]
+
     /** [progress] is called after each round. Cancelling stops this run's own render jobs and publishes nothing. */
     suspend fun run(
         jobs: List<FrameJob>,

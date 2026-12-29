@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Tunable values of the keyframe suggestion. Starting values are [UNTESTED] until tuning. */
+/** Tunable values of the keyframe suggestion. Values are [TESTED] on one real sequence and engine (docs/results/suggested-keyframes.md). */
 data class SuggestOptions(
     /** Longest allowed gap between neighbouring keyframes, in frames. */
     val maxGap: Int = 250,
