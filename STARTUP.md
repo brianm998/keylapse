@@ -110,7 +110,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
 
 - **Central view**, one of:
   - **Frame:** a single frame, fitted or zoomed. Playback happens here.
-  - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several.
+  - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several. A **Fit** button beside the size slider lays out all shown frames as large as possible without scrolling (down to a minimum photo size); it is on by default for Keyframes, off for All frames, and moving the slider turns it off. **[DESIGN]**, covered by offscreen tests, not yet tried by hand.
   - **Compare:** two frames, or before and after, side by side.
   - **Keyframes** (Command/Ctrl+4): the keyframed frames fitted in the window together, as large as possible without scrolling (it scrolls only below a minimum photo size), each with its temperature and tint and a mark for which are keyframed. A switch, **White balance | All keyframes** (not saved), chooses between frames with a temperature or tint keyframe and every keyframe. It uses the filter's shared keyframe helpers but is independent of the filter. A click makes the frame current, a double-click opens it in Frame, and the arrow keys, Home and End move between the shown photos. It follows Boost. **[DESIGN]**, covered by unit and offscreen tests, not yet tried by hand.
   - Views share one interface, so another can be added without changing the panels or the strip.

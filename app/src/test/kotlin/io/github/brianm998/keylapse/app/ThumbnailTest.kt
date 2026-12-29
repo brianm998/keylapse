@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.app
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -171,6 +172,69 @@ class ThumbnailTest {
             app.setFrameFilter(FrameFilter.KEYFRAMES)
             assertNotEquals(render(size, emptyList()), render(size, controls), "captions with Keyframes at $size")
             render(size, emptyList())
+        }
+    }
+
+    @Test
+    fun fittedGridFollowsTheFilterAndKeysAndClicksWork(@TempDir dir: Path) = runTest {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val app = AppState(backgroundScope)
+        val control = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..30).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        for (f in listOf(2, 5, 9, 14)) app.execute(EditCommand.AddKeyframe(control, f, SettingValue.Numeric(1.0)))
+        app.setFrameFilter(FrameFilter.KEYFRAMES)
+        lateinit var browser: FrameBrowser
+        val scene = ImageComposeScene(900, 400, Density(1f)) {
+            KeylapseTheme {
+                browser = rememberBrowser(app)!!
+                Box(Modifier.focusRequester(browser.focus).onKeyEvent(browser::navigate).focusable()) {
+                    FrameGrid(browser)
+                }
+            }
+        }
+        fun draw() = repeat(4) { scene.render().close() }
+        fun press(key: androidx.compose.ui.input.key.Key) {
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyDown))
+            scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyUp))
+            draw()
+        }
+        fun click(x: Float, y: Float, times: Int = 1) {
+            repeat(times) {
+                scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.geometry.Offset(x, y))
+                scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, androidx.compose.ui.geometry.Offset(x, y))
+            }
+            draw()
+        }
+        try {
+            draw()
+            val keys = androidx.compose.ui.input.key.Key
+            // Fit is on for Keyframes and off for All frames; all four keyframes are visible in two columns.
+            assertTrue(browser.fit(FrameFilter.KEYFRAMES))
+            assertFalse(browser.fit(FrameFilter.ALL))
+            assertEquals(setOf(2, 5, 9, 14), browser.grid)
+            assertEquals(2, browser.columns)
+            app.chooseFrame(2); draw()
+            press(keys.DirectionRight); assertEquals(5, app.currentFrame.value)
+            press(keys.DirectionDown); assertEquals(14, app.currentFrame.value)
+            press(keys.DirectionUp); assertEquals(5, app.currentFrame.value)
+            press(keys.MoveEnd); assertEquals(14, app.currentFrame.value)
+            press(keys.MoveHome); assertEquals(2, app.currentFrame.value)
+            click(460f, 20f); assertEquals(5, app.currentFrame.value)
+            click(440f, 20f, times = 2)
+            assertEquals(2, app.currentFrame.value)
+            assertEquals(io.github.brianm998.keylapse.app.state.ViewMode.FRAME, app.viewMode.value)
+            // Adding a keyframe updates the fitted layout.
+            app.execute(EditCommand.AddKeyframe(control, 20, SettingValue.Numeric(1.0)))
+            draw()
+            assertEquals(setOf(2, 5, 9, 14, 20), browser.grid)
+            // The slider's size takes over, and Fit turns it back on.
+            browser.setFit(FrameFilter.KEYFRAMES, false)
+            assertFalse(browser.fit(FrameFilter.KEYFRAMES))
+            browser.setFit(FrameFilter.KEYFRAMES, true)
+            assertTrue(browser.fit(FrameFilter.KEYFRAMES))
+        } finally {
+            scene.close()
         }
     }
 

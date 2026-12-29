@@ -79,6 +79,12 @@ internal class FrameBrowser(
     /** The Keyframes view lists every keyframe instead of only temperature and tint. Not saved. */
     var overviewAll by mutableStateOf(false)
     var size by mutableFloatStateOf(152f)
+    private val fitOverrides = mutableStateMapOf<FrameFilter, Boolean>()
+
+    /** The grid fits every shown frame in its area. Per filter, on for Keyframes and off for All frames. Not saved. */
+    fun fit(filter: FrameFilter): Boolean = fitOverrides[filter] ?: (filter == FrameFilter.KEYFRAMES)
+
+    fun setFit(filter: FrameFilter, on: Boolean) { fitOverrides[filter] = on }
     val steps = buildSet {
         if (metadata.isNotEmpty()) {
             val frames = sequence.project.frames
