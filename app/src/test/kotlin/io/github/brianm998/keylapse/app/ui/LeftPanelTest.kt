@@ -121,11 +121,12 @@ class LeftPanelTest {
     }
 
     @Test fun dropsAreTurnedIntoActionsAndNeverNeedTheWindow() {
-        val folder = Path.of("/photos/night")
+        // Absolute includes a drive letter on Windows.
+        val folder = Path.of("/photos/night").toAbsolutePath()
         assertEquals(DropAction.ImportFolder(folder), DropAction.of(listOf(folder)) { true })
         val project = Path.of("/work/x/sequence.keylapse.json")
         assertEquals(DropAction.OpenProject(project), DropAction.of(listOf(project)) { false })
-        assertEquals(DropAction.ImportFolder(Path.of("/photos/night")), DropAction.of(listOf(Path.of("/photos/night/a.ARW"))) { false })
+        assertEquals(DropAction.ImportFolder(folder), DropAction.of(listOf(folder.resolve("a.ARW"))) { false })
         assertTrue(DropAction.of(listOf(folder, folder)) { true } is DropAction.Refuse)
         assertTrue(DropAction.of(emptyList()) { true } is DropAction.Refuse)
     }

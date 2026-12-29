@@ -77,12 +77,18 @@ def build_exif(sources, tools, target):
     if target == "windows-x64":
         win = sources["perl"] / "win32"
         prefix = win.parent.parent / "runtime"
+        compiler = Path(shutil.which("gcc")).parent
+        # Perl's makefiles call GNU Make "gmake". MinGW names the same program mingw32-make.
+        gmake = win.parent.parent / "make" / "gmake.exe"
+        gmake.parent.mkdir()
+        shutil.copyfile(shutil.which("mingw32-make"), gmake)
+        gmake.chmod(0o755)
         for goal in ("all", "install"):
-            subprocess.run(["mingw32-make", "-f", "GNUmakefile", "WIN64=define",
-                            f"CCHOME={Path(shutil.which('gcc')).parent.parent}",
+            subprocess.run([gmake, "-f", "GNUmakefile", "WIN64=define",
+                            f"CCHOME={compiler.parent}",
                             f"INST_TOP={prefix}", goal], cwd=win, check=True,
                            env={**os.environ, "PATH": os.pathsep.join([
-                               str(Path(shutil.which("gcc")).parent),
+                               str(gmake.parent), str(compiler),
                                str(Path(os.environ["SystemRoot"]) / "System32")])})
         shutil.copytree(prefix, files / "perl")
         subprocess.run(["g++", "-municode", "-static", HERE / "exiftool.cpp",
