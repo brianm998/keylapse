@@ -72,12 +72,6 @@ internal class FrameBrowser(
     /** Frames some dialog shows, so their previews are made too. */
     var extra by mutableStateOf(emptySet<Int>())
     var columns = 1
-    /** The frames the Keyframes view shows now, for the preview queues and for the arrow keys; null when it is closed. */
-    var overview by mutableStateOf(emptySet<Int>())
-    var overviewShown: ShownFrames? = null
-    var overviewColumns = 1
-    /** The Keyframes view lists every keyframe instead of only temperature and tint. Not saved. */
-    var overviewAll by mutableStateOf(false)
     var size by mutableFloatStateOf(152f)
     private val fitOverrides = mutableStateMapOf<FrameFilter, Boolean>()
 
@@ -101,9 +95,7 @@ internal class FrameBrowser(
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
     fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
-        val overviewShown = overviewShown
-        val shown = overviewShown ?: shown
-        val columns = if (overviewShown != null) overviewColumns else columns
+        val shown = shown
         val current = app.currentFrame.value
         val last = shown.size - 1
         val at = shown.positionOf(current)
@@ -166,7 +158,7 @@ internal fun rememberBrowser(
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
             try {
-                snapshotFlow { current.value to (browser.strip + browser.grid + browser.overview + browser.extra) }
+                snapshotFlow { current.value to (browser.strip + browser.grid + browser.extra) }
                     .conflate().collect { (frame, visible) -> browser.onViewport(frame, visible) }
             } finally {
                 browser.onViewport(null, emptySet())

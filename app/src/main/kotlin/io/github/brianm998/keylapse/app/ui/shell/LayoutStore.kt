@@ -53,7 +53,10 @@ class LayoutStore(dirs: AppDirs) {
 
     /** Null requests the centred default on the current display. */
     fun load(screens: List<Rectangle>): WindowLayout? = try {
-        json.decodeFromString<WindowLayout>(Files.readString(path)).takeIf { layout ->
+        json.decodeFromString<WindowLayout>(
+            // The Keyframes tab is gone; a view saved as it opens in Grid.
+            Files.readString(path).replace(Regex("\"view\"\\s*:\\s*\"KEYFRAMES\""), "\"view\":\"GRID\""),
+        ).takeIf { layout ->
             layout.width >= 640 && layout.height >= 480 &&
                 screens.any { it.contains(layout.x, layout.y, layout.width, layout.height) }
         }

@@ -12,8 +12,6 @@ import androidx.compose.ui.semantics.Role
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import androidx.compose.material3.Slider
 import androidx.compose.ui.platform.LocalDensity
-import io.github.brianm998.keylapse.app.ui.keyframes.MIN_PHOTO_WIDTH
-import io.github.brianm998.keylapse.app.ui.keyframes.keyframesLayout
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,9 +19,6 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
-import io.github.brianm998.keylapse.app.ui.keyframes.TemperatureCaption
-import io.github.brianm998.keylapse.app.ui.keyframes.TintCaption
-import io.github.brianm998.keylapse.app.ui.keyframes.whiteBalanceAt
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.app.thumbs.*
 import io.github.brianm998.keylapse.app.ui.shell.Label

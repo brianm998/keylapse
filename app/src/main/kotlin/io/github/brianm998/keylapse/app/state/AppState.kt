@@ -11,7 +11,7 @@ import java.nio.file.Path
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 
-enum class ViewMode { FRAME, GRID, COMPARE, KEYFRAMES }
+enum class ViewMode { FRAME, GRID, COMPARE }
 
 enum class PlaybackState { STOPPED, PLAYING }
 

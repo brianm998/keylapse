@@ -21,12 +21,12 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 - **All frames | Keyframes** selector at the right end of the playback bar, always visible (the transport controls scroll, it does not). It filters the grid, filmstrip and curves together, shows `12 of 832` when Keyframes is selected, and agrees with View > Show only keyframes (Command/Ctrl+K).
 - Grid tiles show temperature and tint, with ◆ for values keyed on that frame, when **Keyframes** is selected in the playback bar selector; nothing changes with **All frames**.
 - Grid **Fit** button beside the Thumbnail size slider: shows all shown frames as large as possible without scrolling (down to the minimum photo size). On by default with **Keyframes** selected, off with **All frames**; moving the slider turns it off.
-- Keyframes view (Command/Ctrl+4): all keyframed frames fitted in the window with their temperature and tint, a switch between white-balance keyframes and all keyframes, click to select, double-click to open in Frame, and arrow-key navigation.
 
 - Suggest Keyframes dialog: opens after importing a new folder and from **Edit → Suggest Keyframes…** and the left panel. Measures only the frames it needs, follows camera exposure changes, and applies the keyframes as one undo step. Suggests by length alone, and says so, when no usable engine is there.
 
 ### Changed
 
+- The Keyframes tab is gone from the top bar (Command/Ctrl+4 is unassigned). Choose **Keyframes** in the playback bar selector and open **Grid** instead: it fits the keyframed frames and shows their temperature and tint. A saved window layout that had Keyframes open now opens in Grid.
 - Dragging exposure, temperature or tint in Boost mode now shows an estimate made from the normal picture (gains first, then an approximate vibrance and saturation boost) instead of gains on the already clipped boosted picture. Its numbers are starting guesses, [UNTESTED] against real renders.
 
 - On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [TESTED] on screen by hand (2026-12-29, macOS 27.2, OpenJDK 21.0.13.1, arm64), with `make run` and with the app from the `.dmg`: the panels for opening a photo folder, choosing the export folder and picking a raw in the first-run guide each accepted a choice, and Cancel changed nothing. The export panel opened at the folder shown in the form, and unsupported files were greyed out in the raw panel. A photo folder on an external drive and a folder made with New Folder in the export panel were accepted. The panels were light against the dark interface, the title was shown, and the purpose of each was clear.
