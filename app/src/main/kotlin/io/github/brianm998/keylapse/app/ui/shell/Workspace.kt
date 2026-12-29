@@ -120,7 +120,7 @@ fun Workspace(
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {
                         if (shell != null && sequence == null) StartScreen(shell.session, shell.chooser, shell.toolProblems, shell.cardImport?.let { it::open })
-                        else views.getValue(mode).Content(viewer, browser)
+                        else views.getValue(mode).Content(viewer, browser, controls)
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)

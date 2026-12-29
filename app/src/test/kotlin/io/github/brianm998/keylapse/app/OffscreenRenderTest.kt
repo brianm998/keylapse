@@ -82,6 +82,7 @@ class OffscreenRenderTest {
             ViewMode.FRAME to KeylapseColors.Canvas,
             ViewMode.GRID to KeylapseColors.Graph,
             ViewMode.COMPARE to KeylapseColors.Background,
+            ViewMode.KEYFRAMES to KeylapseColors.Graph,
         )) {
             val result = OffscreenRenderer.render("workspace-$mode", 1200, 800) { Workspace(mode) }
             assertTrue(Files.size(result.file) > 0)

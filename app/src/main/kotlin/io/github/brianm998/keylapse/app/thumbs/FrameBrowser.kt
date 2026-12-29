@@ -1,6 +1,15 @@
 package io.github.brianm998.keylapse.app.thumbs
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import io.github.brianm998.keylapse.app.state.ViewMode
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -59,6 +68,12 @@ internal class FrameBrowser(
     var strip by mutableStateOf(emptySet<Int>())
     var grid by mutableStateOf(emptySet<Int>())
     var columns = 1
+    /** The frames the Keyframes view shows now, for the preview queues and for the arrow keys; null when it is closed. */
+    var overview by mutableStateOf(emptySet<Int>())
+    var overviewShown: ShownFrames? = null
+    var overviewColumns = 1
+    /** The Keyframes view lists every keyframe instead of only temperature and tint. Not saved. */
+    var overviewAll by mutableStateOf(false)
     var size by mutableFloatStateOf(152f)
     val steps = buildSet {
         if (metadata.isNotEmpty()) {
@@ -76,7 +91,9 @@ internal class FrameBrowser(
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
     fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
-        val shown = shown
+        val overviewShown = overviewShown
+        val shown = overviewShown ?: shown
+        val columns = if (overviewShown != null) overviewColumns else columns
         val current = app.currentFrame.value
         val last = shown.size - 1
         val at = shown.positionOf(current)
@@ -139,7 +156,7 @@ internal fun rememberBrowser(
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
             try {
-                snapshotFlow { current.value to (browser.strip + browser.grid) }
+                snapshotFlow { current.value to (browser.strip + browser.grid + browser.overview) }
                     .conflate().collect { (frame, visible) -> browser.onViewport(frame, visible) }
             } finally {
                 browser.onViewport(null, emptySet())
@@ -150,7 +167,14 @@ internal fun rememberBrowser(
 }
 
 @Composable
-internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
+internal fun FrameBrowser.Tile(
+    frame: Int,
+    modifier: Modifier,
+    /** Long side in pixels the picture should have; the default is the strip's and the grid's thumbnail. */
+    edge: Int = 0,
+    /** More captions after the frame number and marks, for views that say more about a frame. */
+    caption: @Composable RowScope.() -> Unit = {},
+) {
     val status = key(queue, frame) {
         queue?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value }
     }
@@ -160,9 +184,9 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
     }
     val boostReady = boostStatus as? PreviewStatus.Ready
     val ready = boostReady ?: status as? PreviewStatus.Ready
-    val picture = key(ready) {
+    val picture = key(ready, edge) {
         produceState<ImageBitmap?>(null) {
-            if (ready != null) value = cache.load(ready.file)
+            if (ready != null) value = if (edge > 0) cache.load(ready.file, edge) else cache.load(ready.file)
         }.value
     }
     val selected = frame in selection.frames
@@ -180,6 +204,7 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
             if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
             if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
             if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
+            caption()
             when (status) {
                 PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
                 is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
@@ -189,8 +214,30 @@ internal fun FrameBrowser.Tile(frame: Int, modifier: Modifier) {
     }
 }
 
+/** Click selects (with Shift and Ctrl or Command as elsewhere); a second click soon after opens the frame in Frame view. */
+internal fun Modifier.tileClicks(browser: FrameBrowser, frame: Int): Modifier = pointerInput(browser, frame) {
+    var previous: PointerInputChange? = null
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        val modifiers = currentEvent.keyboardModifiers
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        up.consume()
+        browser.focus.requestFocus()
+        val last = previous
+        if (!modifiers.isShiftPressed && !modifiers.isCtrlPressed && !modifiers.isMetaPressed &&
+            last != null && down.uptimeMillis - last.uptimeMillis <= viewConfiguration.doubleTapTimeoutMillis &&
+            (down.position - last.position).getDistance() <= viewConfiguration.touchSlop) {
+            browser.app.chooseFrame(frame)
+            browser.app.setViewMode(ViewMode.FRAME)
+        } else {
+            browser.app.selectFrame(frame, modifiers.isShiftPressed, modifiers.isCtrlPressed || modifiers.isMetaPressed)
+        }
+        previous = up
+    }
+}
+
 @Composable
-private fun Mark(symbol: String, color: Color) {
+internal fun Mark(symbol: String, color: Color) {
     Text(symbol, color = color, maxLines = 1, modifier = Modifier.padding(start = 3.dp))
 }
 

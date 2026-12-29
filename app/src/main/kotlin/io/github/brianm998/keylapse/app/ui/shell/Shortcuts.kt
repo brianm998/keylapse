@@ -26,6 +26,7 @@ fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortc
         Shortcut("View", "Frame", chord(Key.One)) { app.setViewMode(ViewMode.FRAME) },
         Shortcut("View", "Grid", chord(Key.Two)) { app.setViewMode(ViewMode.GRID) },
         Shortcut("View", "Compare", chord(Key.Three)) { app.setViewMode(ViewMode.COMPARE) },
+        Shortcut("View", "Keyframes", chord(Key.Four)) { app.setViewMode(ViewMode.KEYFRAMES) },
         Shortcut("View", "Show only keyframes", chord(Key.K)) {
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
