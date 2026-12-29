@@ -94,6 +94,8 @@ object FolderImport {
         }
     }
 
+    internal fun cameraOf(r: ExifRecord): String? = camera(r)
+
     private fun camera(r: ExifRecord): String? {
         val model = r.model ?: return r.make
         val make = r.make ?: return model
@@ -102,8 +104,8 @@ object FolderImport {
 
     private val TIME_FORMAT = DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss")
 
-    /** The capture time with sub-seconds. A camera offset is applied when given; otherwise the time counts as UTC. */
-    internal fun captureTime(r: ExifRecord): java.time.Instant? {
+    /** The capture time on the camera's clock, with sub-seconds and no offset applied. */
+    internal fun localCaptureTime(r: ExifRecord): LocalDateTime? {
         val text = r.dateTime ?: return null
         val local = try {
             LocalDateTime.parse(text.take(19), TIME_FORMAT)
@@ -112,7 +114,13 @@ object FolderImport {
         }
         val nanos = r.subSeconds?.takeIf { s -> s.isNotEmpty() && s.all { it in '0'..'9' } }
             ?.take(9)?.padEnd(9, '0')?.toInt() ?: 0
+        return local.withNano(nanos)
+    }
+
+    /** The capture time with sub-seconds. A camera offset is applied when given; otherwise the time counts as UTC. */
+    internal fun captureTime(r: ExifRecord): java.time.Instant? {
+        val local = localCaptureTime(r) ?: return null
         val offset = r.offset?.let { runCatching { ZoneOffset.of(it) }.getOrNull() } ?: ZoneOffset.UTC
-        return local.withNano(nanos).toInstant(offset)
+        return local.toInstant(offset)
     }
 }
