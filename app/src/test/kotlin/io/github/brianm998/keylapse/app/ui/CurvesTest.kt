@@ -186,7 +186,8 @@ class CurvesTest {
         dragScene(app, LazyListState()) { scene, axis ->
             fun settle() = repeat(3) { scene.render().close() }
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
-                scene.sendPointerEvent(PointerEventType.Press, Offset(axis.center(from), y))
+                scene.sendPointerEvent(PointerEventType.Press, Offset(axis.center(from), y),
+                    buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = true))
                 settle()
                 scene.sendPointerEvent(PointerEventType.Move, Offset(axis.center(to), y),
                     buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = true))
@@ -205,7 +206,7 @@ class CurvesTest {
             val y = (96..119).map { it.toFloat() }.firstOrNull { y ->
                 drag(10, 25, y)
                 framesOf(app).any { it.frame == 25 }
-            } ?: error("the marker could not be grabbed")
+            } ?: error("the marker could not be grabbed; frame ${app.currentFrame.value}, history ${app.history.value!!.labels}")
             assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
             assertEquals(SettingValue.Numeric(3000.0), framesOf(app).first().value)
             assertEquals(labels + 1, app.history.value!!.labels.size)

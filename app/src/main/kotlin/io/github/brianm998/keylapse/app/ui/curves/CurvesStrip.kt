@@ -150,7 +150,7 @@ internal fun CurvesStrip(
                 fun target(x: Float) = axis().frameAt(x).coerceIn(1, count)
                 fun start(to: Int) = KeyframeDrag(hit.controlId, hit.frame, to, to == hit.frame || to !in taken)
                 drag = start(hit.frame)
-                focus.requestFocus()
+                runCatching { focus.requestFocus() }
                 var last = hit.frame
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
