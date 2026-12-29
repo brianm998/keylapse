@@ -81,6 +81,14 @@ Repeat 3.3 on a Mac running macOS 14 (trial B in `docs/release/macos.md`).
 |---|---|---|---|---|---|---|---|---|---|
 | | | | | | | | | | |
 
+### 3.5 Import from a card
+
+[UNTESTED] On macOS, Linux and Windows: import a real camera card with **Import from card…**. Compare the checksum of every copied photo with the card's original, confirm the card is unchanged (names, sizes, times), and confirm the new sequence opens with its frames in capture order. Repeat with a cancelled import: nothing opens and the dialog says the card is still needed.
+
+| System | Keylapse version | Date | Tester | Checksums equal | Card unchanged | Sequence opened | Result |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
+
 ## 4. Owner decisions
 
 | Decision | Status | Record |

@@ -111,6 +111,22 @@ sealed interface CardRun {
     data class Failed(val reason: String) : CardRun
 }
 
+/** What happened when the finished import's folder was handed to the session to open. */
+sealed interface CardOpen {
+    data object Idle : CardOpen
+
+    data object Opening : CardOpen
+
+    /** "Open anyway" was chosen on an incomplete import and the user has yet to confirm after reading what it means. */
+    data object ConfirmAnyway : CardOpen
+
+    /** The photos are copied; only opening them failed. [message] says what went wrong. */
+    data class Failed(val message: String) : CardOpen
+
+    /** The sequence is open, but the dialog stays up because there is something to read. */
+    data class OpenedWithNote(val note: String) : CardOpen
+}
+
 /**
  * Import from a camera card (D15), following [ExportController]: the form, the scan, a summary with problems and the
  * run are state flows. Scanning, reading metadata and copying run on [ioContext]. The card is only read.
@@ -130,6 +146,8 @@ class CardImportController(
     },
     private val copier: CardCopy = CardCopy(disk),
     private val batchSize: Int = 50,
+    /** Opens the sequence when the copy is complete. Without it, the import only copies. */
+    private val session: Session? = null,
 ) {
     private val _form = MutableStateFlow(store.load().let { CardImportForm(destination = it.destination, datePrefix = it.datePrefix, renamePhotos = it.renamePhotos) })
     private val _scan = MutableStateFlow<CardScanState>(CardScanState.Idle)
@@ -137,12 +155,19 @@ class CardImportController(
     private val _run = MutableStateFlow<CardRun>(CardRun.Idle)
     private val _dialog = MutableStateFlow(false)
     private val _notice = MutableStateFlow<String?>(null)
+    private val _open = MutableStateFlow<CardOpen>(CardOpen.Idle)
 
     val form: StateFlow<CardImportForm> = _form
     val scan: StateFlow<CardScanState> = _scan
     val summary: StateFlow<CardImportSummary> = _summary
     val run: StateFlow<CardRun> = _run
     val dialogOpen: StateFlow<Boolean> = _dialog
+
+    /** How opening the imported sequence is going; separate from the copy, which stays reported as it ended. */
+    val opening: StateFlow<CardOpen> = _open
+
+    /** True when a finished import can be opened from here. */
+    val canOpen: Boolean get() = session != null
 
     /** A line for the user about something refused while the dialog is busy. */
     val notice: StateFlow<String?> = _notice
@@ -162,7 +187,11 @@ class CardImportController(
     @Volatile
     private var cancelCopy = false
 
-    val isRunning: Boolean get() = copyJob?.isActive == true
+    /** True from the start of a copy until it has ended; opening the result afterwards is not part of it. */
+    @Volatile
+    private var copying = false
+
+    val isRunning: Boolean get() = copying
 
     init {
         recompute()
@@ -173,6 +202,7 @@ class CardImportController(
     fun open() {
         if (!isRunning && _run.value !is CardRun.Idle) _run.value = CardRun.Idle
         _notice.value = null
+        if (!isRunning && _open.value != CardOpen.Opening) _open.value = CardOpen.Idle
         _dialog.value = true
         if (toolProblems.isNotEmpty() && _scan.value is CardScanState.Idle) {
             _scan.value = CardScanState.NoExifTool(toolProblems.first().why)
@@ -205,8 +235,82 @@ class CardImportController(
 
     /** Back to the choices after a result has been read. */
     fun dismissResult() {
-        if (!isRunning) _run.value = CardRun.Idle
+        if (!isRunning) {
+            _run.value = CardRun.Idle
+            if (_open.value != CardOpen.Opening) _open.value = CardOpen.Idle
+        }
         recompute()
+    }
+
+    /** After an incomplete or cancelled import: copies what is missing (finished photos are skipped), then opens if complete. */
+    fun tryAgain(): Job? {
+        if (isRunning || _open.value == CardOpen.Opening) return null
+        _run.value = CardRun.Idle
+        _open.value = CardOpen.Idle
+        recompute()
+        return start()
+    }
+
+    /** Asks to open an incomplete import's folder; nothing opens until [confirmOpenAnyway]. */
+    fun openAnyway() {
+        val finished = _run.value as? CardRun.Finished ?: return
+        if (finished.outcome.complete || session == null || isRunning) return
+        _open.value = CardOpen.ConfirmAnyway
+    }
+
+    /** Back from the explanation of "Open anyway". */
+    fun declineOpenAnyway() {
+        if (_open.value == CardOpen.ConfirmAnyway) _open.value = CardOpen.Idle
+    }
+
+    /** Opens the folder of the finished import, complete or not (after the explanation, for an incomplete one). */
+    fun confirmOpenAnyway(): Job? = openFinished(requireConfirm = true)
+
+    /** After a failure to open a complete import: tries opening again. The photos are not copied again. */
+    fun retryOpen(): Job? = openFinished(requireConfirm = false)
+
+    private fun openFinished(requireConfirm: Boolean): Job? {
+        val outcome = (_run.value as? CardRun.Finished)?.outcome ?: return null
+        if (session == null || isRunning) return null
+        if (requireConfirm && _open.value != CardOpen.ConfirmAnyway) return null
+        if (!requireConfirm && !(outcome.complete && _open.value is CardOpen.Failed)) return null
+        _open.value = CardOpen.Opening
+        return scope.launch(ioContext) { openSequence(outcome) }
+    }
+
+    /**
+     * Hands the folder to the session and waits for it. The copy's result is not touched: a failure here is shown
+     * as a failure to open, never as a failed copy.
+     */
+    private suspend fun openSequence(outcome: CardImportOutcome) {
+        val s = session ?: return
+        _open.value = CardOpen.Opening
+        try {
+            s.importFolder(outcome.folder).join()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _open.value = CardOpen.Failed(e.message ?: e.javaClass.simpleName)
+            return
+        }
+        when (val state = s.importState.value) {
+            is ImportState.Finished -> {
+                val added = s.sourceReport.value?.added?.size ?: 0
+                val fromThis = minOf(outcome.copied, added)
+                if (fromThis > 0) {
+                    val photos = if (fromThis == 1) "1 photo" else "$fromThis photos"
+                    _open.value = CardOpen.OpenedWithNote(
+                        "This folder already had a project, so it was opened with its edits. $photos from this import " +
+                            "${if (fromThis == 1) "is" else "are"} not in the project: a project keeps the frames it started with.",
+                    )
+                } else {
+                    _open.value = CardOpen.Idle
+                    _dialog.value = false
+                }
+            }
+            is ImportState.Failed -> _open.value = CardOpen.Failed(state.message)
+            else -> _open.value = CardOpen.Failed("Opening was stopped before it finished.")
+        }
     }
 
     // ---- scanning ----
@@ -328,6 +432,8 @@ class CardImportController(
         if (!s.canStart || folder == null) return null
         val rename = _form.value.renamePhotos
         cancelCopy = false
+        _open.value = CardOpen.Idle
+        copying = true
         val begun = nanoTime()
         _run.value = CardRun.Running(0, contents.photos.size, 0, contents.totalBytes, null, null, false)
         val job = scope.launch(ioContext) {
@@ -350,10 +456,16 @@ class CardImportController(
                         result.cancelled, result.stopped, result.warnings, result.complete,
                     ),
                 )
+                val outcome = (_run.value as CardRun.Finished).outcome
+                copying = false
+                // Only a complete copy opens by itself.
+                if (outcome.complete && session != null) openSequence(outcome)
             } catch (e: CopyRefused) {
                 _run.value = CardRun.Failed(e.message ?: "The import cannot start.")
             } catch (e: Exception) {
                 _run.value = CardRun.Failed("The import stopped: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                copying = false
             }
         }
         copyJob = job

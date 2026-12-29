@@ -5,6 +5,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.CardImportStore
+import io.github.brianm998.keylapse.app.state.CardOpen
+import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.state.EngineController
+import io.github.brianm998.keylapse.app.state.ImportState
+import io.github.brianm998.keylapse.app.state.SaveStatus
+import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.app.state.CardRun
 import io.github.brianm998.keylapse.app.state.CardScanState
 import io.github.brianm998.keylapse.app.state.ImportOptions
@@ -370,5 +381,189 @@ class CardImportTest {
         assertTrue(assertIs<CardRun.Finished>(plain.run.value).outcome.complete)
         plain.open()
         OffscreenRenderer.render("card-import-complete", 700, 900) { KeylapseTheme { CardImportOverlay(plain) } }
+    }
+
+    // ---- opening the sequence (part 6) ----
+
+    private fun TestRig.opening(
+        copier: CardCopy? = null,
+        session: Session = this.session,
+        store: CardImportStore = options(),
+    ) = CardImportController(
+        scope, wiring, store, copier = copier ?: CardCopy(space(Long.MAX_VALUE)), session = session,
+    ).also { session.openGuard = it::refusal }
+
+    private fun CardImportController.named(r: TestRig, name: String) =
+        update { it.copy(destination = r.destination().toString(), sequenceName = name) }
+
+    private fun TestRig.openNames() = app.sequence.value?.project?.frames?.map { it.name }
+
+    private fun failing(name: String, on: () -> Boolean) = run {
+        object : CopyHooks() {
+            override fun wrapOutput(part: Path, out: OutputStream): OutputStream {
+                if (on() && part.fileName.toString().contains(name)) throw IOException("the disk said no")
+                return out
+            }
+        }
+    }
+
+    @Test fun aCompleteImportOpensTheSequenceInCaptureOrderAndClosesTheDialog() = runBlocking {
+        val r = rig()
+        val card = r.card("C.ARW", "A.ARW", "B.ARW")
+        val c = r.opening()
+        c.named(r, "Open")
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        assertTrue(assertIs<CardRun.Finished>(c.run.value).outcome.complete)
+        assertEquals(
+            listOf("20240501-200000_A.ARW", "20240501-200100_B.ARW", "20240501-200200_C.ARW"),
+            r.openNames(),
+        )
+        assertFalse(c.dialogOpen.value)
+        assertIs<ImportState.Finished>(r.session.importState.value)
+        assertEquals(CardOpen.Idle, c.opening.value)
+    }
+
+    @Test fun anIncompleteImportNeverOpensNamesTheFailureAndTryAgainCopiesOnlyTheMissingThenOpens() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        var fail = true
+        val c = r.opening(CardCopy(space(Long.MAX_VALUE), hooks = failing("_B.ARW") { fail }))
+        c.named(r, "Again")
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        val first = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertFalse(first.complete)
+        assertEquals(listOf("DCIM/100TEST/B.ARW"), first.failed.map { it.cardPath })
+        assertEquals(CardOpen.Idle, c.opening.value)
+        assertNull(r.app.sequence.value)
+        assertTrue(c.dialogOpen.value)
+        val text = OffscreenRenderer.render("card-import-incomplete", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        assertTrue(text.file.toFile().isFile)
+        fail = false
+        c.tryAgain()!!.join()
+        val second = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertTrue(second.complete)
+        assertEquals(1, second.copied)
+        assertEquals(2, second.alreadyThere)
+        assertEquals(3, r.openNames()?.size)
+        assertFalse(c.dialogOpen.value)
+    }
+
+    @Test fun aCancelledImportDoesNotOpenAndOpenAnywayExplainsFirstThenOpensWhatIsThere() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW", "C.ARW")
+        val opened = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hooks = object : CopyHooks() {
+            override fun openInput(path: Path): InputStream {
+                if (path.fileName.toString() == "B.ARW") { opened.countDown(); release.await(20, TimeUnit.SECONDS) }
+                return super.openInput(path)
+            }
+        }
+        val c = r.opening(CardCopy(space(Long.MAX_VALUE), hooks = hooks))
+        c.named(r, "Cancel")
+        c.open()
+        c.scanned(card)
+        val job = c.start()!!
+        assertTrue(opened.await(20, TimeUnit.SECONDS))
+        c.cancel()
+        release.countDown()
+        job.join()
+        val o = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertTrue(o.cancelled)
+        assertNull(r.app.sequence.value)
+        assertEquals(CardOpen.Idle, c.opening.value)
+        // Nothing opens without the explanation being read.
+        assertNull(c.confirmOpenAnyway())
+        c.openAnyway()
+        assertEquals(CardOpen.ConfirmAnyway, c.opening.value)
+        OffscreenRenderer.render("card-import-open-anyway", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        c.declineOpenAnyway()
+        assertEquals(CardOpen.Idle, c.opening.value)
+        c.openAnyway()
+        c.confirmOpenAnyway()!!.join()
+        assertEquals(1, r.openNames()?.size)
+        assertFalse(c.dialogOpen.value)
+    }
+
+    @Test fun aFailureToOpenIsReportedSeparatelyAndTheCopyStaysComplete() = runBlocking {
+        val r = rig()
+        r.facts = r.facts.copy(rawTherapeeInstalled = false)
+        val card = r.card("A.ARW", "B.ARW")
+        val c = r.opening()
+        c.named(r, "NoEngine")
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        val o = assertIs<CardRun.Finished>(c.run.value).outcome
+        assertTrue(o.complete)
+        assertEquals(2, o.copied)
+        val failed = assertIs<CardOpen.Failed>(c.opening.value)
+        assertTrue(failed.message.isNotBlank())
+        assertTrue(c.dialogOpen.value)
+        assertNull(r.app.sequence.value)
+        OffscreenRenderer.render("card-import-open-failed", 700, 900) { KeylapseTheme { CardImportOverlay(c) } }
+        // With the engine back, opening again does not copy anything.
+        r.facts = r.facts.copy(rawTherapeeInstalled = true)
+        c.retryOpen()!!.join()
+        assertEquals(2, r.openNames()?.size)
+        assertFalse(c.dialogOpen.value)
+        assertTrue(assertIs<CardRun.Finished>(c.run.value).outcome.complete)
+    }
+
+    @Test fun importingIntoAFolderWithAProjectKeepsItsEditsAndReportsTheAddedPhotos() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW", "B.ARW")
+        val c = r.opening()
+        c.named(r, "Grow")
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        val temperature = ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
+        r.app.execute(EditCommand.AddKeyframe(temperature, 1, SettingValue.Numeric(6000.0)))
+        // Another photo arrives on the card and goes to the same folder.
+        Files.writeString(card.resolve("DCIM").resolve("100TEST").resolve("D.ARW"), "raw D")
+        c.dismissResult()
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        assertEquals(1, assertIs<CardRun.Finished>(c.run.value).outcome.copied)
+        assertEquals(2, r.openNames()?.size, "the project keeps its frames")
+        assertTrue(r.app.sequence.value!!.project.keyframesByEngine.isNotEmpty())
+        val note = assertIs<CardOpen.OpenedWithNote>(c.opening.value).note
+        assertTrue(note.contains("1 photo"), note)
+        assertTrue(c.dialogOpen.value)
+        assertEquals(listOf("20240501-200200_D.ARW"), r.session.sourceReport.value?.added)
+    }
+
+    @Test fun unsavedEditsOfThePreviousProjectStopANewImportFromOpening() = runBlocking {
+        val r = rig()
+        var failSave = false
+        val app = AppState(r.scope, autosaveDelayMillis = 3_600_000, saveFile = { f, p ->
+            if (failSave) throw IOException("disk full") else ProjectFile.save(f, p)
+        })
+        val session = Session(r.scope, r.wiring, app, EngineController(r.scope, r.wiring, app), batchSize = r.batchSize)
+        r.photos("a.ARW", "b.ARW")
+        session.importFolder(r.source).join()
+        assertIs<ImportState.Finished>(session.importState.value)
+        val before = app.sequence.value!!.project.sourceFolder
+        val temperature = ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5500.0))
+        app.execute(EditCommand.AddKeyframe(temperature, 1, SettingValue.Numeric(6000.0)))
+        failSave = true
+        val card = r.card("A.ARW", "B.ARW")
+        val c = r.opening(session = session)
+        c.named(r, "Next")
+        c.open()
+        c.scanned(card)
+        c.start()!!.join()
+        assertTrue(assertIs<CardRun.Finished>(c.run.value).outcome.complete)
+        val failed = assertIs<CardOpen.Failed>(c.opening.value)
+        assertTrue(failed.message.contains("could not be saved"), failed.message)
+        assertEquals(before, app.sequence.value!!.project.sourceFolder, "the open project stays open")
+        assertTrue(app.sequence.value!!.project.keyframesByEngine.isNotEmpty())
+        assertIs<SaveStatus.Failed>(app.saveStatus.value)
     }
 }

@@ -190,6 +190,8 @@ class Session(
         val file = projectFile(wiring.projectBase, workName(folder))
         // Anything at either place may hold the user's edits, so it is opened or refused, never replaced.
         listOf(file, projectFile(wiring.workBase, workName(folder))).firstOrNull { Files.exists(it) }?.let { return openNow(it) }
+        // A new project replaces the open one, so the open one's edits must be on disk first.
+        requireSaved()
         val files = try {
             FolderImport.listRaws(folder)
         } catch (e: IOException) {
@@ -236,12 +238,16 @@ class Session(
         _importState.value = ImportState.Finished(frames.size)
     }
 
-    private suspend fun openNow(chosen: Path) {
-        // The chosen project may be the open one, so its latest edits must be on disk before it is read.
+    private fun requireSaved() {
         app.save()
         (app.saveStatus.value as? SaveStatus.Failed)?.let {
             throw Failure("The open project has edits that could not be saved, so nothing else was opened: ${it.message}")
         }
+    }
+
+    private suspend fun openNow(chosen: Path) {
+        // The chosen project may be the open one, so its latest edits must be on disk before it is read.
+        requireSaved()
         val file = outOfCache(chosen)
         val project = load(file)
         val folder = Path.of(project.sourceFolder)
