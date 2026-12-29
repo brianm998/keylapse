@@ -4,15 +4,18 @@ on:
   push:
     branches: [develop]
   pull_request:
+  # By hand, for a clean-machine check: the only runs with macOS legs.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# On develop a running run finishes, because pushes land faster than the five jobs
+# On develop a running run finishes, because pushes land faster than the four jobs
 # do; only the newest push waits behind it. Elsewhere a newer push cancels the
-# run it replaces.
+# run it replaces. A run started by hand has a group of its own, so that a push
+# does not drop it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
@@ -23,13 +26,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg: MASON runs the same script on the owner's Mac for every task and landing
-        # (suite `gradle` in .mason/mason.toml).
-        include:
-          - name: Linux x86_64
-            os: ubuntu-24.04
-          - name: Windows x86_64
-            os: windows-2022
+        # macOS only in a run started by hand: MASON runs the same script on the
+        # owner's Mac for every task and landing (suite `gradle` in .mason/mason.toml).
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"name":"Linux x86_64","os":"ubuntu-24.04"},{"name":"Windows x86_64","os":"windows-2022"},{"name":"macOS arm64","os":"macos-15"}]'
+          || '[{"name":"Linux x86_64","os":"ubuntu-24.04"},{"name":"Windows x86_64","os":"windows-2022"}]') }}
     defaults:
       run:
         shell: bash
@@ -62,7 +64,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04, windows-2022]
+        # macOS only in a run started by hand: MASON runs these steps on the owner's
+        # Mac (suite `native-bundle`) for the tasks and landings that touch them.
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '["macos-15","ubuntu-24.04","windows-2022"]'
+          || '["ubuntu-24.04","windows-2022"]') }}
     defaults:
       run:
         shell: bash

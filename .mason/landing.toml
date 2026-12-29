@@ -11,4 +11,4 @@ agent_resolver = true
 
 [[tier]]
 name = "batch"
-suites = ["gradle"]
+suites = ["gradle", "native-bundle"]

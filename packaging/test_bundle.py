@@ -2,6 +2,7 @@ import io
 from pathlib import Path
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -26,6 +27,15 @@ class BundleToolsTest(unittest.TestCase):
                 self.assertRegex(pin["sha256"], "^[0-9a-f]{64}$")
                 self.assertIn(pin["version"], pin["url"])
                 self.assertTrue(pin["url"].startswith("https://"))
+
+    def test_every_impact_line_keeps_the_gradle_suite(self):
+        definition = tomllib.loads((bundle.HERE.parent / ".mason/mason.toml").read_text(encoding="utf-8"))
+        for glob, line in definition["impact"].items():
+            self.assertIn("gradle", line["suites"] if isinstance(line, dict) else line, glob)
+        self.assertIn("native-bundle", definition["impact"]["**"])
+        # The cap on Gradle builds, which also stops the two suites sharing the checkout at once.
+        for suite in ("gradle", "native-bundle"):
+            self.assertIn("jvm-build", definition["suite"][suite]["uses"], suite)
 
     def test_bash_is_a_full_path_and_macos_uses_apple_tools(self):
         with patch.dict(bundle.os.environ, {"PATH": bundle.os.environ["PATH"]}):
