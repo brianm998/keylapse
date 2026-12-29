@@ -42,6 +42,8 @@ Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Wind
    The **Color** group holds **Temperature**, **Tint**, **Vibrance** and **Saturation**; **Exposure** is in the first group. Vibrance and Saturation start at 0, which leaves the picture as it was. [TESTED] Both sliders change the render in RawTherapee 5.13 and through Adobe DNG Converter 19.1 (see docs/results/controls.md). [UNTESTED] Photoshop finals for these two sliders.
 4. Play the sequence to judge the transition. Use **Grid** to find outliers and **Compare** to check two frames side by side.
 
+To look at only the frames you have keyed, switch the **Show** control on the playback bar from **All** to **Keyframes**, or choose **View → Show only keyframes** (Command-K on macOS, Ctrl+K on Linux and Windows). The menu item and the switch always agree. The thumbnail strip, the grid and the curves all follow it, and the bar shows how many frames are shown. **Previous** and **Next** still step through every frame, including those between keyframes. The filter changes only what you see: it doesn't change your edits, and it resets to **All** when you open another sequence.
+
 ## Check for flicker
 
 Look for rapid brightness jumps during playback. Compare the luminance curve above the thumbnails with the camera exposure curve. Wait for previews to finish before judging gaps. If one frame looks wrong, check its neighbours and adjust exposure with keyframes to keep the correction local.
