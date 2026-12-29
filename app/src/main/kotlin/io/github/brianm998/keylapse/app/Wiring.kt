@@ -72,7 +72,7 @@ class Wiring(
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
 class NoEncoder(private val reason: String) : RenderEncoder {
-    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path) = VideoOutcome.Failed(reason)
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>) = VideoOutcome.Failed(reason)
     override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = VideoOutcome.Failed(reason)
 }
 
