@@ -97,6 +97,8 @@ class LiveDragWorkspaceTest {
         try {
             pump(scene) { viewer?.let { file(it, 1) != null && it.picture(1).bitmap != null && it.picture(1).mark == null } == true }
             val v = viewer!!
+            // The other frames render in the background; their files must not arrive after the count below.
+            pump(scene) { (1..3).all { file(v, it) != null } }
             val calm = decoded(v, 1)
             val calmFile = file(v, 1)
             val cacheBefore = jpegs()
