@@ -374,6 +374,12 @@ The check needs a frame with mid-tones. A frame clipped white by the sensor rend
 - Keep a log per job and offer "copy diagnostics". Check free disk space before starting.
 - `ProcessRunner` (module `process`) implements these rules: list arguments, both streams read into a `JobLog` file with a bounded tail, separate total and no-progress timeouts (output or a caller probe), and cancel that ends only the started process and its descendants. The result has no success flag of its own; the caller's `OutputCheck` decides. `batchFiles` splits long file lists under 30,000 characters. [TESTED] on macOS (JDK 21); Linux and Windows [UNTESTED] until CI runs. Windows argument quoting is [DESIGN].
 
+### Card copy (module `transfer`)
+
+`CardCopy` copies the photos chosen from a card (D15). Before anything is created it refuses a destination that is the card, inside it, or holds it (real paths, symbolic links followed, also for a destination that does not exist yet), a source folder, an unwritable destination, and too little space (the files still to copy plus 1 GiB; unknown free space is a warning). Each photo goes to `.<name>.keylapse-part`, is hashed with SHA-256 while read, forced to disk, read back and compared by size and hash, given the source's modification time and moved to its name with `Files.move` without replace and without atomic move. An existing file is never changed: identical content (size and SHA-256) means already imported, anything else gives the next `-2`, `-3` name. A failed photo is retried once, then reported by its card path. A vanished card or a full disk ends the import with one message. Nothing on the card is opened for writing. **[DESIGN]** Tests use invented files and run offscreen on this Mac's JDK 21 build; Linux and Windows **[UNTESTED]** until CI runs.
+
+The read-back may be served by the system's file cache, so it proves the content of the copy but not every failure of the disk itself. **[DESIGN]**
+
 ## 10. Risks
 
 | Risk | Response |
