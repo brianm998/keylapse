@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# On develop a running run finishes, because pushes land faster than the six jobs
+# On develop a running run finishes, because pushes land faster than the five jobs
 # do; only the newest push waits behind it. Elsewhere a newer push cancels the
 # run it replaces.
 concurrency:
@@ -23,10 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest Apple silicon runner GitHub offers. The app's minimum stays macOS 14.
+        # No macOS leg: MASON runs the same script on the owner's Mac for every task and landing
+        # (suite `gradle` in .mason/mason.toml).
         include:
-          - name: macOS arm64
-            os: macos-15
           - name: Linux x86_64
             os: ubuntu-24.04
           - name: Windows x86_64
