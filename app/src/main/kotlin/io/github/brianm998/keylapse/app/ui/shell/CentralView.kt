@@ -9,6 +9,8 @@ import androidx.compose.runtime.*
 import io.github.brianm998.keylapse.app.thumbs.*
 import io.github.brianm998.keylapse.app.ui.grid.FrameGrid
 import androidx.compose.ui.Alignment
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.app.ui.keyframes.KeyframesView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -17,13 +19,13 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 
 internal interface CentralView {
     val title: String
-    @Composable fun Content(viewer: Viewer?, browser: FrameBrowser?)
+    @Composable fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>)
 }
 
 internal val views = mapOf(
     ViewMode.FRAME to object : CentralView {
         override val title = "Frame"
-        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?) {
+        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
             if (viewer != null) return FrameView(viewer)
             if (browser == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Label("No project open") }
@@ -34,7 +36,7 @@ internal val views = mapOf(
     },
     ViewMode.GRID to object : CentralView {
         override val title = "Grid"
-        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?) {
+        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
             if (browser != null) FrameGrid(browser)
             else Box(Modifier.fillMaxSize().background(KeylapseColors.Graph), contentAlignment = Alignment.Center) {
                 Label("No project open")
@@ -43,13 +45,22 @@ internal val views = mapOf(
     },
     ViewMode.COMPARE to object : CentralView {
         override val title = "Compare"
-        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?) {
+        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
             if (viewer != null) return CompareView(viewer)
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (caption in listOf("Reference", "Current")) {
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Background),
                         contentAlignment = Alignment.Center) { Label(caption) }
                 }
+            }
+        }
+    },
+    ViewMode.KEYFRAMES to object : CentralView {
+        override val title = "Keyframes"
+        @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
+            if (browser != null) KeyframesView(browser, controls)
+            else Box(Modifier.fillMaxSize().background(KeylapseColors.Graph), contentAlignment = Alignment.Center) {
+                Label("No project open")
             }
         }
     },

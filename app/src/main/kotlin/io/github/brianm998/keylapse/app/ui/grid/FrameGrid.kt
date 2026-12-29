@@ -45,27 +45,7 @@ internal fun FrameGrid(browser: FrameBrowser, state: LazyGridState = rememberLaz
             LazyVerticalGrid(GridCells.Adaptive(browser.size.dp), Modifier.fillMaxSize(), state = state) {
                 items(shown.size, key = { shown.frameAt(it) }) { index ->
                     val frame = shown.frameAt(index)
-                    browser.Tile(frame, Modifier.aspectRatio(1.5f).pointerInput(browser, frame) {
-                        var previous: PointerInputChange? = null
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            val modifiers = currentEvent.keyboardModifiers
-                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                            up.consume()
-                            browser.focus.requestFocus()
-                            val last = previous
-                            if (!modifiers.isShiftPressed && !modifiers.isCtrlPressed && !modifiers.isMetaPressed &&
-                                last != null && down.uptimeMillis - last.uptimeMillis <= viewConfiguration.doubleTapTimeoutMillis &&
-                                (down.position - last.position).getDistance() <= viewConfiguration.touchSlop) {
-                                browser.app.chooseFrame(frame)
-                                browser.app.setViewMode(ViewMode.FRAME)
-                            } else {
-                                browser.app.selectFrame(frame, modifiers.isShiftPressed,
-                                    modifiers.isCtrlPressed || modifiers.isMetaPressed)
-                            }
-                            previous = up
-                        }
-                    })
+                    browser.Tile(frame, Modifier.aspectRatio(1.5f).tileClicks(browser, frame))
                 }
             }
             if (shown.size == 0) NoKeyframes(browser, Modifier.fillMaxSize())
