@@ -80,6 +80,45 @@ class AppStateTest {
     }
 
     @Test
+    fun `keyframe filter prunes the selection, follows edits and resets`() = runTest {
+        val r = Rig(this)
+        for (f in listOf(1, 40, 90)) r.state.execute(EditCommand.AddKeyframe(exposure, f, num(1.0)))
+        r.state.chooseFrame(10)
+        r.state.selectFrame(95, extend = true, toggle = false)
+        assertEquals(86, r.state.selection.value.frames.size)
+        val history = r.state.history.value
+        r.state.setFrameFilter(FrameFilter.KEYFRAMES)
+        assertEquals(setOf(40, 90), r.state.selection.value.frames)
+        assertEquals(95, r.state.currentFrame.value)
+        assertSame(history, r.state.history.value)
+        // Ranges and explicit selections only take shown frames.
+        r.state.selectFrame(1, extend = true, toggle = false)
+        assertEquals(setOf(1), r.state.selection.value.frames)
+        r.state.chooseFrame(40)
+        r.state.selectFrame(90, extend = true, toggle = false)
+        assertEquals(setOf(40, 90), r.state.selection.value.frames)
+        r.state.setSelection(setOf(2, 40))
+        assertEquals(setOf(40), r.state.selection.value.frames)
+        // An edit, undo or redo that hides a frame drops it from the selection.
+        r.state.setSelection(setOf(40, 90))
+        r.state.execute(EditCommand.DeleteKeyframe("exposure", 90))
+        assertEquals(setOf(40), r.state.selection.value.frames)
+        r.state.undo()
+        assertEquals(setOf(40), r.state.selection.value.frames)
+        r.state.setSelection(setOf(40, 90))
+        r.state.redo()
+        assertEquals(setOf(40), r.state.selection.value.frames)
+        r.state.undo()
+        assertEquals(listOf(1, 40, 90), keyframeFrames(r.project.keyframes))
+        // Opening a sequence resets the filter.
+        r.state.open(file, newProject())
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+        r.state.setFrameFilter(FrameFilter.KEYFRAMES)
+        r.state.closeSequence()
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+    }
+
+    @Test
     fun `edits are undone and redone with readable names`() = runTest {
         val r = Rig(this)
         val opened = r.project
