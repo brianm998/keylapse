@@ -75,6 +75,19 @@ sealed interface FrameResult {
 - Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
+### Test corpus format [DESIGN]
+
+Module `corpus` (depends on `core` and `project`); the rules are pure logic in `core` (`core/corpus`). Nothing here is tested against real raws yet. Real raws stay in the local corpus and a private repository (D16).
+
+- **Sequence** (versioned JSON, `formatVersion` 1; a newer or missing version is refused): `id`, neutral `label` such as `seq-24mp-01` (resolution class in the label must match the picture size; no place, date or owner), `width`, `height`, frames (name, size, SHA-256), settings per engine, cases.
+- **ID**: SHA-256 over the ordered frame hashes, each followed by a newline. File names, folders and dates are not part of it, so the same photos give the same ID from any folder. A changed byte or a different order gives another ID. A stored ID that does not match the hashes is refused.
+- **Settings per engine**: engine ID and version, base values, keyframes, deflicker offsets, export settings. The types are the project file's.
+- **Keypoints**: frames that have a keyframe. A valid sequence has at least 2 frames and a keypoint at its first and its last frame, for every engine.
+- **Case**: start keypoint, end keypoint, active or inactive. Start is not after end. The whole sequence (first to last frame) is the default case.
+- **Rendering a case**: with the layers of the WHOLE sequence over the frame range. Keyframes are never cut or renumbered, because interpolation depends on the neighbouring keyframes. A case resolves to the same per-frame settings as the whole sequence does for those frames.
+- **Classes**: size from the frame count (small below 100, about 20; medium 100 to 499, about 200; long 500 and more, 1000 to 2000); resolution from the picture size (12 MP below 18 MP, 24 MP below 33 MP, else 42 MP). The thresholds are chosen here.
+- Hashing only reads the photos. Files are saved atomically, as the project file is.
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:

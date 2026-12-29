@@ -12,6 +12,6 @@ dependencyResolutionManagement {
 }
 
 include(
-    "core", "process", "project", "metadata", "engine-api", "engine-rawtherapee", "engine-adobe",
+    "core", "process", "project", "corpus", "metadata", "engine-api", "engine-rawtherapee", "engine-adobe",
     "verify", "video", "render", "transfer", "cli", "app",
 )
