@@ -80,6 +80,25 @@ class AppStateTest {
     }
 
     @Test
+    fun `keyframe jumps visit every keyframe frame once and stop at the ends`() = runTest {
+        val r = Rig(this)
+        val other = ControlKey("tint", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(other, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(other, 5, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 40, num(1.0)))
+        r.state.setCurrentFrame(1)
+        assertEquals(false, r.state.jumpToPreviousKeyframe())
+        val seen = mutableListOf<Int>()
+        while (r.state.jumpToNextKeyframe()) seen += r.state.currentFrame.value
+        assertEquals(listOf(5, 10, 40), seen)
+        assertEquals(40, r.state.currentFrame.value)
+        val back = mutableListOf<Int>()
+        while (r.state.jumpToPreviousKeyframe()) back += r.state.currentFrame.value
+        assertEquals(listOf(10, 5), back)
+    }
+
+    @Test
     fun `edits are undone and redone with readable names`() = runTest {
         val r = Rig(this)
         val opened = r.project

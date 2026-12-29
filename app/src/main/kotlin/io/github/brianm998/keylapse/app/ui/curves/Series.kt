@@ -107,3 +107,35 @@ internal fun curveSeries(
 
 internal const val EXPOSURE = "camera-exposure"
 internal const val LUMINANCE = "luminance"
+
+/** A keyframe marker of a series: its slider's control id and frame. */
+internal data class KeyframeHit(val controlId: String, val frame: Int)
+
+internal const val SETTING_PREFIX = "setting:"
+internal const val KEYFRAME_HIT_PX = 8f
+private const val CURVE_PAD = 6f
+
+/**
+ * The keyframe marker nearest to ([x], [y]) within [tolerance] pixels among [shown] series only
+ * (the ones drawn); on equal distance the series drawn last, the topmost, wins.
+ */
+internal fun hitKeyframe(shown: List<Series>, axis: FrameAxis, heightPx: Float, x: Float, y: Float, tolerance: Float = KEYFRAME_HIT_PX): KeyframeHit? {
+    val h = heightPx - 2 * CURVE_PAD
+    var best: KeyframeHit? = null
+    var bestDistance = Float.MAX_VALUE
+    for (s in shown) {
+        if (!s.id.startsWith(SETTING_PREFIX)) continue
+        for (frame in s.keyframes) {
+            val v = s.unit(frame)
+            if (v.isNaN()) continue
+            val dx = axis.center(frame) - x
+            val dy = CURVE_PAD + h * (1f - v.toFloat()) - y
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d <= tolerance && d <= bestDistance) {
+                best = KeyframeHit(s.id.removePrefix(SETTING_PREFIX), frame)
+                bestDistance = d
+            }
+        }
+    }
+    return best
+}

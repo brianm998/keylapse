@@ -39,6 +39,8 @@ Choose **File → Open Folder…** or drop the folder onto the window. Select th
 1. Select the first frame in the strip. Adjust a slider such as **Exposure** to create a keyframe for that setting.
 2. Select a later frame and adjust the same slider. Keylapse fills in the values between the two keyframes and holds the end values outside them. For a gradual brightening, try 0 EV at the start and +1 EV at the end.
 3. Use the arrows beside a slider to revisit its keyframes. Toggle its keyframe indicator to add the current value or remove that keyframe. Even with several frames selected, sliders edit the current frame.
+4. To move between keyframes of every slider, use **◆‹ Keyframe** and **Keyframe ›◆** in the playback bar, or **Edit > Previous keyframe** and **Next keyframe** (Cmd+Option+Left and Right on a Mac, Ctrl+Alt+Left and Right elsewhere). They jump to the nearest frame that has a keyframe on any slider and are dimmed when there is none in that direction.
+5. To move a keyframe to another frame, press its marker on a curve and drag sideways. The target frame is shown while you drag; the value does not change. Release to drop it (one undo step). A frame that already has a keyframe for that slider is marked in red and the keyframe stays where it was, as it does when you press Escape. Pressing anywhere else on the curves still scrubs, and hidden curves cannot be grabbed.
 4. Play the sequence to judge the transition. Use **Grid** to find outliers and **Compare** to check two frames side by side.
 
 ## Check for flicker

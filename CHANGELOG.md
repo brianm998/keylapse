@@ -10,6 +10,7 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 - Command-line tool: `doctor`, `render` and `verify`, with keyframed exposure, temperature and tint, ProRes 422 HQ, ProRes 4444 and HEVC output, resumable exports and cancellation with Ctrl-C.
 - RawTherapee and Adobe (DNG Converter previews, Photoshop finals) engines, each used for 16-bit only after its depth and settings checks pass on the machine.
+- Keyframe buttons and shortcuts to jump across all sliders, and dragging keyframe markers on the curves to other frames.
 - Desktop app: import, frame, compare and grid views, keyframe editing with undo, playback, deflicker, export with resume, first-run guide.
 - Bundled FFmpeg (GPL, with libx265), ffprobe and ExifTool in native packages; notices and licence files.
 - Packages: Linux `.deb` and portable archive, Windows `.msi` (unsigned), macOS `.dmg` script (signing and notarizing untested).

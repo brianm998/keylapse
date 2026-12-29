@@ -19,6 +19,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import io.github.brianm998.keylapse.app.state.EditCommand
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +50,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+
+/** A keyframe being dragged: [to] is where it would land, [allowed] false when [to] already has one. */
+private data class KeyframeDrag(val controlId: String, val from: Int, val to: Int, val allowed: Boolean)
 
 private val palette = listOf(
     Color(0xFFFFCA60), Color(0xFF85D6FF), Color(0xFFCDACFF), Color(0xFF8EE08E), Color(0xFFFF9D7A), Color(0xFFE6E6E6),
@@ -88,9 +100,16 @@ internal fun CurvesStrip(
         project.analysis?.skipped ?: luminance.filterValues { it.isNaN() }.keys
     }
     var off by remember { mutableStateOf(setOf<String>()) }
+    var drag by remember { mutableStateOf<KeyframeDrag?>(null) }
+    val shownNow by rememberUpdatedState(series.filter { it.id !in off })
+    val focus = remember { FocusRequester() }
     val pitch = with(LocalDensity.current) { stripPitch(stripHeight).roundToPx() }
     Column(Modifier.fillMaxWidth().height(height).background(KeylapseColors.Graph)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            drag?.let {
+                Text(if (it.allowed) "Move to frame ${it.to}" else "Frame ${it.to} already has a keyframe",
+                    color = if (it.allowed) KeylapseColors.Text else palette[4], fontSize = 11.sp)
+            }
             if (skipped.isNotEmpty()) Text("× Skipped", color = palette[4], fontSize = 11.sp)
             series.forEachIndexed { i, s ->
                 val on = s.id !in off
@@ -109,22 +128,60 @@ internal fun CurvesStrip(
                 }
             }
         }
-        Canvas(Modifier.fillMaxWidth().weight(1f).pointerInput(app, pitch, count) {
+        Canvas(Modifier.fillMaxWidth().weight(1f).focusRequester(focus).focusable().onPreviewKeyEvent {
+            if (it.key == Key.Escape && drag != null) { if (it.type == KeyEventType.KeyDown) drag = null; true } else false
+        }.pointerInput(app, pitch, count) {
             fun axis() = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
                 down.consume()
-                app.setCurrentFrame(axis().frameAt(down.position.x))
+                val hit = hitKeyframe(shownNow, axis(), size.height.toFloat(), down.position.x, down.position.y)
+                if (hit == null) {
+                    app.setCurrentFrame(axis().frameAt(down.position.x))
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (change.pressed) app.setCurrentFrame(axis().frameAt(change.position.x))
+                    } while (change.pressed)
+                    return@awaitEachGesture
+                }
+                val taken = shownNow.firstOrNull { it.id == SETTING_PREFIX + hit.controlId }?.keyframes.orEmpty()
+                fun target(x: Float) = axis().frameAt(x).coerceIn(1, count)
+                fun start(to: Int) = KeyframeDrag(hit.controlId, hit.frame, to, to == hit.frame || to !in taken)
+                drag = start(hit.frame)
+                focus.requestFocus()
+                var last = hit.frame
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
-                    if (change.pressed) app.setCurrentFrame(axis().frameAt(change.position.x))
+                    if (drag == null) continue
+                    last = target(change.position.x)
+                    drag = start(last)
                 } while (change.pressed)
+                val done = drag
+                drag = null
+                // One edit on release: one undo step, and nothing recorded for a refused or cancelled drop.
+                if (done != null && done.allowed && done.to != done.from) {
+                    app.execute(EditCommand.MoveKeyframe(done.controlId, done.from, done.to))
+                }
             }
         }) {
             val axis = FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, count)
             drawCurves(series.filter { it.id !in off }, series, axis, current)
+            drag?.let { d ->
+                val s = series.firstOrNull { it.id == SETTING_PREFIX + d.controlId }
+                val i = series.indexOf(s)
+                if (s != null) {
+                    val v = s.unit(d.from)
+                    val y = 6f + (size.height - 12f) * (1f - (if (v.isNaN()) 0.5f else v.toFloat()))
+                    val c = Offset(axis.center(d.to), y)
+                    val color = if (d.allowed) palette[i % palette.size] else Color(0xFFFF5555)
+                    drawLine(color, Offset(c.x, 0f), Offset(c.x, size.height), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f)))
+                    drawCircle(color, 5.5f, c, style = Stroke(2f))
+                }
+            }
             for (frame in skipped) {
                 val center = Offset(axis.center(frame), size.height / 2)
                 for (delta in listOf(Offset(5f, 5f), Offset(-5f, 5f))) {

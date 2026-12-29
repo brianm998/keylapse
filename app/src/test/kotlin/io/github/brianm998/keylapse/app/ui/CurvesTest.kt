@@ -150,4 +150,68 @@ class CurvesTest {
             scene.close()
         }
     }
+
+    private fun dragScene(app: AppState, state: LazyListState, body: (ImageComposeScene, FrameAxis) -> Unit) {
+        val scene = ImageComposeScene(900, 400, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, state, 60.dp, 120.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            body(scene, FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset, stripPitch(60.dp).value.toInt(), 100))
+        } finally {
+            scene.close()
+        }
+    }
+
+    private fun framesOf(app: AppState) = app.sequence.value!!.project.keyframes.byControl.getValue("wb").frames
+
+    @Test
+    fun hitTestOnlyTakesVisibleMarkersWithinToleranceAndTheTopmostWins() {
+        val axis = FrameAxis(1, 0, 10, 100)
+        val a = Series("setting:a", "A", "", DoubleArray(100) { 1.0 }, setOf(5), 0.0..2.0)
+        val b = Series("setting:b", "B", "", DoubleArray(100) { 1.0 }, setOf(5, 9), 0.0..2.0)
+        val y = 6f + 88f * 0.5f
+        assertEquals(KeyframeHit("b", 5), hitKeyframe(listOf(a, b), axis, 100f, axis.center(5) + 2, y))
+        assertEquals(KeyframeHit("a", 5), hitKeyframe(listOf(a), axis, 100f, axis.center(5), y))
+        assertNull(hitKeyframe(emptyList(), axis, 100f, axis.center(5), y))
+        assertNull(hitKeyframe(listOf(a, b), axis, 100f, axis.center(5) + 30, y))
+        assertNull(hitKeyframe(listOf(a, b), axis, 100f, axis.center(5), y + 30))
+    }
+
+    @Test
+    fun draggingAMarkerMovesTheKeyframeInOneUndoStepAndEscapeOrOccupiedChangeNothing() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        app.open(dir.resolve("t.keylapse"), project(100, 10 to 3000.0, 60 to 6000.0, 80 to 4000.0))
+        dragScene(app, LazyListState()) { scene, axis ->
+            fun settle() = repeat(3) { scene.render().close() }
+            fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
+                scene.sendPointerEvent(PointerEventType.Press, Offset(axis.center(from), y))
+                scene.sendPointerEvent(PointerEventType.Move, Offset(axis.center(to), y))
+                settle()
+                if (escape) {
+                    scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(androidx.compose.ui.input.key.Key.Escape, androidx.compose.ui.input.key.KeyEventType.KeyDown))
+                    scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(androidx.compose.ui.input.key.Key.Escape, androidx.compose.ui.input.key.KeyEventType.KeyUp))
+                    settle()
+                }
+                scene.sendPointerEvent(PointerEventType.Release, Offset(axis.center(to), y))
+                settle()
+            }
+            val labels = app.history.value!!.labels.size
+            // The plot fills the strip's 120 dp below the legend row; a value at the bottom of its range sits 6 px above the bottom.
+            val y = 114f
+            drag(10, 25, y)
+            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
+            assertEquals(SettingValue.Numeric(3000.0), framesOf(app).first().value)
+            assertEquals(labels + 1, app.history.value!!.labels.size)
+            // Occupied target and Escape change nothing.
+            drag(25, 60, y)
+            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
+            drag(25, 40, y, escape = true)
+            assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
+            assertEquals(labels + 1, app.history.value!!.labels.size)
+            app.undo()
+            assertEquals(listOf(10, 60, 80), framesOf(app).map { it.frame })
+        }
+    }
 }

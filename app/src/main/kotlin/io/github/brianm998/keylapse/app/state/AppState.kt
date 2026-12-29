@@ -155,6 +155,19 @@ class AppState(
     /** Moves the current frame (playback, scrubbing) without touching the selection. */
     fun setCurrentFrame(frame: Int) = synchronized(lock) { _currentFrame.value = clampFrame(frame) }
 
+    /** Every frame that has a keyframe on any slider of the current engine, ascending. */
+    fun keyframeFrames(): List<Int> =
+        _sequence.value?.project?.keyframes?.byControl?.values?.flatMap { k -> k.frames.map { it.frame } }?.distinct()?.sorted().orEmpty()
+
+    fun previousKeyframe(): Int? = keyframeFrames().lastOrNull { it < _currentFrame.value }
+
+    fun nextKeyframe(): Int? = keyframeFrames().firstOrNull { it > _currentFrame.value }
+
+    /** Jumps to the nearest keyframe frame before the current one; false when there is none. */
+    fun jumpToPreviousKeyframe(): Boolean = synchronized(lock) { previousKeyframe()?.also { setCurrentFrame(it) } != null }
+
+    fun jumpToNextKeyframe(): Boolean = synchronized(lock) { nextKeyframe()?.also { setCurrentFrame(it) } != null }
+
     fun setSelection(frames: Set<Int>) = synchronized(lock) {
         val max = _sequence.value?.frameCount ?: 0
         _selection.value = Selection(frames.filter { it in 1..max }.toSet())

@@ -7,6 +7,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.PlaybackState
 import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
@@ -30,6 +31,12 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
         Action(if (playing) "Pause" else "Play") { if (playing) player.pause() else player.play() }
         Action("Previous") { player.step(-1) }
         Action("Next") { player.step(1) }
+        val project by viewer.app.sequence.collectAsState()
+        // Reading the sequence makes these recompose when keyframes change.
+        val hasPrevious = project != null && viewer.app.previousKeyframe() != null
+        val hasNext = project != null && viewer.app.nextKeyframe() != null
+        Box(Modifier.alpha(if (hasPrevious) 1f else 0.4f)) { Action("◆‹ Keyframe") { if (hasPrevious) viewer.app.jumpToPreviousKeyframe() } }
+        Box(Modifier.alpha(if (hasNext) 1f else 0.4f)) { Action("Keyframe ›◆") { if (hasNext) viewer.app.jumpToNextKeyframe() } }
         Label("   Frame $current / ${viewer.count}   ", false)
         Box {
             var expanded by remember { mutableStateOf(false) }
