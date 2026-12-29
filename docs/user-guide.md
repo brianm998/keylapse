@@ -30,7 +30,7 @@ An 8-bit final frame holds 256 shades per colour channel, which can leave visibl
 
 ## Import and edit
 
-Choose **File → Open Folder…** or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
+Choose **File → Open Folder…** (Command-O on macOS, Ctrl+O on Linux and Windows) or drop the folder onto the window. Select the folder holding the raws directly. Keylapse sorts by capture time, then file name. Review warnings about unreadable files, mixed cameras or different frame sizes. Check the engine on the left before editing. The project remembers its engine and version.
 
 ![Frame workspace with a generated landscape, keyframes on the left, controls on the right and thumbnails below](design/mockup-frame.png)
 

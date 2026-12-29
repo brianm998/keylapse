@@ -53,6 +53,8 @@ class LayoutTest {
             val commands = shortcuts(meta, app) { layout = layout.toggle(it) }
             assertEquals(commands.size, commands.map { it.keys }.distinct().size)
             assertEquals(KeyShortcut(Key.Z, meta = meta, ctrl = !meta), commands.single { it.label == "Undo" }.keys)
+            assertEquals(KeyShortcut(Key.O, meta = meta, ctrl = !meta), openFolderShortcut(meta))
+            assertTrue(commands.none { it.keys == openFolderShortcut(meta) })
             commands.single { it.label == "Compare" }.invoke()
             assertEquals(ViewMode.COMPARE, app.viewMode.value)
             commands.filter { it.label.startsWith("Toggle") }.forEach { it.invoke() }
