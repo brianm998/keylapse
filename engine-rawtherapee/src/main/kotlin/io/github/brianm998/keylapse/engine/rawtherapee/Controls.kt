@@ -17,6 +17,7 @@ internal data class Pp3Field(val section: String, val field: String, val enabler
  */
 internal object RawTherapeeControls {
     private const val COLOR = "Color"
+    private const val TONE = "Tone"
 
     val shared = listOf(
         ControlEntry(ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
@@ -39,12 +40,12 @@ internal object RawTherapeeControls {
         ControlEntry(ControlSpec(key, null, label, min, max, 0.0, 1.0, InterpolationKind.LINEAR, cli, group), VersionRange(), proof)
 
     val entries: List<ControlEntry> = shared + listOf(
-        scalar("Exposure/Brightness", "Brightness", "rt-brightness", -100.0, 100.0),
-        scalar("Exposure/Contrast", "Contrast", "rt-contrast", -100.0, 100.0),
+        scalar("Exposure/Brightness", "Brightness", "rt-brightness", -100.0, 100.0, TONE, ControlProof.PASSED),
+        scalar("Exposure/Contrast", "Contrast", "rt-contrast", -100.0, 100.0, TONE, ControlProof.PASSED),
         scalar("Vibrance/Pastels", "Vibrance", "rt-vibrance", -100.0, 100.0, COLOR, ControlProof.PASSED),
         scalar("Exposure/Saturation", "Saturation", "rt-saturation", -100.0, 100.0, COLOR, ControlProof.PASSED),
-        scalar("Exposure/Black", "Black point", "rt-black", 0.0, 2000.0),
-        scalar("Shadows & Highlights/Highlights", "Shadows/Highlights: highlights", "rt-highlights", 0.0, 100.0),
-        scalar("Shadows & Highlights/Shadows", "Shadows/Highlights: shadows", "rt-shadows", 0.0, 100.0),
+        scalar("Exposure/Black", "Black point", "rt-black", 0.0, 2000.0, TONE, ControlProof.PASSED),
+        scalar("Shadows & Highlights/Highlights", "Shadows/Highlights: highlights", "rt-highlights", 0.0, 100.0, TONE, ControlProof.PASSED),
+        scalar("Shadows & Highlights/Shadows", "Shadows/Highlights: shadows", "rt-shadows", 0.0, 100.0, TONE, ControlProof.PASSED),
     )
 }

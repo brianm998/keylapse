@@ -11,9 +11,9 @@ Status of the data in `engine-adobe/.../Controls.kt` and `engine-rawtherapee/...
 |---|---|---|---|---|---|
 | adobe | 11.0 process | see spikes | Exposure, Temperature, Tint | `Exposure2012`, `Temperature`, `Tint` | [TESTED] by the settings check (task 4373 notes) |
 | adobe | 19.1 (DNG Converter) | see "Vibrance and Saturation" below | Vibrance, Saturation | `Vibrance`, `Saturation` | [TESTED] exposed, open version range. Photoshop finals [UNTESTED] for these two |
-| adobe | all | none yet | Contrast, Highlights, Shadows, Whites, Blacks, Clarity, Dehaze | `<Name>2012`, `Dehaze` | [UNTESTED] not exposed |
+| adobe | 19.1 (DNG Converter) | see "Tone and Presence" below | Contrast, Highlights, Shadows, Whites, Blacks, Clarity, Dehaze | `<Name>2012`, `Dehaze` | [TESTED] exposed, open version range. Photoshop finals [UNTESTED] |
 | rawtherapee | 5.13 | see "Vibrance and Saturation" below | Vibrance/Pastels, Exposure/Saturation | `Vibrance/Pastels`, `Exposure/Saturation` | [TESTED] exposed, open version range |
-| rawtherapee | 5.13 | none yet | Exposure/Brightness, Contrast, Black; Shadows & Highlights/Highlights, Shadows | `Section/Field` | [UNTESTED] not exposed |
+| rawtherapee | 5.13 | see "Tone and Presence" below | Exposure/Brightness, Contrast, Black; Shadows & Highlights/Highlights, Shadows | `Section/Field` | [TESTED] exposed, open version range |
 
 [UNTESTED] No raw sequence or Photoshop session was available when this was written. To get evidence on the coordinator
 Mac (ask the owner before driving Photoshop): call `SliderCheck.run(engine, version, sample)` for each engine, paste
@@ -66,3 +66,30 @@ fix the cause and run it again.
 |---|---|---|---|---|---|---|---|---|
 | adobe | Photoshop (not run yet) | - | Vibrance | `Vibrance` | - | - | - | [UNTESTED] |
 | adobe | Photoshop (not run yet) | - | Saturation | `Saturation` | - | - | - | [UNTESTED] |
+
+## Tone and Presence (task 4496)
+
+[TESTED] Run with `./scripts/real-checks.sh --sliders --controls ...` on the coordinator Mac (Mac17,15, macOS 27.2, Apple
+silicon, JDK 21.0.13.1), one frame of the test sequence (the first one; no retry on another frame was needed), each control
+moved to 50 (Black point to 1000), one way only. The two default renders were identical (noise 0). The check limits were not changed.
+The frame was not classified by hand; that Highlights, Blacks and Black point all passed shows it has both bright and dark areas.
+
+| Engine | Version | Machine | Control | Key | Tested at | Difference | Noise | Result |
+|---|---|---|---|---|---|---|---|---|
+| rawtherapee | RawTherapee 5.13 | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Brightness | `Exposure/Brightness` | 50 | 0.10273 | 0.00000 | PASS |
+| rawtherapee | RawTherapee 5.13 | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Contrast | `Exposure/Contrast` | 50 | 0.08612 | 0.00000 | PASS |
+| rawtherapee | RawTherapee 5.13 | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Black point | `Exposure/Black` | 1000 | 0.00494 | 0.00000 | PASS |
+| rawtherapee | RawTherapee 5.13 | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Shadows/Highlights: highlights | `Shadows & Highlights/Highlights` | 50 | 0.06582 | 0.00000 | PASS |
+| rawtherapee | RawTherapee 5.13 | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Shadows/Highlights: shadows | `Shadows & Highlights/Shadows` | 50 | 0.00951 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Contrast | `Contrast2012` | 50 | 0.01425 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Highlights | `Highlights2012` | 50 | 0.00681 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Shadows | `Shadows2012` | 50 | 0.02513 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Whites | `Whites2012` | 50 | 0.02367 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Blacks | `Blacks2012` | 50 | 0.00452 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Clarity | `Clarity2012` | 50 | 0.02575 | 0.00000 | PASS |
+| adobe | Adobe DNG Converter 19.1 (2837) (8-bit route) | Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1 | Dehaze | `Dehaze` | 50 | 0.07021 | 0.00000 | PASS |
+
+- [TESTED] Default identity: writing all of these at 0 gave the same picture as writing none (difference 0.00000) in both engines, including RawTherapee's Shadows & Highlights tool, which is written with `Enabled=true` even at 0.
+- Groups: "Tone" holds Contrast, Highlights, Shadows, Whites, Blacks (Adobe) and Brightness, Contrast, Black point, Shadows/Highlights (RawTherapee); "Presence" holds Clarity and Dehaze (Adobe).
+- [UNTESTED] Photoshop finals for the Adobe controls: Photoshop was not driven. The owner's on-demand Photoshop check (`--sliders --photoshop`) covers every exposed Adobe control, so these seven are included.
+- The source folder was unchanged.
