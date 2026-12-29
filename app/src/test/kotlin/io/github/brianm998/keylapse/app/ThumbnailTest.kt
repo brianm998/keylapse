@@ -11,6 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.state.FrameFilter
+import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.InterpolationKind
+import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.thumbs.*
 import io.github.brianm998.keylapse.app.ui.grid.FrameGrid
@@ -49,6 +54,109 @@ class ThumbnailTest {
         assertFalse(exposureStep(first, first.copy(aperture = 8.0, shutterSeconds = 4.0)))
         assertTrue(exposureStep(first, first.copy(aperture = null, shutterSeconds = 0.5)))
         assertFalse(exposureStep(first, first.copy(iso = null)))
+    }
+
+    @Test
+    fun shownFramesMapBetweenPositionsAndFrames() {
+        val shown = ShownFrames.of(listOf(1, 40, 90), 100)
+        assertEquals(3, shown.size)
+        assertEquals(40, shown.frameAt(1))
+        assertEquals(2, shown.positionOf(90))
+        assertEquals(-1, shown.positionOf(41))
+        assertEquals(0, shown.nearestPosition(1))
+        assertEquals(0, shown.nearestPosition(20)) // a tie goes to the earlier frame
+        assertEquals(1, shown.nearestPosition(21))
+        assertEquals(2, shown.nearestPosition(100))
+        assertEquals(-1, ShownFrames.of(emptyList(), 100).nearestPosition(5))
+        val axis = FrameAxis(2, 30, 100, shown)
+        assertEquals(40, axis.frameAt(0f))
+        assertEquals(90, axis.frameAt(axis.center(90)))
+        assertEquals(20f, axis.center(40))
+        assertTrue(axis.center(41).isNaN())
+        assertEquals(1, axis.frameAt(-5000f))
+        val all = ShownFrames.all(5)
+        assertEquals(3, all.positionOf(4))
+        assertEquals(5, all.nearestPosition(50) + 1)
+    }
+
+    @Test
+    fun filteredFilmstripAndGridListOnlyKeyframesWithRealNumbers(@TempDir dir: Path) = runTest {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val keys = (1..2000 step 7).toList()
+        val app = AppState(backgroundScope)
+        val control = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..2000).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        for (f in keys) app.execute(EditCommand.AddKeyframe(control, f, SettingValue.Numeric(1.0)))
+        app.setCurrentFrame(5)
+        app.setFrameFilter(FrameFilter.KEYFRAMES)
+        lateinit var browser: FrameBrowser
+        val row = LazyListState()
+        val grid = LazyGridState()
+        val scene = ImageComposeScene(800, 540, Density(1f)) {
+            KeylapseTheme {
+                browser = rememberBrowser(app)!!
+                Column(Modifier.focusRequester(browser.focus).focusable()) {
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
+                    ThumbnailStrip(browser, 80.dp, row)
+                }
+            }
+        }
+        try {
+            repeat(5) { scene.render().close() }
+            assertEquals(keys.size, browser.shown.size)
+            assertTrue(browser.strip.isNotEmpty() && browser.strip.all { it in keys }, "${browser.strip}")
+            assertTrue(browser.grid.isNotEmpty() && browser.grid.all { it in keys }, "${browser.grid}")
+            repeat(40) { row.dispatchRawDelta(48f); grid.dispatchRawDelta(24f); scene.render().close() }
+            assertTrue(row.firstVisibleItemIndex > 5)
+            assertTrue(browser.strip.all { it in keys } && browser.grid.all { it in keys })
+            // A hidden current frame stays current; arrows move between shown frames.
+            assertEquals(5, app.currentFrame.value)
+            fun key(k: androidx.compose.ui.input.key.Key) = browser.move(k, shift = false, toggle = false)
+            assertTrue(key(androidx.compose.ui.input.key.Key.DirectionRight))
+            assertEquals(8, app.currentFrame.value)
+            key(androidx.compose.ui.input.key.Key.DirectionLeft)
+            assertEquals(1, app.currentFrame.value)
+            key(androidx.compose.ui.input.key.Key.MoveEnd)
+            assertEquals(keys.last(), app.currentFrame.value)
+            // The filmstrip follows the current frame.
+            repeat(5) { scene.render().close() }
+            assertTrue(keys.last() in browser.strip && keys.last() in browser.grid, "${browser.strip}")
+            // Turning the filter off restores every frame without moving the current frame.
+            app.setFrameFilter(FrameFilter.ALL)
+            repeat(5) { scene.render().close() }
+            assertEquals(2000, browser.shown.size)
+            assertEquals(keys.last(), app.currentFrame.value)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun noKeyframesShowsTheMessageAndNothingCrashes(@TempDir dir: Path) = runTest {
+        val app = AppState(backgroundScope)
+        app.open(dir.resolve("test.keylapse"), Project("src", (1..10).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        app.setFrameFilter(FrameFilter.KEYFRAMES)
+        lateinit var browser: FrameBrowser
+        val scene = ImageComposeScene(800, 540, Density(1f)) {
+            KeylapseTheme {
+                browser = rememberBrowser(app)!!
+                Column(Modifier.focusRequester(browser.focus).focusable()) {
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, LazyGridState()) }
+                    ThumbnailStrip(browser, 80.dp, LazyListState())
+                }
+            }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            assertEquals(0, browser.shown.size)
+            assertTrue(browser.strip.isEmpty() && browser.grid.isEmpty())
+            app.setFrameFilter(FrameFilter.ALL)
+            repeat(3) { scene.render().close() }
+            assertEquals(10, browser.shown.size)
+        } finally {
+            scene.close()
+        }
     }
 
     @Test
