@@ -66,7 +66,7 @@ class LiveDragWorkspaceTest {
     @Test
     fun dragShowsMarkedApproximationThenTheMatchingRealRender(@TempDir out: Path) = runBlocking {
         rig.onPreviews = { jobs ->
-            val gated = if (gating) jobs.firstOrNull { it.index == 1 } else null
+            val gated = if (gating) (jobs.firstOrNull { it.index == 1 } ?: jobs.firstOrNull()) else null
             if (gated != null) withContext(NonCancellable) { gates.computeIfAbsent(gated.settings) { CompletableDeferred() }.await() }
         }
         rig.photos(*(1..3).map { "f$it.ARW" }.toTypedArray())
