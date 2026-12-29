@@ -57,14 +57,14 @@ class KeyframePlannerTest {
     }
 
     @Test fun endsAreAlwaysInAndSorted() {
-        val (p, _) = run(1000) { gray(if (it in 400..600) (it - 400) / 50.0 else 0.0) }
+        val (p, _) = run(1000) { gray(if (it in 400..600) -(it - 400) / 50.0 else 0.0) }
         val f = frames(p)
         assertEquals(0, f.first()); assertEquals(999, f.last())
         assertEquals(f.sorted().distinct(), f)
     }
 
     @Test fun brightnessChangeGetsKeyframesInChangingPart() {
-        val ramp = { i: Int -> gray(((i - 400).coerceIn(0, 200)) / 50.0) }
+        val ramp = { i: Int -> gray(-((i - 400).coerceIn(0, 200)) / 50.0) }
         val (p, _) = run(1000, f = ramp)
         val extra = p.filter { it.reason == KeyframeReason.Brightness }.map { it.frame }
         assertTrue(extra.isNotEmpty())
@@ -73,14 +73,14 @@ class KeyframePlannerTest {
 
     @Test fun colourOnlyChangeGetsKeyframes() {
         val a = sig(0.5f, 0.5f, 0.5f)
-        val b = sig(0.7f, 0.5f, 0.3f)
+        val b = sig(0.7f, 0.42f, 0.42f)
         val (p, _) = run(1000) { if (it < 400) a else if (it > 600) b else if (it < 500) a else b }
         assertTrue(p.any { it.reason == KeyframeReason.Colour })
         assertTrue(p.filter { it.reason == KeyframeReason.Colour }.all { it.frame in 380..620 })
     }
 
     @Test fun singleFrameJumpRespectsMinGap() {
-        val lo = gray(0.0); val hi = gray(4.0)
+        val lo = gray(0.0); val hi = gray(-4.0)
         val o = SuggestOptions(minGap = 12)
         val (p, _) = run(400, o) { if (it == 150) hi else lo }
         val f = frames(p)
@@ -89,7 +89,7 @@ class KeyframePlannerTest {
 
     @Test fun maximumIsNeverExceededAndBiggestServedFirst() {
         // Larger change near frame 700 than near 300.
-        val f = { i: Int -> gray(if (i < 300) 0.0 else if (i < 700) 1.5 else 5.0) }
+        val f = { i: Int -> gray(if (i < 300) 0.0 else if (i < 700) -1.5 else -5.0) }
         for (m in 2..8) {
             val (p, _) = run(1000, SuggestOptions(maximum = m), f = f)
             assertTrue(p.size <= m, "max $m got ${p.size}")
@@ -101,7 +101,7 @@ class KeyframePlannerTest {
     }
 
     @Test fun deterministicAndUnmeasurableByLengthOnly() {
-        val f = { i: Int -> gray(i / 100.0) }
+        val f = { i: Int -> gray(-i / 100.0) }
         assertEquals(run(1000, f = f), run(1000, f = f))
         val (p, _) = run(1000, unmeasurable = setOf(0, 999)) { gray(0.0) }
         assertEquals(listOf(0, 999), frames(p).filter { it == 0 || it == 999 })
