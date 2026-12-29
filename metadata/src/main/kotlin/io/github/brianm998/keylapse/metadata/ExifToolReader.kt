@@ -68,6 +68,8 @@ data class ExifRecord(
     val iso: Int? = null,
     val shutter: Shutter? = null,
     val aperture: Double? = null,
+    /** ExifTool's `SourceFile` as printed (the path it was given); null for invented records. */
+    val sourceFile: String? = null,
 )
 
 /** Where the records come from. The real one runs ExifTool; tests give invented records. */
@@ -163,6 +165,7 @@ object ExifToolJson {
             iso = o.int("ISO"),
             shutter = o.text("ExposureTime")?.let { Shutter.parse(it) },
             aperture = o.number("FNumber"),
+            sourceFile = source,
         )
     }
 }
