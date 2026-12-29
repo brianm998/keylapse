@@ -19,6 +19,9 @@ enum class OperatingSystem {
     }
 }
 
+/** Which folder dialog a system uses. */
+enum class FileDialogKind { NATIVE_PANEL, SWING }
+
 /** Everything that differs between systems, behind small interfaces. */
 class Platform(
     val os: OperatingSystem,
@@ -27,6 +30,7 @@ class Platform(
     val cloner: FileCloner,
     val diskSpace: DiskSpace,
     val apps: AppLookup = UnavailableAppLookup,
+    val fileDialog: FileDialogKind = FileDialogKind.SWING,
 ) {
     companion object {
         /**
@@ -43,12 +47,14 @@ class Platform(
         ): Platform = when (os) {
             OperatingSystem.MACOS -> Platform(
                 os, MacToolLocator(home), MacAppDirs(home), MacFileCloner(commands, guard), diskSpace, MacAppLookup(home),
+                FileDialogKind.NATIVE_PANEL,
             )
             OperatingSystem.LINUX -> Platform(
                 os, LinuxToolLocator(home), LinuxAppDirs(home, env), LinuxFileCloner(commands, guard), diskSpace,
             )
             OperatingSystem.WINDOWS -> Platform(
                 os, WindowsToolLocator(home, env), WindowsAppDirs(home, env), WindowsFileCloner(guard), diskSpace, NotProvenAppLookup,
+                FileDialogKind.SWING,
             )
         }
 

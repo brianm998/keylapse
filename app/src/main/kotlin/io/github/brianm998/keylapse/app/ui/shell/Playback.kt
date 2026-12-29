@@ -8,7 +8,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.PlaybackState
+import androidx.compose.ui.semantics.Role
 import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.frame.Action
@@ -21,6 +23,7 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
         if (viewer == null) {
             val position = browser?.let { "${it.current} / ${it.count}" } ?: "– / –"
             Label("Play      |‹      ›|        Frame  $position")
+            if (browser != null) FilterSwitch(browser)
             return@Row
         }
         val player = viewer.player
@@ -44,6 +47,21 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
             }
         }
         Action("Loop", player.loop) { player.loop = !player.loop }
+        if (browser != null) FilterSwitch(browser)
         if (player.dropped > 0) Label("   ${player.dropped} dropped")
     }
+}
+
+/** `Show: All | Keyframes`, and with the filter on how many frames are shown. It is a view setting only. */
+@Composable
+private fun FilterSwitch(browser: FrameBrowser) {
+    val filter by browser.app.frameFilter.collectAsState()
+    fun choose(value: FrameFilter) {
+        browser.app.setFrameFilter(value)
+        browser.focus.requestFocus()
+    }
+    Label("   Show: ")
+    Action("All", filter == FrameFilter.ALL, Role.RadioButton) { choose(FrameFilter.ALL) }
+    Action("Keyframes", filter == FrameFilter.KEYFRAMES, Role.RadioButton) { choose(FrameFilter.KEYFRAMES) }
+    if (filter == FrameFilter.KEYFRAMES) Label("   ${browser.shown.size} of ${browser.count}")
 }

@@ -41,16 +41,17 @@ internal data class CurvePoint(val frame: Int, val x: Float, val y: Float)
 
 /** The visible runs of [series]. A run ends at every gap, so no line is drawn across frames without a value. */
 internal fun Series.runs(axis: FrameAxis, widthPx: Float): List<List<CurvePoint>> {
-    val last = axis.frameAt(widthPx + axis.pitchPx)
-    val first = (axis.first - 1).coerceAtLeast(1)
+    val last = axis.positionAt(widthPx + axis.pitchPx)
+    val first = (axis.first - 2).coerceAtLeast(0)
     val out = mutableListOf<List<CurvePoint>>()
     var run = mutableListOf<CurvePoint>()
-    for (frame in first..minOf(last + 1, values.size)) {
-        val y = unit(frame)
+    for (position in first..minOf(last + 1, axis.shown.size - 1)) {
+        val frame = axis.shown.frameAt(position)
+        val y = if (frame <= values.size) unit(frame) else Double.NaN
         if (y.isNaN()) {
             if (run.isNotEmpty()) out += run
             run = mutableListOf()
-        } else run += CurvePoint(frame, axis.center(frame), y.toFloat())
+        } else run += CurvePoint(frame, axis.centerOfPosition(position), y.toFloat())
     }
     if (run.isNotEmpty()) out += run
     return out
