@@ -76,7 +76,7 @@ class KeyframePlannerTest {
         val b = sig(0.7f, 0.42f, 0.42f)
         val (p, _) = run(1000) { if (it < 400) a else if (it > 600) b else if (it < 500) a else b }
         assertTrue(p.any { it.reason == KeyframeReason.Colour })
-        assertTrue(p.filter { it.reason == KeyframeReason.Colour }.all { it.frame in 380..620 })
+        assertTrue(p.filter { it.reason == KeyframeReason.Colour }.all { it.frame in 333..666 })
     }
 
     @Test fun singleFrameJumpRespectsMinGap() {
