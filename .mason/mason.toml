@@ -20,7 +20,7 @@ next = "test"
 [step.test]
 type = "test"
 category = "testing"
-suites = ["gradle"]
+suites = ["gradle", "native-bundle"]
 # An agent's `run_check` runs `test` (projects/keylapse.toml) under the step's `uses`.
 uses = { jvm-build = 1 }
 max_rounds = 3
@@ -47,3 +47,37 @@ parser = "junit"
 results_file = "build/mason-test-results.xml"
 min_tests = 1
 level = "unit"
+
+# The native tools and the app image on a Mac (scripts/native-bundle.sh): the steps of the `native`
+# job of .github/workflows/ci.yml, whose macOS leg now runs only by hand. Needs a JDK 21 for Apple
+# silicon that is not Homebrew's. The native tools are built from pinned sources on every run.
+[suite.native-bundle]
+remote = false
+timeout = "45m"
+command = "bash scripts/native-bundle.sh"
+parser = "regex"
+pass_regex = '^test (.+) \.\.\. ok$'
+fail_regex = '^test (.+) \.\.\. FAILED$'
+min_tests = 4
+level = "unit"
+needs = ["cmake", "ninja", "pkg-config", "python3"]
+# `jvm-build` also keeps MASON from starting this beside `gradle` in the same checkout.
+uses = { jvm-build = 1 }
+
+# Which suites a change needs. Every path runs both, except the ones below that cannot change the
+# bundle and run `gradle` alone: a path nobody thought of runs too much, not too little. Every line
+# names `gradle` (packaging/test_bundle.py checks that).
+[impact]
+"**" = ["gradle", "native-bundle"]
+"docs/**" = { suites = ["gradle"], override = true }
+"README.md" = { suites = ["gradle"], override = true }
+"CHANGELOG.md" = { suites = ["gradle"], override = true }
+"AGENTS.md" = { suites = ["gradle"], override = true }
+"STARTUP.md" = { suites = ["gradle"], override = true }
+"MASON-WORKS.md" = { suites = ["gradle"], override = true }
+".github/**" = { suites = ["gradle"], override = true }
+# The app's sources are compiled by `gradle`; the bundle checks run the command and the video tests.
+"app/src/**" = { suites = ["gradle"], override = true }
+"*/src/test/**" = { suites = ["gradle"], override = true }
+# testBundledVideo runs these.
+"video/src/test/**" = { suites = ["gradle", "native-bundle"], override = true }
