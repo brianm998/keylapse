@@ -9,6 +9,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -97,7 +98,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = grid) }
                     ThumbnailStrip(browser, 80.dp, row)
                 }
             }
@@ -133,6 +134,47 @@ class ThumbnailTest {
     }
 
     @Test
+    fun gridCaptionsShowWhiteBalanceOnlyWithTheKeyframeFilterAtBothSizes(@TempDir dir: Path) = runTest {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val temperature = io.github.brianm998.keylapse.engine.ControlSpec("Temperature", io.github.brianm998.keylapse.engine.SharedControl.TEMPERATURE,
+            "Temperature", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.LINEAR)
+        val tint = io.github.brianm998.keylapse.engine.ControlSpec("Tint", io.github.brianm998.keylapse.engine.SharedControl.TINT,
+            "Tint", -50.0, 50.0, 0.0, 1.0, InterpolationKind.LINEAR)
+        val app = AppState(backgroundScope)
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..12).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(temperature), 3, SettingValue.Numeric(4500.0)))
+        app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(tint), 3, SettingValue.Numeric(12.0)))
+        fun render(size: Float, controls: List<io.github.brianm998.keylapse.engine.ControlSpec>): List<Int> {
+            val scene = ImageComposeScene(900, 500, Density(1f)) {
+                KeylapseTheme {
+                    val browser = rememberBrowser(app)!!
+                    browser.size = size
+                    Box(Modifier.fillMaxSize().focusRequester(browser.focus).focusable()) { FrameGrid(browser, controls) }
+                }
+            }
+            try {
+                repeat(4) { scene.render().close() }
+                val image = scene.render()
+                val pixels = IntArray(900 * 500)
+                image.toComposeImageBitmap().readPixels(pixels)
+                image.close()
+                return pixels.toList()
+            } finally {
+                scene.close()
+            }
+        }
+        val controls = listOf(temperature, tint)
+        for (size in listOf(112f, 280f)) {
+            app.setFrameFilter(FrameFilter.ALL)
+            assertEquals(render(size, emptyList()), render(size, controls), "no captions with All frames at $size")
+            app.setFrameFilter(FrameFilter.KEYFRAMES)
+            assertNotEquals(render(size, emptyList()), render(size, controls), "captions with Keyframes at $size")
+            render(size, emptyList())
+        }
+    }
+
+    @Test
     fun noKeyframesShowsTheMessageAndNothingCrashes(@TempDir dir: Path) = runTest {
         val app = AppState(backgroundScope)
         app.open(dir.resolve("test.keylapse"), Project("src", (1..10).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
@@ -142,7 +184,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, LazyGridState()) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = LazyGridState()) }
                     ThumbnailStrip(browser, 80.dp, LazyListState())
                 }
             }
@@ -213,7 +255,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app, queue)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
-                    Box(Modifier.weight(1f)) { FrameGrid(browser, grid) }
+                    Box(Modifier.weight(1f)) { FrameGrid(browser, state = grid) }
                     ThumbnailStrip(browser, 80.dp, row)
                 }
             }

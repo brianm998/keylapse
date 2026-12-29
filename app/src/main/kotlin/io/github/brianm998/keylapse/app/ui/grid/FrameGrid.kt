@@ -11,14 +11,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
+import io.github.brianm998.keylapse.app.ui.keyframes.TemperatureCaption
+import io.github.brianm998.keylapse.app.ui.keyframes.TintCaption
+import io.github.brianm998.keylapse.app.ui.keyframes.whiteBalanceAt
+import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.app.thumbs.*
 import io.github.brianm998.keylapse.app.ui.shell.Label
 
+/** Tiles narrower than this put temperature and tint on lines above the frame number. */
+private val STACK_BELOW = 240.dp
+
 @Composable
-internal fun FrameGrid(browser: FrameBrowser, state: LazyGridState = rememberLazyGridState()) {
+internal fun FrameGrid(
+    browser: FrameBrowser,
+    controls: List<ControlSpec> = emptyList(),
+    state: LazyGridState = rememberLazyGridState(),
+) {
     val current = browser.current
     val shown = browser.shown
+    val captions = browser.app.frameFilter.collectAsState().value == FrameFilter.KEYFRAMES
+    val project = browser.app.sequence.collectAsState().value?.project
     LaunchedEffect(state, browser) {
         snapshotFlow {
             val shown = browser.shown
@@ -45,7 +59,13 @@ internal fun FrameGrid(browser: FrameBrowser, state: LazyGridState = rememberLaz
             LazyVerticalGrid(GridCells.Adaptive(browser.size.dp), Modifier.fillMaxSize(), state = state) {
                 items(shown.size, key = { shown.frameAt(it) }) { index ->
                     val frame = shown.frameAt(index)
-                    browser.Tile(frame, Modifier.aspectRatio(1.5f).tileClicks(browser, frame))
+                    if (captions && project != null) {
+                        val wb = remember(project, controls, frame) { whiteBalanceAt(project, controls, frame) }
+                        browser.Tile(frame, Modifier.aspectRatio(1.5f).tileClicks(browser, frame),
+                            lines = listOf({ TemperatureCaption(wb) }, { TintCaption(wb, " ") }), stackBelow = STACK_BELOW)
+                    } else {
+                        browser.Tile(frame, Modifier.aspectRatio(1.5f).tileClicks(browser, frame))
+                    }
                 }
             }
             if (shown.size == 0) NoKeyframes(browser, Modifier.fillMaxSize())

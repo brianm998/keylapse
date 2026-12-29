@@ -159,9 +159,9 @@ internal fun KeyframesView(browser: FrameBrowser, controls: List<ControlSpec>) {
                     items(shown.size, key = { shown.frameAt(it) }) { index ->
                         val frame = shown.frameAt(index)
                         Box(Modifier.size(layout.width.dp, layout.height.dp)) {
-                            browser.Tile(frame, Modifier.fillMaxSize().tileClicks(browser, frame), edge) {
+                            browser.Tile(frame, Modifier.fillMaxSize().tileClicks(browser, frame), edge, caption = {
                                 if (project != null) WhiteBalanceCaption(whiteBalanceAt(project, controls, frame))
-                            }
+                            })
                         }
                     }
                 }
@@ -171,13 +171,23 @@ internal fun KeyframesView(browser: FrameBrowser, controls: List<ControlSpec>) {
 }
 
 @Composable
-private fun RowScope.WhiteBalanceCaption(wb: WhiteBalance) {
+internal fun RowScope.WhiteBalanceCaption(wb: WhiteBalance) {
+    TemperatureCaption(wb)
+    TintCaption(wb, "  ")
+}
+
+@Composable
+internal fun RowScope.TemperatureCaption(wb: WhiteBalance) {
     wb.temperature?.let {
         Label("T ${format(it)}", dim = false)
         if (wb.temperatureKeyframe) Mark("◆", KeylapseColors.Keyframe)
     }
+}
+
+@Composable
+internal fun RowScope.TintCaption(wb: WhiteBalance, gap: String = "") {
     wb.tint?.let {
-        Label("  Tint ${format(it)}", dim = false)
+        Label("${gap}Tint ${format(it)}", dim = false)
         if (wb.tintKeyframe) Mark("◆", KeylapseColors.Keyframe)
     }
 }

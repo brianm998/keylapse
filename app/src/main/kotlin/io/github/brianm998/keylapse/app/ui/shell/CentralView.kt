@@ -37,7 +37,7 @@ internal val views = mapOf(
     ViewMode.GRID to object : CentralView {
         override val title = "Grid"
         @Composable override fun Content(viewer: Viewer?, browser: FrameBrowser?, controls: List<ControlSpec>) {
-            if (browser != null) FrameGrid(browser)
+            if (browser != null) FrameGrid(browser, controls)
             else Box(Modifier.fillMaxSize().background(KeylapseColors.Graph), contentAlignment = Alignment.Center) {
                 Label("No project open")
             }

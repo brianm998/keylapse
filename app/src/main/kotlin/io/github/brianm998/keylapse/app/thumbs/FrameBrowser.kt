@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Text
 import io.github.brianm998.keylapse.app.state.Selection
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
@@ -177,6 +178,12 @@ internal fun FrameBrowser.Tile(
     edge: Int = 0,
     /** More captions after the frame number and marks, for views that say more about a frame. */
     caption: @Composable RowScope.() -> Unit = {},
+    /**
+     * Captions that each get a line of their own above the frame number when the tile is narrower than
+     * [stackBelow]; wider tiles show them beside the frame number, after [caption].
+     */
+    lines: List<@Composable RowScope.() -> Unit> = emptyList(),
+    stackBelow: Dp = 0.dp,
 ) {
     val status = key(queue, frame) {
         queue?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value }
@@ -201,19 +208,26 @@ internal fun FrameBrowser.Tile(
     Box(modifier.padding(2.dp).background(if (selected) KeylapseColors.Selected else KeylapseColors.Graph)
         .border(2.dp, border).padding(4.dp)) {
         if (picture != null) Image(picture, "Frame $frame", Modifier.fillMaxSize())
-        Row(Modifier.align(Alignment.BottomStart).background(KeylapseColors.Canvas).padding(horizontal = 3.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Label(frame.toString(), dim = !selected && frame != current)
-            if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
-            if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
-            if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
-            caption()
-            when (status) {
-                PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
-                is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
-                else -> Unit
+        @Composable fun Captions(stacked: Boolean) {
+            Column(Modifier.align(Alignment.BottomStart).background(KeylapseColors.Canvas).padding(horizontal = 3.dp)) {
+                if (stacked) for (line in lines) Row(verticalAlignment = Alignment.CenterVertically) { line() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label(frame.toString(), dim = !selected && frame != current)
+                    if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
+                    if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
+                    if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
+                    caption()
+                    if (!stacked) for (line in lines) line()
+                    when (status) {
+                        PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
+                        is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
+                        else -> Unit
+                    }
+                }
             }
         }
+        if (lines.isEmpty()) Captions(false)
+        else BoxWithConstraints(Modifier.fillMaxSize()) { Captions(maxWidth < stackBelow) }
     }
 }
 
