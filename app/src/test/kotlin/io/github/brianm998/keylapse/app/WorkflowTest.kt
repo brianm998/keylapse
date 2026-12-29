@@ -245,9 +245,11 @@ class WorkflowTest {
                 scene.sendPointerEvent(PointerEventType.Release, Offset(x.toFloat(), 20f))
                 return app.viewMode.value
             }
-            val tabs = (400..1300 step 5).groupBy({ tabAt(it, ViewMode.KEYFRAMES) }, { it }).filterKeys { it != ViewMode.KEYFRAMES }
-                .mapValues { it.value.let { xs -> xs[xs.size / 2] } } +
-                (ViewMode.KEYFRAMES to (400..1300 step 5).filter { tabAt(it, ViewMode.FRAME) == ViewMode.KEYFRAMES }.let { it[it.size / 2] })
+            // A click that misses a tab leaves the starting view, so start from a view other than the one sought.
+            val tabs = ViewMode.entries.associateWith { mode ->
+                val start = ViewMode.entries.first { it != mode }
+                (400..1300 step 5).filter { tabAt(it, start) == mode }.let { it[it.size / 2] }
+            }
             assertEquals(ViewMode.entries.toSet(), tabs.keys)
             for ((mode, x) in listOf(ViewMode.FRAME, ViewMode.COMPARE, ViewMode.GRID).map { it to tabs.getValue(it) }) {
                 click(x, 20)
@@ -266,7 +268,6 @@ class WorkflowTest {
                                         ViewMode.FRAME -> lit(780, 400)
                                         ViewMode.COMPARE -> lit(545, 400) && lit(1020, 400)
                                         ViewMode.GRID -> lit(1160, 510)
-                                        ViewMode.KEYFRAMES -> true
                                     }
                                 }
                             }

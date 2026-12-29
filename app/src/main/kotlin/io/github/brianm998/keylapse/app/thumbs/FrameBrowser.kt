@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Text
 import io.github.brianm998.keylapse.app.state.Selection
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
@@ -71,13 +72,13 @@ internal class FrameBrowser(
     /** Frames some dialog shows, so their previews are made too. */
     var extra by mutableStateOf(emptySet<Int>())
     var columns = 1
-    /** The frames the Keyframes view shows now, for the preview queues and for the arrow keys; null when it is closed. */
-    var overview by mutableStateOf(emptySet<Int>())
-    var overviewShown: ShownFrames? = null
-    var overviewColumns = 1
-    /** The Keyframes view lists every keyframe instead of only temperature and tint. Not saved. */
-    var overviewAll by mutableStateOf(false)
     var size by mutableFloatStateOf(152f)
+    private val fitOverrides = mutableStateMapOf<FrameFilter, Boolean>()
+
+    /** The grid fits every shown frame in its area. Per filter, on for Keyframes and off for All frames. Not saved. */
+    fun fit(filter: FrameFilter): Boolean = fitOverrides[filter] ?: (filter == FrameFilter.KEYFRAMES)
+
+    fun setFit(filter: FrameFilter, on: Boolean) { fitOverrides[filter] = on }
     val steps = buildSet {
         if (metadata.isNotEmpty()) {
             val frames = sequence.project.frames
@@ -94,9 +95,7 @@ internal class FrameBrowser(
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
     fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
-        val overviewShown = overviewShown
-        val shown = overviewShown ?: shown
-        val columns = if (overviewShown != null) overviewColumns else columns
+        val shown = shown
         val current = app.currentFrame.value
         val last = shown.size - 1
         val at = shown.positionOf(current)
@@ -159,7 +158,7 @@ internal fun rememberBrowser(
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
             try {
-                snapshotFlow { current.value to (browser.strip + browser.grid + browser.overview + browser.extra) }
+                snapshotFlow { current.value to (browser.strip + browser.grid + browser.extra) }
                     .conflate().collect { (frame, visible) -> browser.onViewport(frame, visible) }
             } finally {
                 browser.onViewport(null, emptySet())
@@ -177,6 +176,12 @@ internal fun FrameBrowser.Tile(
     edge: Int = 0,
     /** More captions after the frame number and marks, for views that say more about a frame. */
     caption: @Composable RowScope.() -> Unit = {},
+    /**
+     * Captions that each get a line of their own above the frame number when the tile is narrower than
+     * [stackBelow]; wider tiles show them beside the frame number, after [caption].
+     */
+    lines: List<@Composable RowScope.() -> Unit> = emptyList(),
+    stackBelow: Dp = 0.dp,
 ) {
     val status = key(queue, frame) {
         queue?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value }
@@ -201,19 +206,26 @@ internal fun FrameBrowser.Tile(
     Box(modifier.padding(2.dp).background(if (selected) KeylapseColors.Selected else KeylapseColors.Graph)
         .border(2.dp, border).padding(4.dp)) {
         if (picture != null) Image(picture, "Frame $frame", Modifier.fillMaxSize())
-        Row(Modifier.align(Alignment.BottomStart).background(KeylapseColors.Canvas).padding(horizontal = 3.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Label(frame.toString(), dim = !selected && frame != current)
-            if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
-            if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
-            if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
-            caption()
-            when (status) {
-                PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
-                is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
-                else -> Unit
+        @Composable fun Captions(stacked: Boolean) {
+            Column(Modifier.align(Alignment.BottomStart).background(KeylapseColors.Canvas).padding(horizontal = 3.dp)) {
+                if (stacked) for (line in lines) Row(verticalAlignment = Alignment.CenterVertically) { line() }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label(frame.toString(), dim = !selected && frame != current)
+                    if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
+                    if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
+                    if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
+                    caption()
+                    if (!stacked) for (line in lines) line()
+                    when (status) {
+                        PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
+                        is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
+                        else -> Unit
+                    }
+                }
             }
         }
+        if (lines.isEmpty()) Captions(false)
+        else BoxWithConstraints(Modifier.fillMaxSize()) { Captions(maxWidth < stackBelow) }
     }
 }
 
