@@ -18,12 +18,14 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.app.state.CardRun
 import io.github.brianm998.keylapse.app.state.CardScanState
+import io.github.brianm998.keylapse.app.state.CardSearch
 import io.github.brianm998.keylapse.app.state.ImportOptions
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.cardimport.CardImportOverlay
 import io.github.brianm998.keylapse.platform.DiskSpace
 import io.github.brianm998.keylapse.transfer.CardCopy
 import io.github.brianm998.keylapse.transfer.CopyHooks
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -84,6 +86,91 @@ class CardImportTest {
         setSource(card)
         until("the scan") { scan.value is CardScanState.Ready }
         recompute()
+    }
+
+    private fun TestRig.volume(name: String, withCard: Boolean): Path {
+        val v = Files.createDirectories(root.resolve("vols").resolve(name))
+        if (withCard) Files.createDirectories(v.resolve("dcim").resolve("100TEST")).also { Files.writeString(it.resolve("A.ARW"), "raw") }
+        return v
+    }
+
+    @Test fun oneCardFoundWhenTheDialogOpensIsSelectedAndNoneIsSaid() = runBlocking {
+        val r = rig()
+        val card = r.volume("EOS", true)
+        val other = r.volume("Backup", false)
+        r.mountedVolumes = { listOf(card, other) }
+        val c = r.controller()
+        c.open()
+        until("the card is the source") { c.form.value.source == card.toString() }
+        assertEquals(CardSearch.Found(listOf(card)), c.cards.value)
+        val none = rig().also { it.mountedVolumes = { listOf(other) } }.controller()
+        none.open()
+        until("the search") { none.cards.value is CardSearch.Found }
+        assertEquals(CardSearch.Found(emptyList()), none.cards.value)
+        assertEquals("", none.form.value.source)
+    }
+
+    @Test fun severalCardsAreNotChosenForTheUserAndALaterCardIsFoundByLookAgain() = runBlocking {
+        val r = rig()
+        val a = r.volume("A", true)
+        val b = r.volume("B", true)
+        r.mountedVolumes = { listOf(a, b) }
+        val c = r.controller()
+        c.open()
+        until("two cards") { (c.cards.value as? CardSearch.Found)?.cards?.size == 2 }
+        assertEquals("", c.form.value.source)
+        val late = rig()
+        val first = late.volume("X", false)
+        late.mountedVolumes = { listOf(first) }
+        val lc = late.controller()
+        lc.open()
+        until("none") { lc.cards.value == CardSearch.Found(emptyList()) }
+        val inserted = late.volume("Y", true)
+        late.mountedVolumes = { listOf(first, inserted) }
+        lc.lookForCards()!!.join()
+        assertEquals(inserted.toString(), lc.form.value.source)
+    }
+
+    @Test fun aSourceTheUserChoseIsNeverReplaced() = runBlocking {
+        val r = rig()
+        val chosen = r.card("A.ARW")
+        val card = r.volume("EOS", true)
+        r.mountedVolumes = { listOf(card) }
+        val c = r.controller()
+        c.setSource(chosen)
+        c.open()
+        until("the search") { c.cards.value is CardSearch.Found }
+        assertEquals(chosen.toString(), c.form.value.source)
+    }
+
+    @Test fun aVolumeThatDoesNotAnswerDoesNotBlockOrHideTheOthers() = runBlocking {
+        val r = rig()
+        val card = r.volume("EOS", true)
+        val stuck = r.volume("Stuck", true)
+        val gate = CountDownLatch(1)
+        r.mountedVolumes = { listOf(stuck, card) }
+        val c = CardImportController(
+            r.scope, r.wiring, r.options(), ioContext = Dispatchers.IO, volumeTimeoutMillis = 300,
+            isCardVolume = { v -> if (v == stuck) { gate.await(); true } else io.github.brianm998.keylapse.platform.isCard(v) },
+        )
+        c.open()
+        until("the card") { c.form.value.source == card.toString() }
+        assertEquals(CardSearch.Found(listOf(card)), c.cards.value)
+        gate.countDown()
+    }
+
+    @Test fun droppedCardOpensTheDialogWithItAndOffersOpeningWithoutCopyingOnlyWhenRawsAreInIt() = runBlocking {
+        val r = rig()
+        val card = r.card("A.ARW")
+        val c = r.controller()
+        c.openWith(card)
+        assertTrue(c.dialogOpen.value)
+        assertEquals(card.toString(), c.form.value.source)
+        assertNull(c.openWithoutCopying.value)
+        val folder = r.root.resolve("card").resolve("DCIM").resolve("100TEST")
+        c.openWith(folder)
+        assertEquals(folder.toString(), c.form.value.source)
+        assertEquals(folder, c.openWithoutCopying.value)
     }
 
     private fun snapshot(root: Path): List<String> = Files.walk(root).use { s ->

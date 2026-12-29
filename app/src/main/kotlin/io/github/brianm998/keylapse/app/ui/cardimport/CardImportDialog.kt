@@ -22,6 +22,7 @@ import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.CardImportOutcome
 import io.github.brianm998.keylapse.app.state.CardOpen
 import io.github.brianm998.keylapse.app.state.CardRun
+import io.github.brianm998.keylapse.app.state.CardSearch
 import io.github.brianm998.keylapse.app.state.CardScanState
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.export.TextBox
@@ -73,6 +74,12 @@ private fun CardImportChoices(controller: CardImportController, chooseFolder: (S
             chooseFolder("Choose the card or its folder", form.source)?.let { controller.setSource(it) }
         }
     }
+    CardFinder(controller)
+    val inPlace by controller.openWithoutCopying.collectAsState()
+    if (inPlace != null) {
+        Note("This folder already holds photos. You can open it as it is, without copying.")
+        ActionButton("Open without copying", controller::openInPlace)
+    }
     when (val s = scan) {
         CardScanState.Idle -> {}
         is CardScanState.Scanning -> {
@@ -118,6 +125,33 @@ private fun CardImportChoices(controller: CardImportController, chooseFolder: (S
         ActionButton("Close", controller::close)
     }
 }
+
+/** The cards found among the mounted volumes: a button for each when there are several, "Look again" always. */
+@Composable
+private fun CardFinder(controller: CardImportController) {
+    val search by controller.cards.collectAsState()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        when (val c = search) {
+            CardSearch.Idle -> {}
+            CardSearch.Looking -> Box(Modifier.weight(1f)) { Note("Looking for cards…") }
+            is CardSearch.Found -> Box(Modifier.weight(1f)) {
+                when {
+                    c.cards.isEmpty() -> Note("No card was found. Insert one and press Look again, or choose a folder.")
+                    c.cards.size == 1 -> Note("Card found: ${volumeName(c.cards.first())}")
+                    else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Note("Several cards were found. Pick one.")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            c.cards.forEach { card -> ActionButton(volumeName(card)) { controller.setSource(card) } }
+                        }
+                    }
+                }
+            }
+        }
+        ActionButton("Look again") { controller.lookForCards() }
+    }
+}
+
+internal fun volumeName(volume: Path): String = volume.fileName?.toString() ?: volume.toString()
 
 private val timeFormat = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
 

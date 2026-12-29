@@ -6,6 +6,7 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Window
 import java.io.FilenameFilter
+import io.github.brianm998.keylapse.platform.isDcimName
 import java.nio.file.Path
 import javax.swing.JFileChooser
 
@@ -129,15 +130,21 @@ class AwtFilePanel(private val owner: Window?) {
 /** What dropping on the window means. */
 sealed interface DropAction {
     data class ImportFolder(val folder: Path) : DropAction
+    /** A card, its `DCIM` folder or a folder in it: the import dialog opens with it as the source. */
+    data class ImportCard(val folder: Path) : DropAction
     data class OpenProject(val file: Path) : DropAction
     data class Refuse(val message: String) : DropAction
 
     companion object {
-        /** A folder is imported; a project file is opened; a photo stands for the folder it is in. */
-        fun of(dropped: List<Path>, isDirectory: (Path) -> Boolean = java.nio.file.Files::isDirectory): DropAction {
+        /** A card or a folder of a card goes to the card import; a folder is imported; a project file is opened; a photo stands for the folder it is in. */
+        fun of(
+            dropped: List<Path>, isDirectory: (Path) -> Boolean = java.nio.file.Files::isDirectory,
+            holdsDcim: (Path) -> Boolean = io.github.brianm998.keylapse.platform::holdsDcim,
+        ): DropAction {
             val first = dropped.firstOrNull() ?: return Refuse("Nothing was dropped.")
             if (dropped.size > 1) return Refuse("Drop one folder at a time.")
             return when {
+                isDirectory(first) && (holdsDcim(first) || isDcimName(first) || first.parent?.let { isDcimName(it) } == true) -> ImportCard(first)
                 isDirectory(first) -> ImportFolder(first)
                 first.fileName.toString().endsWith(".keylapse.json") -> OpenProject(first)
                 else -> first.toAbsolutePath().parent?.let { ImportFolder(it) } ?: Refuse("Drop a folder of raw photos.")

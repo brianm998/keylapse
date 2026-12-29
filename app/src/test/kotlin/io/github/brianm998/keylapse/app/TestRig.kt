@@ -120,6 +120,8 @@ class TestRig(
     var onPreviews: suspend (List<FrameJob>) -> Unit = {},
     /** Gives the engine an approximation of exposure and white balance, but none of tint. */
     var approximate: Boolean = false,
+    /** What the volume lookup of the card import finds. */
+    var mountedVolumes: () -> List<Path> = { emptyList() },
 ) {
     val root: Path = createTempDirectory("keylapse-app-test")
     val source: Path = Files.createDirectories(root.resolve("photos"))
@@ -168,6 +170,9 @@ class TestRig(
         verifier = { EngineVerifier(it, bitDepthBorder = 2) },
         encoder = encoder,
         disk = DiskSpace { freeBytes },
+        volumes = object : io.github.brianm998.keylapse.platform.Volumes {
+            override fun mounted(): List<Path> = mountedVolumes()
+        },
     )
     val app = AppState(scope, saveFile = { file, p -> io.github.brianm998.keylapse.project.ProjectFile.save(file, p) })
     val engines = EngineController(scope, wiring, app)

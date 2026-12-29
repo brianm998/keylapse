@@ -8,7 +8,9 @@ import io.github.brianm998.keylapse.core.ShotPhoto
 import io.github.brianm998.keylapse.metadata.CardPhoto
 import io.github.brianm998.keylapse.metadata.CardScan
 import io.github.brianm998.keylapse.metadata.ImportIssue
+import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.platform.DiskSpace
+import io.github.brianm998.keylapse.platform.isCard
 import io.github.brianm998.keylapse.transfer.CardCopy
 import io.github.brianm998.keylapse.transfer.CopyFailure
 import io.github.brianm998.keylapse.transfer.CopyRefused
@@ -16,6 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +73,16 @@ sealed interface CardScanState {
     /** ExifTool is missing: the dialog shows where to get it. */
     data class NoExifTool(val message: String) : CardScanState
     data class Ready(val contents: CardContents) : CardScanState
+}
+
+/** The search for cards among the mounted volumes. */
+sealed interface CardSearch {
+    /** Not looked yet. */
+    data object Idle : CardSearch
+    data object Looking : CardSearch
+
+    /** Volumes with a `DCIM` folder; empty when there is none. */
+    data class Found(val cards: List<Path>) : CardSearch
 }
 
 /** One timelapse found on the card, as the dialog lists it and as it will be copied. */
@@ -197,6 +211,10 @@ class CardImportController(
     private val batchSize: Int = 50,
     /** Opens the sequence when the copy is complete. Without it, the import only copies. */
     private val session: Session? = null,
+    /** How long one volume may take to answer before it is left out. */
+    private val volumeTimeoutMillis: Long = 3000,
+    /** Tells whether a volume is a card; reads only its listing. */
+    private val isCardVolume: (Path) -> Boolean = ::isCard,
 ) {
     private val _form = MutableStateFlow(store.load().let { CardImportForm(destination = it.destination, datePrefix = it.datePrefix, renamePhotos = it.renamePhotos) })
     private val _scan = MutableStateFlow<CardScanState>(CardScanState.Idle)
@@ -205,12 +223,23 @@ class CardImportController(
     private val _dialog = MutableStateFlow(false)
     private val _notice = MutableStateFlow<String?>(null)
     private val _open = MutableStateFlow<CardOpen>(CardOpen.Idle)
+    private val _cards = MutableStateFlow<CardSearch>(CardSearch.Idle)
+    private val _inPlace = MutableStateFlow<Path?>(null)
 
     val form: StateFlow<CardImportForm> = _form
     val scan: StateFlow<CardScanState> = _scan
     val summary: StateFlow<CardImportSummary> = _summary
     val run: StateFlow<CardRun> = _run
     val dialogOpen: StateFlow<Boolean> = _dialog
+
+    /** The cards found the last time the dialog looked. */
+    val cards: StateFlow<CardSearch> = _cards
+
+    /** A dropped folder that holds raws itself, which can also be opened as it is without copying. */
+    val openWithoutCopying: StateFlow<Path?> = _inPlace
+
+    @Volatile
+    private var searchGeneration = 0
 
     /** How opening the imported sequence is going; separate from the copy, which stays reported as it ended. */
     val opening: StateFlow<CardOpen> = _open
@@ -249,6 +278,50 @@ class CardImportController(
     // ---- the dialog ----
 
     fun open() {
+        _inPlace.value = null
+        showDialog()
+        lookForCards()
+    }
+
+    /** Opens the dialog with [folder] (a dropped card or `DCIM` folder) as the source. Nothing is looked for. */
+    fun openWith(folder: Path) {
+        if (refusal() != null) return
+        _inPlace.value = null
+        showDialog()
+        setSource(folder)
+        _inPlace.value = folder.takeIf { runCatching { FolderImport.listRaws(it).isNotEmpty() }.getOrDefault(false) }
+    }
+
+    /** Opens the dropped folder as it is, as dropping an ordinary folder does. */
+    fun openInPlace() {
+        val folder = _inPlace.value ?: return
+        if (isRunning) return
+        session?.importFolder(folder)
+        _inPlace.value = null
+        _dialog.value = false
+    }
+
+    /**
+     * Looks at the mounted volumes for cards, each with its own time limit on the I/O dispatcher so that a stalled
+     * disk neither freezes the dialog nor hides the others. One card becomes the source when none is chosen yet.
+     */
+    fun lookForCards(): Job? {
+        val id = ++searchGeneration
+        _cards.value = CardSearch.Looking
+        return scope.launch(ioContext) {
+            val listing = scope.async(ioContext) { wiring.volumes.mounted() }
+            val volumes = withTimeoutOrNull(volumeTimeoutMillis) { listing.await() }.orEmpty()
+            val checks = volumes.map { v -> v to scope.async(ioContext) { isCardVolume(v) } }
+            val found = checks.map { (v, check) -> async { v.takeIf { withTimeoutOrNull(volumeTimeoutMillis) { check.await() } == true } } }
+                .awaitAll().filterNotNull()
+            if (id != searchGeneration) return@launch
+            _cards.value = CardSearch.Found(found)
+            val only = found.singleOrNull()
+            if (only != null && _form.value.source.isBlank() && !isRunning) setSource(only)
+        }
+    }
+
+    private fun showDialog() {
         if (!isRunning && _run.value !is CardRun.Idle) _run.value = CardRun.Idle
         _notice.value = null
         if (!isRunning && _open.value != CardOpen.Opening) _open.value = CardOpen.Idle
@@ -378,6 +451,7 @@ class CardImportController(
     /** Chooses the card or folder to read from. Stops a scan that is still running and starts a new one. */
     fun setSource(source: Path) {
         if (isRunning) return
+        if (_inPlace.value != source) _inPlace.value = null
         scanJob?.cancel()
         val id = ++generation
         _form.value = _form.value.copy(source = source.toString())
