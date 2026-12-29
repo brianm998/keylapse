@@ -16,10 +16,13 @@ fun chord(meta: Boolean, key: Key, shift: Boolean = false) =
 fun openFolderShortcut(meta: Boolean) = chord(meta, Key.O)
 
 fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortcut> {
-    fun chord(key: Key, shift: Boolean = false) = chord(meta, key, shift)
+    fun chord(key: Key, shift: Boolean = false, alt: Boolean = false) =
+        KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift, alt = alt)
     return listOf(
         Shortcut("Edit", "Undo", chord(Key.Z)) { app.undo() },
         Shortcut("Edit", "Redo", chord(Key.Z, shift = true)) { app.redo() },
+        Shortcut("Edit", "Previous keyframe", chord(Key.DirectionLeft, alt = true)) { app.jumpToPreviousKeyframe() },
+        Shortcut("Edit", "Next keyframe", chord(Key.DirectionRight, alt = true)) { app.jumpToNextKeyframe() },
         Shortcut("View", "Frame", chord(Key.One)) { app.setViewMode(ViewMode.FRAME) },
         Shortcut("View", "Grid", chord(Key.Two)) { app.setViewMode(ViewMode.GRID) },
         Shortcut("View", "Compare", chord(Key.Three)) { app.setViewMode(ViewMode.COMPARE) },
