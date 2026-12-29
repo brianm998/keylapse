@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(project(":process"))
+    testImplementation(testFixtures(project(":engine-api")))
 }
 
 tasks.register<Test>("testBundledVideo") {
