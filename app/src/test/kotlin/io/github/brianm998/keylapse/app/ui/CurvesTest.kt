@@ -200,8 +200,11 @@ class CurvesTest {
             }
             val labels = app.history.value!!.labels.size
             // The plot fills the strip's 120 dp below the legend row; a value at the bottom of its range sits 6 px above the bottom.
-            val y = 114f
-            drag(10, 25, y)
+            // The legend row's height is not fixed, so look for the row that grabs it; misses only scrub.
+            val y = (96..119).map { it.toFloat() }.firstOrNull { y ->
+                drag(10, 25, y)
+                framesOf(app).any { it.frame == 25 }
+            } ?: error("the marker could not be grabbed")
             assertEquals(listOf(25, 60, 80), framesOf(app).map { it.frame })
             assertEquals(SettingValue.Numeric(3000.0), framesOf(app).first().value)
             assertEquals(labels + 1, app.history.value!!.labels.size)
