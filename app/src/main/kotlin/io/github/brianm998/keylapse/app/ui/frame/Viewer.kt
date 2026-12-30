@@ -184,7 +184,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             val status = otherBoostStatuses[slot]
             if (status is PreviewStatus.Ready) {
                 val boosted = ring.picture(ringSlot(id, boostSlot(slot)), status)
-                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL)
+                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL, boosted.draft, boosted.aspect)
             }
         }
         val normal = ring.picture(ringSlot(id, slot), otherStatuses[slot])
@@ -199,7 +199,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             val status = boostStatuses[slot]
             if (status is PreviewStatus.Ready) {
                 val boosted = ring.picture(ringSlot(engine, boostSlot(slot)), status)
-                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL)
+                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL, boosted.draft, boosted.aspect)
             }
         }
         val normal = if (own) ring.picture(ringSlot(engine, slot), statuses[slot]) else Picture(null, "Loading…")

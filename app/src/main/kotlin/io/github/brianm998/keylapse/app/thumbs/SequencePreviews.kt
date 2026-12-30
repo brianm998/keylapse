@@ -47,6 +47,9 @@ internal const val PREVIEW_CACHE_BYTES = 12L * 1024 * 1024 * 1024
 /** The most one sequence's proxies may take on disk; the least recently used go first. */
 internal const val PROXY_STORE_BYTES = 12L * 1024 * 1024 * 1024
 
+/** Waiting or rendering, or a draft whose full preview is on its way. */
+internal fun PreviewStatus.pending() = this == PreviewStatus.Waiting || this == PreviewStatus.Rendering || (this is PreviewStatus.Ready && fullComing)
+
 /** How many frames of one engine have a preview, are waiting for one, or failed; [unavailable] says why it renders nothing. */
 internal data class EngineProgress(val ready: Int, val waiting: Int, val failed: Int, val unavailable: String? = null)
 
@@ -81,7 +84,7 @@ internal class EngineQueues(
     }
 
     /** Something of this engine is waiting or rendering now (read from the queues, not from a copy that may lag). */
-    fun isBusy() = all().any { q -> q.statuses.value.values.any { it == PreviewStatus.Waiting || it == PreviewStatus.Rendering } }
+    fun isBusy() = all().any { q -> q.statuses.value.values.any { it.pending() } }
 
     internal fun all() = listOf(normal, before, boosted, boostedBefore)
 
@@ -209,6 +212,8 @@ internal class SequencePreviews(
             if (sources != proxyFrames) { proxyFrames = sources; pb.setFrames(sources) }
             pb.setView(current, visible + soon)
         }
+        // Frames looked at closely get a full preview after the draft, once they have rested; none during playback.
+        val closely = if (inputs.viewer == null || inputs.playing) emptySet() else setOfNotNull(inputs.viewer.current, inputs.viewer.reference?.takeIf { it > 0 })
         val beforeFrame = inputs.viewer?.reference?.takeIf { it < 0 }?.let { -it }
         // The active engine goes first, so that its new work is known before the others are let loose.
         val ordered = synchronized(queues) { queues.toMap() }.entries.sortedBy { it.key != activeId }
@@ -223,7 +228,7 @@ internal class SequencePreviews(
             }
             // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
             val isVersus = !isActive && id == inputs.viewer?.versus
-            q.normal.setViewport(current, visible, soon)
+            q.normal.setViewport(current, visible, soon, closely)
             q.normal.setReach(
                 when {
                     isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
@@ -234,7 +239,7 @@ internal class SequencePreviews(
             )
             val jobs = PreviewJobs(p, q.controls)
             val base = beforeFrame.takeIf { isActive }
-            q.before.setViewport(base, emptySet())
+            q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
             val values = q.boostValues
             val on = (isActive || isVersus) && inputs.boost && values != null
@@ -247,8 +252,8 @@ internal class SequencePreviews(
             }
             val shown = visible + listOfNotNull(inputs.viewer?.reference?.takeIf { it > 0 })
             q.boosted.setFrames(boostFrames(p, current, shown).sorted().map { jobs.job(it).boosted(values) })
-            q.boosted.setViewport(current, shown)
-            q.boostedBefore.setViewport(base, emptySet())
+            q.boosted.setViewport(current, shown, emptySet(), closely)
+            q.boostedBefore.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
         }
         _active.value = synchronized(queues) { queues[activeId] }
@@ -323,7 +328,7 @@ internal class SequencePreviews(
                 (v?.current ?: w.current)?.let { needed += it }
                 needed += w.visible
                 if (v != null) { needed += v.ahead; v.reference?.let { r -> needed += kotlin.math.abs(r) } }
-                all.any { m -> m.any { (k, st) -> kotlin.math.abs(k) in needed && (st == PreviewStatus.Waiting || st == PreviewStatus.Rendering) } }
+                all.any { m -> m.any { (k, st) -> kotlin.math.abs(k) in needed && st.pending() } }
             }.distinctUntilChanged().collect { on -> userBusy.update { if (on) it + ref.id else it - ref.id } }
         }
         cs.launch {
