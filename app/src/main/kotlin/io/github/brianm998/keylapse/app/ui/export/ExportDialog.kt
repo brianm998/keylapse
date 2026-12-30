@@ -41,6 +41,7 @@ fun ExportOverlay(
     val open by controller.dialogOpen.collectAsState()
     val ask by controller.quitAsk.collectAsState()
     val offer by controller.resumeOffer.collectAsState()
+    val offers by controller.resumeOffers.collectAsState()
     val run by controller.run.collectAsState()
     if (!open && !ask && offer == null) return
     Box(Modifier.fillMaxSize().background(Color(0xAA000000)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
@@ -52,12 +53,13 @@ fun ExportOverlay(
             when {
                 ask -> QuitQuestion(controller, quit)
                 offer != null && run !is ExportRun.Running -> {
-                    val o = offer!!
-                    Label("Continue the earlier export?", dim = false)
-                    Note(o.text)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Continue", controller::resume)
-                        ActionButton("Leave it") { controller.discardStopped() }
+                    Label(if (offers.size > 1) "Continue an earlier export?" else "Continue the earlier export?", dim = false)
+                    for (o in offers) {
+                        Note(o.text)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton("Continue with ${ExportController.engineName(o.engine)}") { controller.resume(o) }
+                            ActionButton("Leave it") { controller.discardStopped(o) }
+                        }
                     }
                 }
                 run !is ExportRun.Idle -> ExportProgressView(controller, copy)

@@ -144,9 +144,9 @@ sealed interface ExportRun {
 }
 
 /** An export that stopped with finished chunks, found when the sequence is opened again. */
-data class ResumeOffer(val form: ExportForm, val chunks: Int, val frames: Int, val total: Int) {
+data class ResumeOffer(val form: ExportForm, val chunks: Int, val frames: Int, val total: Int, val engine: String = "") {
     val text: String
-        get() = "An export of $total frames was stopped after $frames of them ($chunks finished chunks). " +
+        get() = "An export of $total frames with ${ExportController.engineName(engine)} was stopped after $frames of them ($chunks finished chunks). " +
             "Continue from there, or leave it?"
 }
 
@@ -173,6 +173,7 @@ class ExportController(
     private val _run = MutableStateFlow<ExportRun>(ExportRun.Idle)
     private val _dialog = MutableStateFlow(false)
     private val _offer = MutableStateFlow<ResumeOffer?>(null)
+    private val _offers = MutableStateFlow<List<ResumeOffer>>(emptyList())
     private val _quitAsk = MutableStateFlow(false)
     private val log = ArrayDeque<String>()
 
@@ -180,7 +181,9 @@ class ExportController(
     val summary: StateFlow<ExportSummary> = _summary
     val run: StateFlow<ExportRun> = _run
     val dialogOpen: StateFlow<Boolean> = _dialog
+    /** The first stopped export; [resumeOffers] has all of them, one for each engine. */
     val resumeOffer: StateFlow<ResumeOffer?> = _offer
+    val resumeOffers: StateFlow<List<ResumeOffer>> = _offers
     val quitAsk: StateFlow<Boolean> = _quitAsk
 
     @Volatile
@@ -191,6 +194,18 @@ class ExportController(
 
     @Volatile
     private var lastForm: ExportForm? = null
+
+    /** The engine of the export that runs or ran last, so cancel and discard act on its files only. */
+    @Volatile
+    private var activeEngine: String? = null
+
+    @Volatile
+    private var lastEngine: String? = null
+
+    /** The names the controller made itself, and what they were made from; a name equal to its own is not edited by the user. */
+    private var autoFile: String? = null
+    private var autoPhotos: String? = null
+    private var autoKey: Pair<String, String>? = null
 
     val isRunning: Boolean get() = _run.value.let { it is ExportRun.Checking || it is ExportRun.Running }
 
@@ -208,12 +223,11 @@ class ExportController(
             val movies = home.resolve("Movies")
             f = f.copy(folder = (if (Files.isDirectory(movies)) movies else home).toString())
         }
-        if (seq != null && f.fileName.isBlank()) f = f.copy(fileName = freeName(f.folder, baseName(seq.project)))
         if (seq != null && f.photosFolder.isBlank()) {
             val pictures = home.resolve("Pictures")
             f = f.copy(photosFolder = (if (Files.isDirectory(pictures)) pictures else home).toString())
         }
-        if (seq != null && f.photosName.isBlank()) f = f.copy(photosName = freePhotosName(f.photosFolder, baseName(seq.project)))
+        if (seq != null) f = withDefaultNames(f, seq.project)
         if (!isRunning && _run.value !is ExportRun.Idle) _run.value = ExportRun.Idle
         // The project remembers the format; a form carried over from another project must not leak into this one.
         if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project))
@@ -249,6 +263,31 @@ class ExportController(
 
     private fun baseName(project: Project) = Path.of(project.sourceFolder).fileName?.toString() ?: "timelapse"
 
+    /** The engine the next export would use; null when none is known yet. */
+    private fun currentEngine(): String? = engines.status.value.let { it.installed?.id ?: it.option?.engine?.id }
+
+    /**
+     * Default names hold the engine id (`Harbour-rawtherapee.mov`). A name the user has not edited follows a change of
+     * engine; an edited name is never changed.
+     */
+    private fun withDefaultNames(form: ExportForm, project: Project, fillBlank: Boolean = true): ExportForm {
+        val engine = currentEngine()
+        val base = baseName(project) + (engine?.let { "-$it" } ?: "")
+        val key = (engine ?: "") to base
+        var f = form
+        val changed = autoKey != key
+        if ((fillBlank && f.fileName.isBlank()) || (changed && f.fileName == autoFile)) {
+            autoFile = freeName(f.folder, base)
+            f = f.copy(fileName = autoFile!!)
+        }
+        if ((fillBlank && f.photosName.isBlank()) || (changed && f.photosName == autoPhotos)) {
+            autoPhotos = freePhotosName(f.photosFolder, base)
+            f = f.copy(photosName = autoPhotos!!)
+        }
+        autoKey = key
+        return f
+    }
+
     private fun freeName(folder: String, base: String): String {
         val dir = runCatching { Path.of(folder) }.getOrNull()
         var name = "$base.mov"
@@ -274,15 +313,33 @@ class ExportController(
 
     fun recompute() {
         val project = app.sequence.value?.project
+        if (project != null && _form.value.let { it.folder.isNotBlank() }) {
+            val named = withDefaultNames(_form.value, project, fillBlank = false)
+            if (named != _form.value) _form.value = named
+        }
         _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summarize(project, _form.value, engines.status.value)
     }
 
     private fun workRoot(project: Project): Path = wiring.workBase.toAbsolutePath().resolve(Session.workName(Path.of(project.sourceFolder)))
 
-    private fun journalDirectory(project: Project, source: Path): Path =
-        workRoot(project).resolve("segments").resolve("final-" + RenderJournal.sha256(source.toString().toByteArray()).take(16))
+    /** The finished chunks of [engine]'s export of this sequence; other engines have other directories. */
+    private fun journalDirectory(project: Project, source: Path, engine: String): Path =
+        RenderJournal.runDirectory(workRoot(project).resolve("segments"), source, engine)
 
-    private fun requestFile(project: Project): Path = workRoot(project).resolve(REQUEST_FILE)
+    private fun requestFile(project: Project, engine: String): Path = workRoot(project).resolve("export-request-$engine.properties")
+
+    /** The request file the old scheme kept, one per sequence. It belongs to the engine its journal names. */
+    private fun legacyRequestFile(project: Project): Path = workRoot(project).resolve(REQUEST_FILE)
+
+    private fun legacyEngine(project: Project, source: Path?): String? =
+        source?.let { RenderJournal.legacyEngine(RenderJournal.legacyRunDirectory(workRoot(project).resolve("segments"), it)) }
+
+    /** Removes [engine]'s request file, and the old one when that is [engine]'s. */
+    private fun deleteRequest(project: Project, engine: String) {
+        Files.deleteIfExists(requestFile(project, engine))
+        val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
+        if (legacyEngine(project, source) == engine) Files.deleteIfExists(legacyRequestFile(project))
+    }
 
     private fun nearestExisting(path: Path): Path {
         var p: Path? = path.toAbsolutePath()
@@ -481,21 +538,31 @@ class ExportController(
     }
 
     /** Continues the stopped export that [resumeOffer] describes, from its last finished chunk. */
-    fun resume(): Job? = (_offer.value?.form ?: lastForm)?.let { begin(it, restart = false) }
+    fun resume(offer: ResumeOffer? = null): Job? {
+        val chosen = offer ?: _offer.value
+        return if (chosen != null) begin(chosen.form, restart = false, engine = chosen.engine.ifBlank { null })
+        else lastForm?.let { begin(it, restart = false, engine = lastEngine) }
+    }
 
     /** Starts again from the beginning with the choices of the last export; for an earlier export that cannot be continued. */
-    fun restart(): Job? = (lastForm ?: _offer.value?.form)?.let { begin(it, restart = true) }
+    fun restart(): Job? = lastForm?.let { begin(it, restart = true, engine = lastEngine) }
+        ?: _offer.value?.let { begin(it.form, restart = true, engine = it.engine.ifBlank { null }) }
 
-    private fun begin(form: ExportForm, restart: Boolean): Job? {
+    /** [engine]: the engine the export must be made with (a continued export); null means the one in use. */
+    private fun begin(form: ExportForm, restart: Boolean, engine: String? = null): Job? {
         if (isRunning || app.sequence.value == null) return null
         lastForm = form
-        _offer.value = null
+        lastEngine = engine
+        activeEngine = engine
+        // Only the offer being continued goes; the others stay.
+        val going = _offers.value.firstOrNull { it.engine == (engine ?: "") && it.form == form }
+        if (going != null) setOffers(_offers.value - going) else if (restart) setOffers(_offers.value.filter { it.engine != (engine ?: currentEngine()) })
         _form.value = form
         _dialog.value = true
         _run.value = ExportRun.Checking("Getting ready")
         val started = scope.launch(ioContext) {
             try {
-                execute(form, restart)
+                execute(form, restart, engine)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -511,6 +578,11 @@ class ExportController(
     /** Stops the export. Finished chunks stay, so it can be continued. */
     fun cancel() {
         job?.cancel()
+    }
+
+    private fun setOffers(list: List<ResumeOffer>) {
+        _offers.value = list
+        _offer.value = list.firstOrNull()
     }
 
     private fun hasFinishedChunks(): Boolean {
@@ -531,13 +603,13 @@ class ExportController(
         val project = app.sequence.value?.project ?: return
         try {
             journal?.deleteRecursively()
-            Files.deleteIfExists(requestFile(project))
+            activeEngine?.let { deleteRequest(project, it) }
         } catch (_: IOException) {
         }
         journal = null
     }
 
-    private suspend fun execute(form: ExportForm, restart: Boolean) {
+    private suspend fun execute(form: ExportForm, restart: Boolean, wanted: String?) {
         note("Export started${if (restart) "" else " (continuing)"}")
         val status = engines.refresh()
         val seq = app.sequence.value ?: return fail("No sequence is open.")
@@ -547,6 +619,10 @@ class ExportController(
         val option = checkNotNull(status.option)
         val format = summary.photoFormat
         val installed = checkNotNull(status.installed)
+        if (wanted != null && installed.id != wanted) {
+            return fail("This export was made with ${engineName(wanted)}, but the sequence uses ${engineName(installed.id)}. Switch the sequence to ${engineName(wanted)} to continue it.")
+        }
+        activeEngine = installed.id
         val target = if (form.save.video) checkNotNull(summary.destination) else null
         val photosTarget = if (form.save.photos) checkNotNull(summary.photosDestination) else null
         val source = Path.of(project.sourceFolder).toRealPath()
@@ -575,9 +651,12 @@ class ExportController(
         val native = nativeSize(project, summary.firstFrame)
         val plan = ChunkPlan(jobs, native.width, native.height)
         val settings = form.preset.settings(native.width, form.width)
-        val dir = journalDirectory(project, source)
+        val dir = journalDirectory(project, source, installed.id)
         journal = dir
-        writeRequest(requestFile(project), form.copy(photoFormat = format))
+        val request = requestFile(project, installed.id)
+        writeRequest(request, form.copy(photoFormat = format), installed.id)
+        // Work the old scheme left for this engine is now described by the new request file.
+        if (legacyEngine(project, source) == installed.id) Files.deleteIfExists(legacyRequestFile(project))
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
             lockedVersion = installed.version, format = format, export = settings, proxyFolder = work.proxies, save = form.save,
@@ -635,13 +714,13 @@ class ExportController(
                         note("Wrote ${video ?: folder}")
                         _run.value = ExportRun.Finished(video, jobs.size, folder)
                         withContext(NonCancellable) { remember(failed.isEmpty()) }
-                        withContext(NonCancellable) { removeTree(dir); Files.deleteIfExists(requestFile(project)) }
+                        withContext(NonCancellable) { removeTree(dir); deleteRequest(project, installed.id) }
                     }
                 }
                 is RenderEvent.Incomplete -> {
                     note("Incomplete: ${event.missing.size} of ${jobs.size} frames could not be made")
                     _run.value = ExportRun.Incomplete(event.file, event.missing, jobs.size, event.photos)
-                    withContext(NonCancellable) { Files.deleteIfExists(requestFile(project)) }
+                    withContext(NonCancellable) { deleteRequest(project, installed.id) }
                 }
                 is RenderEvent.ResumeRefused -> {
                     note("Earlier export cannot be continued: ${event.differences.joinToString("; ")}")
@@ -677,38 +756,65 @@ class ExportController(
 
     // ---- stopped exports ----
 
-    /** Looks for an export of the open sequence that stopped with finished chunks, and offers to continue it. */
+    /** Looks for exports of the open sequence that stopped with finished chunks, one for each engine, and offers to continue them. */
     fun checkForResume() {
         val project = app.sequence.value?.project
         if (project == null || isRunning) {
-            _offer.value = null
+            setOffers(emptyList())
             return
         }
-        val request = requestFile(project)
-        val form = readRequest(request)
         val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
-        val found = source?.let { RenderJournal.read(journalDirectory(project, it)) } as? RenderJournal.Read.Found
-        if (form == null || found == null || found.journal.chunks.isEmpty()) {
-            _offer.value = null
-            return
+        val requests = ArrayList<Pair<String, Path>>()
+        val root = workRoot(project)
+        if (Files.isDirectory(root)) {
+            Files.newDirectoryStream(root, "export-request-*.properties").use { stream ->
+                for (file in stream) {
+                    val engine = readEngine(file) ?: continue
+                    requests += engine to file
+                }
+            }
         }
-        val chunks = found.journal.chunks
-        val last = if (form.last <= 0) project.frames.size else form.last
-        _offer.value = ResumeOffer(form, chunks.size, chunks.sumOf { it.frames + it.missing.size }, last - form.first + 1)
+        legacyEngine(project, source)?.let { engine ->
+            if (Files.exists(legacyRequestFile(project)) && requests.none { it.first == engine }) requests += engine to legacyRequestFile(project)
+        }
+        val offers = requests.sortedBy { it.first }.mapNotNull { (engine, file) ->
+            val form = readRequest(file) ?: return@mapNotNull null
+            val found = source?.let { RenderJournal.read(journalDirectory(project, it, engine)) } as? RenderJournal.Read.Found
+            if (found == null || found.journal.chunks.isEmpty() || found.journal.fingerprint.engine != engine) return@mapNotNull null
+            val chunks = found.journal.chunks
+            val last = if (form.last <= 0) project.frames.size else form.last
+            ResumeOffer(form, chunks.size, chunks.sumOf { it.frames + it.missing.size }, last - form.first + 1, engine)
+        }
+        setOffers(offers)
     }
 
-    /** The user does not want the stopped export: its files are removed. */
-    fun discardStopped() {
+    /** The user does not want the stopped export of [offer] (the first one when none is named): its files are removed, the others stay. */
+    fun discardStopped(offer: ResumeOffer? = null) {
         val project = app.sequence.value?.project ?: return
+        val chosen = offer ?: _offer.value ?: return
         val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
-        journal = source?.let { journalDirectory(project, it) }
-        discardFiles()
-        _offer.value = null
+        if (source != null && !isRunning) {
+            try {
+                journalDirectory(project, source, chosen.engine).let { removeTree(it) }
+                deleteRequest(project, chosen.engine)
+            } catch (_: IOException) {
+            }
+        }
+        setOffers(_offers.value.filter { it.engine != chosen.engine })
         if (!isRunning) _run.value = ExportRun.Idle
     }
 
-    private fun writeRequest(file: Path, form: ExportForm) {
+    private fun readEngine(file: Path): String? = try {
         val p = Properties()
+        Files.newBufferedReader(file).use { p.load(it) }
+        p.getProperty("engine")?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun writeRequest(file: Path, form: ExportForm, engine: String) {
+        val p = Properties()
+        p["engine"] = engine
         p["preset"] = form.preset.name
         p["first"] = form.first.toString()
         p["last"] = form.last.toString()
@@ -838,6 +944,13 @@ class ExportController(
         }
 
         const val REQUEST_FILE = "export-request.properties"
+
+        /** An engine id in words for the user. */
+        fun engineName(id: String): String = when (EngineKind.parse(id)) {
+            EngineKind.ADOBE -> "Adobe"
+            EngineKind.RAWTHERAPEE -> "RawTherapee"
+            null -> id.ifBlank { "an earlier version" }
+        }
         private const val FALLBACK_WIDTH = 8000
         private const val FALLBACK_HEIGHT = 6000
         private const val LOG_LIMIT = 500

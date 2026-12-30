@@ -125,6 +125,17 @@ Package `corpus/github`. Uploads a sequence to a private repository and download
 - **Logs**: public. Only the case selectors (`seq-24mp-NN:A-B`), counts, statuses, timings and the runner image are printed; lines with a `/` are dropped. No artifact, no cache of corpus data; `contents: read`; actions pinned to SHAs. The photos are deleted in a last step that always runs.
 - **Timing** is recorded under the runner image label (`ImageOS`, `ImageVersion`); the machine type of item 11 had not landed.
 
+### Flicker check [DESIGN]
+
+`core/deflicker/FlickerCheck.kt` (`FlickerAccumulator`, `measureFlicker`, `judgeFlicker`) and `corpus/run/FlickerReport` decide whether a rendered case flickers. Tested only with generated frames **[TESTED: synthetic, JDK 21, 2026-12-30]**; every limit below for real photos is **[UNTESTED]**.
+
+- **Measure**: the final images (and the decoded video when there is one), never the previews. Per frame, `measureLuminance` of the whole picture and of each cell of a 4x4 grid; `smoothTarget` (window 15) per region; the residual is the deviation. Reported: the worst region's RMS, the largest jump between neighbouring frames' deviations (EV), and the worst frames with their values.
+- **Limit**: baseline (RMS and jump of the render the owner accepted at export, per engine; the settings store it) times 1.5 plus 0.01 EV, never above the ceilings 0.08 EV RMS and 0.25 EV jump. Evidence for the ceiling: clean photos 0.021 to 0.027 EV, 0.2 EV added flicker 0.18 to 0.21 (docs/results/milestone-4.md). Factor, margin and ceilings are **[UNTESTED]** on real cases.
+- **No value**: clipped or too dark frames (and regions) have none; they are counted. With fewer than 70% of frames (or 10) measurable the result is `not judged`. With no baseline the run makes one and is `not judged`. Never a pass.
+- **Real changes** (sunset, exposure steps, headlights) pass because the accepted baseline contains them.
+- Saving the baseline in the settings and the run with deliberately added flicker on a real case wait for the corpus to have a case **[UNTESTED]**.
+- Tests: `FlickerCheckTest` (ramp passes; random, one bright frame and one corner fail), `FlickerReportTest`.
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:
@@ -553,3 +564,5 @@ The read-back may be served by the system's file cache, so it proves the content
 - [LRTimelapse without Lightroom](https://lrtimelapse.com/?p=53032)
 - [LRTimelapse changelog](https://mac.softpedia.com/progChangelog/LRTimelapse-Changelog-134588.html)
 - Similar free tools: [Purelapse](https://github.com/Purelapse/purelapse), [GlideLapse](https://github.com/a15600712/glidelapse)
+
+**Exports per engine.** [DESIGN] `RenderJournal.runDirectory(segments, source, engine)` names the chunk directory from the source folder and engine id; the app's request file is `export-request-<engine>.properties` and records the engine. Work left by the old scheme (`final-<hash of source>`, `export-request.properties`) is used only by the engine its journal names and is otherwise left alone. [TESTED, fake engine, macOS]
