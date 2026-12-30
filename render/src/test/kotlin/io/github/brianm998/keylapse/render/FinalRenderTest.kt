@@ -189,6 +189,7 @@ class FinalRenderTest {
         for (format in listOf(PhotoFormat.JPEG, PhotoFormat.TIFF8)) {
             formats.clear()
             encoded.clear()
+            sequences.clear()
             val events = FinalRender(wrong, recording, DiskSpace { free }, format = format)
                 .render(ChunkPlan(jobs, 32, 24), FrameRate(24), root.resolve("wrong-$format.mov")).toList()
             assertEquals(1, events.filterIsInstance<RenderEvent.Retrying>().size, "$format")
