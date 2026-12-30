@@ -444,6 +444,10 @@ The check needs a frame with mid-tones. A frame clipped white by the sensor rend
 
 **8.6 Milestone 2 real runs.** `./scripts/real-checks.sh` (add `--photoshop` when Photoshop may appear on the screen, or `--refused` for the permission check after revoking Automation by hand) runs the real DNG Converter, RawTherapee and Photoshop checks, and writes `docs/results/milestone-2.md`. A label in this guide changes only when that report records a pass, with its versions and machine. Until then the real-run rows stay **[UNTESTED]**.
 
+**8.7 Photo-format real run.** [DESIGN] `./scripts/real-checks.sh --formats` exports the first three raws of the test sequence in `tiff16`, `tiff8` and `jpeg` with RawTherapee and with DNG Converter alone, and writes `docs/results/photo-formats.md` (versions, frame format, bytes per frame, time, video probe; no personal paths). Photoshop is opened only when `--photoshop` is added. It is skipped, and says so, when the sequence or a program is missing. [UNTESTED] until that report exists.
+
+`keylapse render --photo-format tiff16|tiff8|jpeg` chooses the photo format; `--format` is the video codec. The default is `tiff16`, or `tiff8` when the engine cannot make 16-bit. A format the engine cannot make is an input error (exit 2) naming those it can. An 8-bit choice follows `EngineCheckRecord.allows`: the settings check must pass, the bit-depth check need not. The start of a render reports the format and depth, and the snapshot written by `--deflicker` records the real depth.
+
 ## 9. Process handling
 
 - Never trust exit codes; check that the expected file exists, opens and has the right size.
