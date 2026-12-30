@@ -32,6 +32,7 @@ import io.github.brianm998.keylapse.render.proxy.ProxyStore
 import io.github.brianm998.keylapse.verify.EngineChoice
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineSelection
+import io.github.brianm998.keylapse.verify.ProxyCheckStore
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -118,6 +119,11 @@ internal class SequencePreviews(
     /** Builds the raw proxies of the sequence in the background; it follows what the user looks at and gives way to renders, playback and [exporting]. */
     private val proxies: ProxyBuilder? = null,
     exporting: Flow<Boolean> = flowOf(false),
+    /**
+     * Makes the accuracy check that decides when previews may come from proxies, given the flow that is true while
+     * nothing is waiting for the user, playing or exporting. Without it every preview is rendered from the full raw.
+     */
+    accuracyFor: ((idle: Flow<Boolean>) -> ProxyAccuracy?)? = null,
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
@@ -134,6 +140,9 @@ internal class SequencePreviews(
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
     private var proxyFrames: List<Path>? = null
+    private val accuracy: ProxyAccuracy? = accuracyFor?.invoke(
+        combine(userBusy, playing, exporting) { busy, play, export -> busy.isEmpty() && !play && !export }.distinctUntilChanged(),
+    )
     private val queues = HashMap<String, EngineQueues>()
     private val cannotOpen = HashMap<String, Pair<EngineRef, String>>()
     private val _active = MutableStateFlow<EngineQueues?>(null)
@@ -281,15 +290,19 @@ internal class SequencePreviews(
                 return engine.renderPreviews(jobs, longEdge)
             }
         }
-        val normal = PreviewQueue(cs, locked, ref.version, cache, edge)
-        val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1)
-        val boosted = PreviewQueue(cs, locked, ref.version, cache, edge)
-        val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1)
+        val controls = engine.controls(ref.version)
+        // Previews come from proxies only once the accuracy check has passed for this engine version; until then, full raws.
+        val gate = accuracy?.gate(cs, ref, locked, controls)
+        val normal = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
+        val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
+        val boosted = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
+        val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
         val q = EngineQueues(
-            ref, normal, before, boosted, boostedBefore, engine.controls(ref.version), engine.boostValues(ref.version),
+            ref, normal, before, boosted, boostedBefore, controls, engine.boostValues(ref.version),
             engine.approximatePreview(), unavailable, child,
         )
         queues[ref.id] = q
+        if (gate != null) cs.launch { gate.detail.collect { d -> q.all().forEach { it.setDetail(d) } } }
         cs.launch {
             combine(normal.statuses, unavailable) { s, why ->
                 EngineProgress(
@@ -342,14 +355,15 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
         val work = WorkingFolder.create(wiring.workBase, Session.workName(source), source)
         removeOldPreviewFiles(work)
         val cache = PreviewCache(work.previews.resolve("cache"), PREVIEW_CACHE_BYTES)
-        val proxies = try {
-            ProxyBuilder(
-                this, wiring.proxyConverter, ProxyStore(work.proxies, PROXY_STORE_BYTES), work.proxies.resolve("scratch"),
-                wiring.proxyReason, wiring.disk,
-            )
+        // One store for the builder and the previews: two would each keep their own index of the same folder.
+        val proxyStore = try {
+            ProxyStore(work.proxies, PROXY_STORE_BYTES)
         } catch (e: IOException) {
             System.err.println("Proxy folder unavailable: ${e.message}")
             null
+        }
+        val proxies = proxyStore?.let {
+            ProxyBuilder(this, wiring.proxyConverter, it, work.proxies.resolve("scratch"), wiring.proxyReason, wiring.disk)
         }
         proxies?.let { pb ->
             launch { pb.status.map { it.reason }.distinctUntilChanged().filterNotNull().collect { System.err.println(it) } }
@@ -371,6 +385,22 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             playing = app.playback.map { it == PlaybackState.PLAYING },
             proxies = proxies,
             exporting = app.exporting,
+            accuracyFor = if (proxies == null || proxyStore == null || wiring.proxyConverter == null) null else fun(idle: Flow<Boolean>): ProxyAccuracy? {
+                val machine = try {
+                    VerificationStore(wiring.verificationFolder).machineId
+                } catch (e: IOException) {
+                    System.err.println("Proxy accuracy results unavailable: ${e.message}")
+                    null
+                }
+                if (machine == null) return null
+                return ProxyAccuracy(
+                    proxyStore, wiring.proxyConverter.version,
+                    ProxyCheckStore(wiring.verificationFolder), machine,
+                    project.frames.map { source.resolve(it.name) },
+                    details.map { d -> proxyFacts(d?.infos?.values.orEmpty(), project.frames.size) }.distinctUntilChanged(),
+                    proxies.status.map { it.ready }.distinctUntilChanged(), idle, maxOf(project.preview.width, project.preview.height),
+                )
+            },
         )
         publish(previews)
         try {
