@@ -434,4 +434,113 @@ class RenderCommandTest {
         assertEquals(EXIT_FAILED, code, text)
         assertTrue("No engine is available" in text, text)
     }
+
+    // ---- --save and --photos-dir ----
+
+    private fun photosDir() = outFolder.resolve("shots")
+
+    private val common get() = arrayOf("--keyframe", "1:exposure=0,temperature=5200", "--keyframe", "6:exposure=1,temperature=4200")
+
+    private fun photoNames(folder: Path) = Files.list(folder).use { s -> s.map { it.name }.sorted().toList() }
+
+    @Test fun eachSaveChoiceWorksInEveryPhotoFormat() {
+        val before = snapshot()
+        for (format in PhotoFormat.entries) for (save in listOf("video", "photos", "both")) {
+            val folder = outFolder.resolve("shots-${format.cliName}-$save")
+            val movie = outFolder.resolve("out-${format.cliName}-$save.mov")
+            val args = mutableListOf(source.toString(), "--photo-format", format.cliName, "--save", save, *common)
+            if (save != "photos") args += listOf("--out", movie.toString())
+            if (save != "video") args += listOf("--photos-dir", folder.toString())
+            val (code, text) = cli(*args.toTypedArray())
+            assertEquals(0, code, "$format $save: $text")
+            assertEquals(save != "photos", Files.isRegularFile(movie), "$format $save")
+            assertEquals(save != "video", Files.isDirectory(folder), "$format $save")
+            if (save != "video") {
+                assertEquals((1..6).map { "shots-${format.cliName}-${save}_0000$it.${format.extension}" }, photoNames(folder), "$format $save")
+                assertTrue("Wrote 6 photos to" in text, text)
+            }
+        }
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun photosAloneNeedNeitherOutNorFfmpeg() {
+        val missing = Wiring(
+            engineFor = wiring().engineFor, encoder = MissingEncoder("ffmpeg and ffprobe were not found; save only the photos with --save photos"), metadata = wiring().metadata,
+            verificationFolder = state.resolve("verification"), defaultWorkBase = state.resolve("cache"), disk = DiskSpace { Long.MAX_VALUE },
+        )
+        fun run(vararg args: String): Pair<Int, String> {
+            val text = StringBuilder()
+            val code = runCli(
+                listOf("render") + args, out = { text.appendLine(it) }, err = { text.appendLine(it) },
+                command = buildCli(render = RenderCommand({ missing }, { text.appendLine(it) }, { text.appendLine(it) })),
+            )
+            return code to text.toString()
+        }
+        val (code, text) = run(source.toString(), "--save", "photos", "--photos-dir", photosDir().toString(), *common)
+        assertEquals(0, code, text)
+        assertEquals(6, photoNames(photosDir()).size)
+        val (videoCode, videoText) = run(source.toString(), "--out", movie().toString(), *common)
+        assertEquals(1, videoCode, videoText)
+        assertTrue("ffmpeg" in videoText && "--save photos" in videoText, videoText)
+        assertFalse(Files.exists(movie()))
+    }
+
+    @Test fun theFlagsMustFitTheChoice() {
+        val folder = source.toString()
+        for ((args, mention) in listOf(
+            listOf("--save", "photos") to "--photos-dir",
+            listOf("--save", "both", "--out", movie().toString()) to "--photos-dir",
+            listOf("--save", "both", "--photos-dir", photosDir().toString()) to "--out",
+            listOf("--save", "video") to "--out",
+            listOf("--out", movie().toString(), "--photos-dir", photosDir().toString()) to "--photos-dir",
+            listOf("--save", "photos", "--photos-dir", photosDir().toString(), "--out", movie().toString()) to "--out",
+            listOf("--save", "photos", "--photos-dir", photosDir().toString(), "--width", "1920") to "--width",
+            listOf("--save", "everything", "--out", movie().toString()) to "--save",
+        )) {
+            val (code, text) = cli(folder, *args.toTypedArray())
+            assertEquals(2, code, "$args: $text")
+            assertTrue(mention in text, "$args: $text")
+        }
+        assertEquals(0, renders.get())
+        assertEquals(emptyList(), leftovers())
+    }
+
+    @Test fun anExistingOrInsideOrLinkedPhotoFolderIsRefusedAndNothingIsTouched() {
+        val before = snapshot()
+        Files.createDirectory(photosDir())
+        Files.writeString(photosDir().resolve("mine.txt"), "mine")
+        val (existing, existingText) = cli(source.toString(), "--save", "photos", "--photos-dir", photosDir().toString(), *common)
+        assertEquals(2, existing, existingText)
+        assertTrue("already exists" in existingText, existingText)
+        assertEquals(listOf("mine.txt"), photoNames(photosDir()))
+        val (inside, insideText) = cli(source.toString(), "--save", "both", "--out", movie().toString(), "--photos-dir", source.resolve("shots").toString(), *common)
+        assertEquals(2, inside, insideText)
+        assertTrue("inside the source folder" in insideText, insideText)
+        val link = root.resolve("link")
+        val linked = try { Files.createSymbolicLink(link, source); true } catch (_: Exception) { false }
+        if (linked) {
+            val (code, text) = cli(source.toString(), "--save", "photos", "--photos-dir", link.resolve("shots").toString(), *common)
+            assertEquals(2, code, text)
+            assertTrue("inside the source folder" in text, text)
+        }
+        assertEquals(0, renders.get())
+        assertFalse(Files.exists(movie()))
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun aFailedFrameMakesAnIncompletePhotoSetThatKeepsItsTemporaryName() {
+        faults[3] = FakeEngine.Fault.FAIL_ALWAYS
+        val before = snapshot()
+        val (code, text) = cli(source.toString(), "--save", "photos", "--photos-dir", photosDir().toString(), *common)
+        assertEquals(3, code, text)
+        assertTrue("photo set is incomplete" in text && "shots.unfinished" in text, text)
+        assertFalse(Files.exists(photosDir()))
+        assertEquals((1..6).filter { it != 3 }.map { "shots_0000$it.tif" }, photoNames(outFolder.resolve("shots.unfinished")))
+        assertEquals(before, snapshot())
+    }
+
+    @Test fun theHelpDescribesTheSaveChoice() {
+        val (_, text) = cli("--help")
+        assertTrue("--save" in text && "--photos-dir" in text, text)
+    }
 }

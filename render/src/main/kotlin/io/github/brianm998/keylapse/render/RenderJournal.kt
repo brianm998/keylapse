@@ -35,11 +35,14 @@ data class RenderFingerprint(
         else if (version != old.version) add("the $engine version changed from ${old.version} to $version")
         if (settings != old.settings) add("the settings (keyframes or resolved values) are different")
         if (sources != old.sources) add("the source files or the chosen frames are different")
-        if (export != old.export) add("the export settings (format, width, frame rate, bit depth, chunk size or output) are different")
+        if (export != old.export) add("the export settings (what is saved, format, width, frame rate, bit depth, chunk size, output or photo folder) are different")
     }
 }
 
-/** One finished chunk. [file] is null when no frame of the chunk survived. */
+/** One developed photo kept in the photo folder, with what it must still be when a stopped export continues. */
+data class JournalPhoto(val name: String, val bytes: Long, val sha256: String)
+
+/** One finished chunk. [file] is null when no frame of the chunk survived or no video is made. [photos] are its kept photos. */
 data class JournalChunk(
     val number: Int,
     val frames: Int,
@@ -47,6 +50,7 @@ data class JournalChunk(
     val sha256: String,
     val file: String?,
     val missing: List<MissingFrame>,
+    val photos: List<JournalPhoto> = emptyList(),
 )
 
 /**
@@ -76,6 +80,7 @@ data class RenderJournal(
             for (c in chunks) {
                 appendLine(line("done", c.number.toString(), c.frames.toString(), c.bytes.toString(), c.sha256, c.file ?: "-"))
                 for (m in c.missing) appendLine(line("missing", c.number.toString(), m.index.toString(), m.source.toString(), m.reason))
+                for (p in c.photos) appendLine(line("photo", c.number.toString(), p.name, p.bytes.toString(), p.sha256))
             }
         }
         return body + "end\t" + sha256(body.toByteArray(StandardCharsets.UTF_8)) + "\n"
@@ -148,6 +153,11 @@ data class RenderJournal(
                         val last = chunks.lastOrNull()
                         if (last == null || last.number != f[1].toInt()) return Read.Damaged("a missing frame has no chunk")
                         chunks[chunks.lastIndex] = last.copy(missing = last.missing + MissingFrame(f[2].toInt(), Path.of(f[3]), f[4]))
+                    }
+                    "photo" -> {
+                        val last = chunks.lastOrNull()
+                        if (last == null || last.number != f[1].toInt()) return Read.Damaged("a photo has no chunk")
+                        chunks[chunks.lastIndex] = last.copy(photos = last.photos + JournalPhoto(f[2], f[3].toLong(), f[4]))
                     }
                 }
             }

@@ -8,7 +8,6 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.options.required
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -16,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 
-/** `keylapse render <folder> --out <file.mov> ...`: the command line of the whole pipeline. */
+/** `keylapse render <folder> --out <file.mov> ...` (or `--save photos --photos-dir <new folder>`): the command line of the whole pipeline. */
 class RenderCommand(
     private val wiring: () -> Wiring = ::realWiring,
     private val print: (String) -> Unit = ::println,
@@ -31,7 +30,17 @@ class RenderCommand(
     """.trimIndent()
 
     private val folder by argument(help = "Folder with the raw files. It is only read, never changed.")
-    private val out by option("--out", help = "The .mov file to write. It must not exist and must be outside the source folder.").required()
+    private val out by option("--out", help = "The .mov file to write. It must not exist and must be outside the source folder. Required when a video is saved.")
+    private val save by option(
+        "--save",
+        help = "What to keep: video (default), photos (the developed photos only; needs no FFmpeg) or both. " +
+            "Photos are full size, in the --photo-format, in the new folder given by --photos-dir.",
+    ).default("video")
+    private val photosDir by option(
+        "--photos-dir",
+        help = "A NEW folder for the developed photos, named <folder>_00001.tif and so on by frame number. It must not exist and must be outside the source folder. " +
+            "It is built under a temporary name beside it and renamed when the export is complete. Required with --save photos or both.",
+    )
     private val format by option("--format", help = "The VIDEO codec: prores-422-hq (default), prores-4444 or hevc (requires 10-bit libx265). The format of the developed photos is --photo-format.").default("prores-422-hq")
     private val photoFormat by option(
         "--photo-format",
@@ -61,7 +70,7 @@ class RenderCommand(
             RenderRequest.parse(
                 folder, out, frames, fps, keyframe, workDir, engine, restart,
                 deflicker = deflicker, window = window, area = area, tolerance = tolerance,
-                format = format, width = width, photoFormat = photoFormat,
+                format = format, width = width, photoFormat = photoFormat, save = save, photosDir = photosDir,
             )
         } catch (e: InputError) {
             printError("Error: ${e.message}")

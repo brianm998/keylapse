@@ -36,7 +36,7 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                 if (r.continued) Note("Continuing an earlier export from its last finished chunk.")
                 r.note?.let { Note(it) }
                 if (r.failed.isNotEmpty()) {
-                    Note("${r.failed.size} frames failed so far. The video will be announced as incomplete.", bright = true)
+                    Note("${r.failed.size} frames failed so far. The result will be announced as incomplete.", bright = true)
                     FrameList(r.failed)
                 }
                 Note("You can close this window and keep looking around the sequence. Edits you make now do not change this export.")
@@ -47,8 +47,16 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                 }
             }
             is ExportRun.Finished -> {
-                Label("The video is ready", dim = false)
-                Note("${r.frames} frames: ${r.file}")
+                Label(
+                    when {
+                        r.file != null && r.photos != null -> "The video and the photos are ready"
+                        r.photos != null -> "The photos are ready"
+                        else -> "The video is ready"
+                    },
+                    dim = false,
+                )
+                r.file?.let { Note("${r.frames} frames: $it") }
+                r.photos?.let { Note("${r.frames} photos: $it") }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Done") { controller.dismissResult(); controller.close() }
                 }
@@ -56,8 +64,10 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
             is ExportRun.Incomplete -> {
                 Label("INCOMPLETE: ${r.missing.size} of ${r.total} frames are missing", dim = false)
                 Note(
-                    "This is not a finished video, and nothing was saved to the place you chose. " +
-                        (r.file?.let { "The video without these frames is kept at $it until the next export." } ?: "No frame could be made, so there is no video."),
+                    "This is not a finished result, and nothing was saved to the place you chose. " +
+                        (r.file?.let { "The video without these frames is kept at $it until the next export. " } ?: "") +
+                        (r.photos?.let { "The photo set is incomplete: the file names keep the frame numbers, so there are gaps. It keeps the temporary name $it and was not renamed. " } ?: "") +
+                        (if (r.file == null && r.photos == null) "No frame could be made, so there is nothing to keep." else ""),
                     bright = true,
                 )
                 FrameList(r.missing)
