@@ -341,4 +341,149 @@ class FinalRenderTest {
         job.cancelAndJoin()
         assertFalse(Files.exists(output))
     }
+
+    // ---- saving the photos ----
+
+    private val photos = Files.createDirectories(root.resolve("out")).resolve("shots")
+    private val partial = photos.resolveSibling("shots.unfinished")
+
+    private fun renderSaving(
+        count: Int,
+        save: SaveMode,
+        format: PhotoFormat = PhotoFormat.TIFF16,
+        photosDir: Path? = photos,
+        video: Path? = output,
+        codec: RenderEncoder = encoder,
+        journal: Path? = null,
+    ): Flow<RenderEvent> {
+        val jobs = (1..count).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        return FinalRender(::engine, codec, DiskSpace { free }, format = format, save = save)
+            .render(ChunkPlan(jobs, 40, 30), FrameRate(24), video?.takeIf { save.video }, journal, false, photosDir?.takeIf { save.photos })
+    }
+
+    private fun names(folder: Path) = Files.list(folder).use { s -> s.map { it.fileName.toString() }.sorted().toList() }
+
+    @Test fun eachSaveChoiceWorksInEveryPhotoFormat() = runBlocking {
+        for (format in PhotoFormat.entries) for (save in SaveMode.entries) {
+            val label = "$format $save"
+            val video = root.resolve("movie-$format-$save.mov")
+            val dir = root.resolve("out").resolve("shots-$format-$save")
+            sequences.clear()
+            val events = renderSaving(3, save, format, dir, video).toList()
+            val done = assertIs<RenderEvent.Complete>(events.last(), label)
+            assertEquals(if (save.video) video else null, done.file, label)
+            assertEquals(if (save.photos) dir else null, done.photos, label)
+            assertEquals(save.video, Files.exists(video), label)
+            assertEquals(save.photos, Files.exists(dir), label)
+            assertFalse(Files.exists(dir.resolveSibling(dir.fileName.toString() + ".unfinished")), label)
+            if (save.photos) {
+                val extension = format.extension
+                assertEquals((1..3).map { "shots-${format}-${save}_0000$it.$extension" }, names(dir), label)
+                names(dir).forEach { assertIs<ProbeResult.Ok>(OutputProbe.probe(dir.resolve(it)), label) }
+            }
+            // Without a video nothing is encoded; with one the working photos are gone or moved on.
+            assertEquals(save.video, sequences.isNotEmpty(), label)
+            assertTrue(sequences.flatMap { it.all }.none { Files.exists(it) }, label)
+        }
+        assertEquals(0L, Files.list(source).use { it.count() })
+    }
+
+    @Test fun photosAloneNeedNoFfmpegNoCodecAndNoVideoSettings() = runBlocking {
+        val none = object : RenderEncoder {
+            override suspend fun hevcUnavailableReason(): String = fail("asked about HEVC")
+            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome = fail("encoded")
+            override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome = fail("joined")
+        }
+        val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val events = FinalRender(::engine, none, DiskSpace { free }, export = ExportSettings(VideoProfile.HEVC, 64), save = SaveMode.PHOTOS)
+            .render(ChunkPlan(jobs, 40, 30), FrameRate(24), null, photosDir = photos).toList()
+        assertEquals(RenderEvent.Complete(null, photos), events.last())
+        assertEquals(listOf(25, 25, 1), events.filterIsInstance<RenderEvent.PhotosReady>().map { it.frames })
+        assertEquals(51, names(photos).size)
+        assertEquals("shots_00051.tif", names(photos).last())
+    }
+
+    @Test fun anExistingPhotoFolderIsRefusedAndKeptAsItWas() = runBlocking {
+        Files.createDirectories(photos)
+        Files.writeString(photos.resolve("shots_00001.tif"), "mine")
+        val failed = assertIs<RenderEvent.Failed>(renderSaving(2, SaveMode.PHOTOS).last())
+        assertTrue("Cannot replace" in failed.reason, failed.reason)
+        assertEquals("mine", Files.readString(photos.resolve("shots_00001.tif")))
+        assertEquals(listOf("shots_00001.tif"), names(photos))
+        assertTrue(calls.isEmpty())
+        assertIs<RenderEvent.Failed>(renderSaving(2, SaveMode.BOTH).last())
+        assertFalse(Files.exists(output))
+        // An unfinished folder of the same name is not replaced either when nothing can vouch for it.
+        Files.delete(photos.resolve("shots_00001.tif")); Files.delete(photos)
+        Files.createDirectories(partial)
+        assertTrue("in the way" in assertIs<RenderEvent.Failed>(renderSaving(2, SaveMode.PHOTOS).last()).reason)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun aPhotoFolderInsideTheSourceFolderIsRefusedAlsoThroughALink() = runBlocking {
+        val inside = source.resolve("shots")
+        assertTrue("outside the source folder" in assertIs<RenderEvent.Failed>(renderSaving(2, SaveMode.PHOTOS, photosDir = inside).last()).reason)
+        val link = root.resolve("link")
+        val linked = try {
+            Files.createSymbolicLink(link, source)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (linked) {
+            val reason = assertIs<RenderEvent.Failed>(renderSaving(2, SaveMode.BOTH, photosDir = link.resolve("shots")).last()).reason
+            assertTrue("outside the source folder" in reason, reason)
+        }
+        assertEquals(0L, Files.list(source).use { it.count() })
+        assertFalse(Files.exists(output))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun aFailedFrameLeavesAGapAndTheSetKeepsItsTemporaryName() = runBlocking {
+        faults = mapOf(2 to FakeEngine.Fault.FAIL_ALWAYS)
+        val photosOnly = assertIs<RenderEvent.Incomplete>(renderSaving(3, SaveMode.PHOTOS).last())
+        assertEquals(listOf(2), photosOnly.missing.map { it.index })
+        assertEquals(partial, photosOnly.photos)
+        assertNull(photosOnly.file)
+        assertEquals(listOf("shots_00001.tif", "shots_00003.tif"), names(partial))
+        assertFalse(Files.exists(photos))
+        // The video of a render that keeps both is partial too, and nothing is published.
+        Files.delete(partial.resolve("shots_00001.tif")); Files.delete(partial.resolve("shots_00003.tif")); Files.delete(partial)
+        val both = assertIs<RenderEvent.Incomplete>(renderSaving(3, SaveMode.BOTH).last())
+        assertNotNull(both.file)
+        assertEquals(partial, both.photos)
+        assertEquals(listOf("shots_00001.tif", "shots_00003.tif"), names(partial))
+        assertFalse(Files.exists(photos))
+        assertFalse(Files.exists(output))
+    }
+
+    @Test fun tooLittleSpaceForThePhotosRefusesBeforeAnyRendering() = runBlocking {
+        val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val plan = ChunkPlan(jobs, 40, 30)
+        for (save in listOf(SaveMode.PHOTOS, SaveMode.BOTH)) {
+            val need = DiskSpace.requiredBytes(plan, ExportSettings(), PhotoFormat.TIFF16, save) + DiskSpace.photoBytes(plan, PhotoFormat.TIFF16)
+            assertEquals(40L * 30 * 51 * 6, DiskSpace.photoBytes(plan, PhotoFormat.TIFF16))
+            free = need - 1
+            val failed = assertIs<RenderEvent.Failed>(renderSaving(51, save).last())
+            assertTrue("need $need bytes" in failed.reason && "photos" in failed.reason, failed.reason)
+            assertTrue(calls.isEmpty())
+            assertFalse(Files.exists(partial))
+            free = need
+            assertIs<RenderEvent.Complete>(renderSaving(51, save, photosDir = root.resolve("out").resolve("ok-$save"), video = root.resolve("ok-$save.mov")).last())
+        }
+    }
+
+    @Test fun aCopyToAnotherVolumeIsCheckedAndNeverReplacesAFile() {
+        val from = root.resolve("work.tif").also { Files.write(it, ByteArray(5000) { i -> (i % 251).toByte() }) }
+        val dir = Files.createDirectories(root.resolve("elsewhere"))
+        val placed = PhotoFiles.place(from, dir.resolve("a_00001.tif"), sameVolume = false)
+        assertFalse(Files.exists(from))
+        assertEquals(5000L, placed.bytes)
+        assertEquals(RenderJournal.sha256(dir.resolve("a_00001.tif")), placed.sha256)
+        val second = root.resolve("work2.tif").also { Files.writeString(it, "new") }
+        assertFailsWith<java.nio.file.FileAlreadyExistsException> { PhotoFiles.place(second, dir.resolve("a_00001.tif"), sameVolume = false) }
+        assertFailsWith<java.nio.file.FileAlreadyExistsException> { PhotoFiles.place(second, dir.resolve("a_00001.tif"), sameVolume = true) }
+        assertTrue(Files.exists(second))
+        assertEquals(5000L, Files.size(dir.resolve("a_00001.tif")))
+    }
 }

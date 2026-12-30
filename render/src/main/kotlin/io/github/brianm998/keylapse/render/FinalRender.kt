@@ -26,6 +26,8 @@ class FinalRender(
     /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
     private val format: PhotoFormat = PhotoFormat.TIFF16,
     private val export: ExportSettings = ExportSettings(),
+    /** What is kept: the video, the photos or both. Photos alone use neither the encoder nor the video settings. */
+    private val save: SaveMode = SaveMode.VIDEO,
 ) {
     private val sourceFormats = when (format) {
         PhotoFormat.TIFF16 -> SourceFormats.TIFF16
@@ -37,26 +39,53 @@ class FinalRender(
      * With a [journalDirectory] the render keeps a journal and a lock there and, started again with the same inputs,
      * verifies the finished segments and continues after them. [restart] discards what is there first.
      * Without one, the run directory is a fresh temporary one and nothing is resumable.
+     *
+     * [output] is the video, needed when a video is saved. [photosDir] is the new folder for the photos, needed when
+     * photos are saved. It is built under a temporary name beside it and renamed when the export is complete.
      */
     fun render(
         plan: ChunkPlan,
         rate: FrameRate,
-        output: Path,
+        output: Path?,
         journalDirectory: Path? = null,
         restart: Boolean = false,
+        photosDir: Path? = null,
     ): Flow<RenderEvent> = flow {
-        val parent = output.toAbsolutePath().parent.toRealPath()
-        val target = parent.resolve(output.fileName)
+        require(!save.video || output != null) { "Choose where to save the video." }
+        require(!save.photos || photosDir != null) { "Choose a new folder for the photos." }
+        val parent = if (save.video) output!!.toAbsolutePath().parent.toRealPath() else null
+        val target = if (save.video) parent!!.resolve(output!!.fileName) else null
+        val photoParent = if (save.photos) photosDir!!.toAbsolutePath().parent.toRealPath() else null
+        val photoTarget = if (save.photos) photoParent!!.resolve(photosDir!!.fileName) else null
+        val photoName = photoTarget?.fileName?.toString()
+        val photoPartial = photoTarget?.resolveSibling(photoName + PARTIAL)
         for (source in plan.jobs.map { it.source.toAbsolutePath().parent }.distinct()) {
-            require(!parent.startsWith(source.toRealPath())) { "Choose an output outside the source folder: $source" }
+            val real = source.toRealPath()
+            if (parent != null) require(!parent.startsWith(real)) { "Choose an output outside the source folder: $source" }
+            if (photoParent != null) require(!photoParent.startsWith(real)) { "Choose a photo folder outside the source folder: $source" }
         }
-        require(Files.notExists(target, NOFOLLOW_LINKS)) { "Cannot replace $target" }
-        if (export.hevc) encoder.hevcUnavailableReason()?.let { error(it) }
-        val required = DiskSpace.requiredBytes(plan, export, format)
+        if (target != null) require(Files.notExists(target, NOFOLLOW_LINKS)) { "Cannot replace $target" }
+        if (photoTarget != null) require(Files.notExists(photoTarget, NOFOLLOW_LINKS)) { "Cannot replace $photoTarget" }
+        if (save.video && export.hevc) encoder.hevcUnavailableReason()?.let { error(it) }
+        val required = DiskSpace.requiredBytes(plan, export, format, save)
+        val photoNeed = if (save.photos) DiskSpace.photoBytes(plan, format) else 0L
         val run = journalDirectory?.also { Files.createDirectories(it) }?.toRealPath()
-        val free = disk.availableBytes(run ?: parent)
-        require(free >= required) {
-            "Insufficient disk space in ${run ?: parent}: need $required bytes for one chunk of finals, segments and movie, $free available"
+        val workSpot = run ?: parent ?: photoParent!!
+        val free = disk.availableBytes(workSpot)
+        val shared = photoParent != null && PhotoFiles.sameVolume(workSpot, photoParent)
+        val needHere = if (shared) Math.addExact(required, photoNeed) else required
+        require(free >= needHere) {
+            "Insufficient disk space in $workSpot: need $needHere bytes for one chunk of finals" +
+                (if (save.video) ", segments and movie" else "") + (if (shared) " and for the photos" else "") + ", $free available"
+        }
+        if (photoParent != null && !shared) {
+            val room = disk.availableBytes(photoParent)
+            require(room >= photoNeed) { "Insufficient disk space in $photoParent: need $photoNeed bytes for the photos, $room available" }
+        }
+        if (photoPartial != null && Files.exists(photoPartial, NOFOLLOW_LINKS)) {
+            require(run != null && Files.isDirectory(photoPartial, NOFOLLOW_LINKS)) {
+                "An unfinished photo folder is in the way and is not replaced: $photoPartial"
+            }
         }
 
         val lock = run?.let { RunLock.tryAcquire(it.resolve(RunLock.FILE)) }
@@ -65,13 +94,13 @@ class FinalRender(
             return@flow
         }
         try {
-            val directory = run ?: Files.createTempDirectory(parent, ".keylapse-")
+            val directory = run ?: Files.createTempDirectory(parent ?: photoParent!!, ".keylapse-")
             val rawOutput = directory.resolve("engine")
             if (Files.exists(rawOutput, NOFOLLOW_LINKS)) deleteTree(rawOutput)
             Files.createDirectory(rawOutput)
             val engine = engineFor(rawOutput)
 
-            val fingerprint = if (run != null) fingerprint(engine, plan, rate, target) else null
+            val fingerprint = if (run != null) fingerprint(engine, plan, rate, target, photoTarget) else null
             val masterFile = directory.resolve("master.mov")
             var masterHash: String? = null
             var done = emptyList<JournalChunk>()
@@ -89,11 +118,11 @@ class FinalRender(
                             emit(RenderEvent.ResumeRefused(differences))
                             return@flow
                         }
-                        val verified = verifiedPrefix(run, found.journal)
+                        val verified = verifiedPrefix(run, found.journal, photoPartial)
                         if (verified.size < found.journal.chunks.size) {
-                            emit(RenderEvent.Restarting("Segment ${verified.size + 1} of the earlier render is missing or changed, so it continues from there."))
+                            emit(RenderEvent.Restarting("Segment ${verified.size + 1} of the earlier render (or its photos) is missing or changed, so it continues from there."))
                         }
-                        if (export.hevc && verified.size == plan.chunks.size) {
+                        if (save.video && export.hevc && verified.size == plan.chunks.size) {
                             masterHash = found.journal.masterHash?.takeIf {
                                 Files.isRegularFile(masterFile, NOFOLLOW_LINKS) && RenderJournal.sha256(masterFile) == it
                             }
@@ -106,9 +135,10 @@ class FinalRender(
                 val keep = done.mapNotNull { it.file }.toMutableSet()
                 if (masterHash != null) keep += masterFile.fileName.toString()
                 clean(run, keep)
+                if (photoPartial != null) cleanPhotos(photoPartial, photoName!!, done.flatMap { it.photos }.map { it.name }.toSet())
             }
 
-            emit(RenderEvent.Started(directory, plan.jobs.size, required))
+            emit(RenderEvent.Started(directory, plan.jobs.size, Math.addExact(required, photoNeed)))
             val missing = mutableListOf<MissingFrame>()
             val segments = mutableListOf<Segment>()
             if (done.isNotEmpty()) {
@@ -119,9 +149,12 @@ class FinalRender(
                     if (c.file != null) {
                         segments.add(Segment(directory.resolve(c.file), c.frames))
                         emit(RenderEvent.SegmentReady(directory.resolve(c.file), c.frames))
+                    } else if (!save.video && c.frames > 0) {
+                        emit(RenderEvent.PhotosReady(c.frames))
                     }
                 }
             }
+            var survivors = done.sumOf { it.frames }
             val record = done.toMutableList()
             fun journal() {
                 if (run != null && fingerprint != null) {
@@ -139,6 +172,7 @@ class FinalRender(
                 val batch = attempt(engine, jobs)
                 val numbering = ImageSequence(images, "f%03d.${format.extension}", 0, jobs.size)
                 var accepted = 0
+                val kept = mutableListOf<Pair<Int, Path>>()
                 val chunkMissing = mutableListOf<MissingFrame>()
                 for (job in jobs) {
                     currentCoroutineContext().ensureActive()
@@ -157,7 +191,9 @@ class FinalRender(
                         }
                         is Valid -> {
                             if (reference == null) reference = frame.info
-                            Files.move(frame.file, numbering.file(accepted++))
+                            val numbered = numbering.file(accepted++)
+                            Files.move(frame.file, numbered)
+                            kept += job.index to numbered
                         }
                     }
                 }
@@ -168,48 +204,78 @@ class FinalRender(
                     continue
                 }
                 val sequence = numbering.copy(count = accepted)
-                val file = directory.resolve("$name.mov")
-                val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
-                verify(encoder.encode(sequence, expected, file, sourceFormats), file, expected)
+                var file: Path? = null
+                if (save.video) {
+                    val videoFile = directory.resolve("$name.mov")
+                    val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
+                    verify(encoder.encode(sequence, expected, videoFile, sourceFormats), videoFile, expected)
+                    file = videoFile
+                }
                 currentCoroutineContext().ensureActive()
-                sequence.all.forEach(Files::delete)
+                val photos = mutableListOf<JournalPhoto>()
+                if (photoPartial != null) {
+                    // Every frame passed its checks and, with a video, the segment is verified: now the photos are kept.
+                    Files.createDirectories(photoPartial)
+                    val same = PhotoFiles.sameVolume(images, photoPartial)
+                    for ((frameNumber, numbered) in kept) {
+                        currentCoroutineContext().ensureActive()
+                        photos += PhotoFiles.place(numbered, photoPartial.resolve(PhotoFiles.fileName(photoName!!, frameNumber, format.extension)), same)
+                    }
+                } else {
+                    sequence.all.forEach(Files::delete)
+                }
                 deleteTree(images)
-                segments.add(Segment(file, sequence.count))
+                survivors += sequence.count
+                if (file != null) segments.add(Segment(file, sequence.count))
                 if (run != null) {
-                    record.add(JournalChunk(number, sequence.count, Files.size(file), RenderJournal.sha256(file), file.fileName.toString(), chunkMissing))
+                    record.add(
+                        JournalChunk(
+                            number, sequence.count, file?.let { Files.size(it) } ?: 0, file?.let { RenderJournal.sha256(it) } ?: "",
+                            file?.fileName?.toString(), chunkMissing, photos,
+                        ),
+                    )
                     journal()
                 }
-                emit(RenderEvent.SegmentReady(file, sequence.count))
+                if (file != null) emit(RenderEvent.SegmentReady(file, sequence.count)) else emit(RenderEvent.PhotosReady(sequence.count))
             }
 
-            if (segments.isEmpty()) {
+            if (survivors == 0) {
                 emit(RenderEvent.Incomplete(null, missing))
                 return@flow
             }
-            val movie = directory.resolve(if (missing.isEmpty()) "joined.mov" else "incomplete.mov")
-            val master = if (export.hevc) masterFile else movie
-            val frames = segments.sumOf { it.frames }
-            val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, frames) }
-            if (masterHash == null) {
-                verify(encoder.join(segments, expected, master), master, expected)
-                if (export.hevc && run != null) {
-                    masterHash = RenderJournal.sha256(master)
-                    journal()
+            var movie: Path? = null
+            if (save.video) {
+                val joined = directory.resolve(if (missing.isEmpty()) "joined.mov" else "incomplete.mov")
+                val master = if (export.hevc) masterFile else joined
+                val frames = segments.sumOf { it.frames }
+                val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, frames) }
+                if (masterHash == null) {
+                    verify(encoder.join(segments, expected, master), master, expected)
+                    if (export.hevc && run != null) {
+                        masterHash = RenderJournal.sha256(master)
+                        journal()
+                    }
                 }
-            }
-            if (export.hevc) {
-                currentCoroutineContext().ensureActive()
-                val delivery = export.output(expected.width, expected.height, rate, frames)
-                verify(encoder.transcode(master, delivery, movie), movie, delivery)
-                Files.delete(master)
+                if (export.hevc) {
+                    currentCoroutineContext().ensureActive()
+                    val delivery = export.output(expected.width, expected.height, rate, frames)
+                    verify(encoder.transcode(master, delivery, joined), joined, delivery)
+                    Files.delete(master)
+                }
+                movie = joined
             }
             currentCoroutineContext().ensureActive()
             if (missing.isEmpty()) {
-                if (run != null) RenderJournal.moveAtomically(movie, target) else Files.move(movie, target)
+                if (photoTarget != null) require(Files.notExists(photoTarget, NOFOLLOW_LINKS)) { "Cannot replace $photoTarget" }
+                if (movie != null && target != null) {
+                    if (run != null) RenderJournal.moveAtomically(movie, target) else Files.move(movie, target)
+                }
+                // A plain move never replaces: it fails if the folder appeared meanwhile.
+                if (photoTarget != null) Files.move(photoPartial!!, photoTarget)
                 if (run != null) Files.deleteIfExists(run.resolve(RenderJournal.FILE))
-                emit(RenderEvent.Complete(output))
+                emit(RenderEvent.Complete(if (save.video) output else null, photoTarget))
             } else {
-                emit(RenderEvent.Incomplete(movie, missing))
+                emit(RenderEvent.Incomplete(movie, missing, photoPartial?.takeIf { Files.isDirectory(it, NOFOLLOW_LINKS) }))
             }
         } finally {
             lock?.close()
@@ -219,7 +285,7 @@ class FinalRender(
         emit(RenderEvent.Failed(error.message ?: error.javaClass.simpleName))
     }
 
-    private suspend fun fingerprint(engine: RawEngine, plan: ChunkPlan, rate: FrameRate, target: Path): RenderFingerprint {
+    private suspend fun fingerprint(engine: RawEngine, plan: ChunkPlan, rate: FrameRate, target: Path?, photoTarget: Path?): RenderFingerprint {
         val version = lockedVersion ?: when (val d = engine.detect()) {
             is Detection.Installed -> d.version
             Detection.NotInstalled -> "not installed"
@@ -239,16 +305,24 @@ class FinalRender(
             }
             sources.append('\n')
         }
-        val exportText = "rate=${rate.numerator}/${rate.denominator} bits=${if (format == PhotoFormat.JPEG) "jpeg" else format.bitsPerSample} profile=${export.profile} " +
-            (export.width?.let { "width=$it " } ?: "") +
-            (if (export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
-            "chunk=${plan.chunkSize} output=$target"
+        // A video-only render keeps the text it always had, so journals from before photos could be saved still continue.
+        val exportText = (if (save.video) "rate=${rate.numerator}/${rate.denominator} " else "") +
+            "bits=${if (format == PhotoFormat.JPEG) "jpeg" else format.bitsPerSample} " +
+            (if (save.video) "profile=${export.profile} " else "") +
+            (if (save.video) export.width?.let { "width=$it " } ?: "" else "") +
+            (if (save.video && export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
+            "chunk=${plan.chunkSize}" +
+            (if (save.video) " output=$target" else "") +
+            (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "")
         fun h(text: CharSequence) = RenderJournal.sha256(text.toString().toByteArray(Charsets.UTF_8))
         return RenderFingerprint(engine.id, version, h(settings), h(sources), h(exportText))
     }
 
-    /** The journal's chunks, in order, up to the first whose segment is missing, changed or not the recorded size. */
-    private fun verifiedPrefix(run: Path, journal: RenderJournal): List<JournalChunk> {
+    /**
+     * The journal's chunks, in order, up to the first whose segment or photos are missing, changed or not the recorded
+     * size. A photo counts only if it is in the unfinished photo folder with the recorded size and checksum.
+     */
+    private fun verifiedPrefix(run: Path, journal: RenderJournal, photoFolder: Path?): List<JournalChunk> {
         val good = mutableListOf<JournalChunk>()
         for (c in journal.chunks) {
             if (c.file != null) {
@@ -257,9 +331,27 @@ class FinalRender(
                     Files.size(file) == c.bytes && RenderJournal.sha256(file) == c.sha256
                 if (!ok) break
             }
+            if (photoFolder != null && c.frames > 0) {
+                val ok = c.photos.size == c.frames && c.photos.all { p ->
+                    val file = photoFolder.resolve(p.name)
+                    p.name == file.fileName.toString() && Files.isRegularFile(file, NOFOLLOW_LINKS) &&
+                        Files.size(file) == p.bytes && RenderJournal.sha256(file) == p.sha256
+                }
+                if (!ok) break
+            }
             good.add(c)
         }
         return good
+    }
+
+    /** Removes the photos this render made that its journal does not vouch for: leftovers of a chunk that was not finished. */
+    private fun cleanPhotos(folder: Path, name: String, keep: Set<String>) {
+        if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) return
+        val ours = PhotoFiles.pattern(name, format.extension)
+        Files.newDirectoryStream(folder).use { it.toList() }.forEach {
+            val fileName = it.fileName.toString()
+            if (fileName !in keep && ours.matches(fileName) && Files.isRegularFile(it, NOFOLLOW_LINKS)) Files.delete(it)
+        }
     }
 
     /** Removes everything in the run directory except the lock, the journal and verified videos. */
@@ -347,5 +439,10 @@ class FinalRender(
             return Rejected("Size ${info.width}x${info.height}, expected ${reference.width}x${reference.height}")
         }
         return Valid(real, info)
+    }
+
+    private companion object {
+        /** The photo folder is built under this name beside its target, and renamed when the export is complete. */
+        const val PARTIAL = ".unfinished"
     }
 }

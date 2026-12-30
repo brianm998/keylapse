@@ -100,9 +100,12 @@ class RenderRunner(
 
     private suspend fun execute(request: RenderRequest, onRunDirectory: (Path) -> Unit): Int {
         val source = checkFolder(request.folder)
-        val target = checkOutput(request.out, source)
+        val save = request.save
+        val target = request.out?.takeIf { save.video }?.let { checkOutput(it, source) }
+        val photosTarget = request.photosDir?.takeIf { save.photos }?.let { checkPhotosDir(it, source) }
         val wiring = wiring()
-        if (request.export.hevc) wiring.encoder.hevcUnavailableReason()?.let { throw WiringException(it) }
+        (wiring.encoder as? MissingEncoder)?.takeIf { save.video }?.let { throw WiringException(it.reason) }
+        if (save.video && request.export.hevc) wiring.encoder.hevcUnavailableReason()?.let { throw WiringException(it) }
         val work = try {
             WorkingFolder.create(request.workBase ?: wiring.defaultWorkBase, "render", source)
         } catch (e: WorkingFolderException) {
@@ -231,9 +234,9 @@ class RenderRunner(
         var completed = false
         val finalRender = FinalRender(
             selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version,
-            format = format, export = request.export,
+            format = format, export = request.export, save = save,
         )
-        finalRender.render(chunks, request.rate, target, journalDirectory, request.restart).flowOn(Dispatchers.IO).collect { event ->
+        finalRender.render(chunks, request.rate, target, journalDirectory, request.restart, photosTarget).flowOn(Dispatchers.IO).collect { event ->
             when (event) {
                 is RenderEvent.Started -> {
                     out("Final render budget: ${event.requiredBytes} bytes, ${chunks.chunkSize} frames per chunk")
@@ -259,13 +262,34 @@ class RenderRunner(
                     done += event.frames
                     out(progress(done, jobs.size, nanoTime() - started))
                 }
+                is RenderEvent.PhotosReady -> {
+                    done += event.frames
+                    out(progress(done, jobs.size, nanoTime() - started))
+                }
                 is RenderEvent.Complete -> {
-                    if (!Files.isRegularFile(event.file, NOFOLLOW_LINKS) || Files.size(event.file) == 0L) {
-                        err("Error: the render reported success but ${event.file} is missing or empty.")
-                        exit = EXIT_FAILED
-                    } else {
-                        out("Wrote ${event.file} (${jobs.size} frames, ${Files.size(event.file)} bytes)")
+                    var ok = true
+                    event.file?.let { video ->
+                        if (!Files.isRegularFile(video, NOFOLLOW_LINKS) || Files.size(video) == 0L) {
+                            err("Error: the render reported success but $video is missing or empty.")
+                            ok = false
+                        } else {
+                            out("Wrote $video (${jobs.size} frames, ${Files.size(video)} bytes)")
+                        }
                     }
+                    event.photos?.let { folder ->
+                        val count = if (Files.isDirectory(folder, NOFOLLOW_LINKS)) {
+                            Files.newDirectoryStream(folder).use { s -> s.count { Files.isRegularFile(it, NOFOLLOW_LINKS) && Files.size(it) > 0L } }
+                        } else {
+                            -1
+                        }
+                        if (count != jobs.size) {
+                            err("Error: the render reported success but $folder holds $count photos, not ${jobs.size}.")
+                            ok = false
+                        } else {
+                            out("Wrote $count photos to $folder")
+                        }
+                    }
+                    if (!ok) exit = EXIT_FAILED
                     completed = true
                 }
                 is RenderEvent.Incomplete -> {
@@ -275,8 +299,12 @@ class RenderRunner(
                     if (event.file != null) {
                         err("The video without them, which is not the finished result, is at ${event.file}")
                         err("Nothing was written to $target.")
-                    } else {
-                        err("No frame could be rendered, so there is no video.")
+                    } else if (event.photos == null) {
+                        err("No frame could be rendered, so there is nothing to save.")
+                    }
+                    event.photos?.let {
+                        err("The photo set is incomplete: the frames above are not in it (the file names keep the frame numbers, so there are gaps).")
+                        err("It keeps its temporary name, $it, and was not renamed to ${photosTarget ?: "the folder you chose"}.")
                     }
                 }
                 is RenderEvent.Failed -> {
@@ -288,7 +316,7 @@ class RenderRunner(
         }
         if (completed) runDirectory?.let { withContext(NonCancellable) { removeRunDirectory(it) } }
         if (exit == EXIT_OK && flagged.unreadable > 0) {
-            err("Incomplete: ${flagged.unreadable} raw files could not be read and are not in the video.")
+            err("Incomplete: ${flagged.unreadable} raw files could not be read and are not in the result.")
             exit = EXIT_INCOMPLETE
         }
         return exit
@@ -434,6 +462,20 @@ class RenderRunner(
             seconds >= 3600 -> "${seconds / 3600} h ${seconds % 3600 / 60} min"
             seconds >= 60 -> "${seconds / 60} min ${seconds % 60} s"
             else -> "$seconds s"
+        }
+
+        /** Refuses a photo folder that exists or is in the source folder (by real path), or has nowhere to go. */
+        fun checkPhotosDir(dir: Path, source: Path): Path {
+            val absolute = dir.toAbsolutePath()
+            val name = absolute.fileName?.toString() ?: throw InputError("--photos-dir needs a new folder name: $dir")
+            val parent = absolute.parent
+            if (parent == null || !Files.isDirectory(parent)) throw InputError("The folder for --photos-dir does not exist: $parent")
+            val realParent = parent.toRealPath()
+            if (realParent.startsWith(source)) {
+                throw InputError("--photos-dir $dir is inside the source folder $source. Keylapse never writes there; choose another folder.")
+            }
+            if (Files.exists(absolute, NOFOLLOW_LINKS)) throw InputError("--photos-dir already exists and is not replaced: $dir")
+            return realParent.resolve(name)
         }
 
         /** The source folder as a real path, or an error. */

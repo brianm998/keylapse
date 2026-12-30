@@ -148,7 +148,7 @@ class WorkflowTest {
             assertNotNull(again.resume()).join()
             val done = assertIs<ExportRun.Finished>(again.run.value)
             assertEquals((26..30).toList(), resumed)
-            val video = JobLog(rig.root.resolve("probe.log")).use { assertNotNull(Prober(probe).probe(done.file, true, it)) }
+            val video = JobLog(rig.root.resolve("probe.log")).use { assertNotNull(Prober(probe).probe(assertNotNull(done.file), true, it)) }
             assertEquals(30, video.decodedFrames)
             assertEquals(FrameRate(24), video.frameRate)
             val tiff = assertNotNull(native)

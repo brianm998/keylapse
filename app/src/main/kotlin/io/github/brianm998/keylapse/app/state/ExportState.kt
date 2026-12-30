@@ -15,8 +15,10 @@ import io.github.brianm998.keylapse.render.ChunkPlan
 import io.github.brianm998.keylapse.render.DiskSpace
 import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
+import io.github.brianm998.keylapse.render.PhotoFiles
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.verify.VerificationStore
@@ -56,6 +58,11 @@ data class ExportForm(
     val fileName: String = "",
     /** The photo format chosen; null means none was chosen, so the engine's default is used. */
     val photoFormat: PhotoFormat? = null,
+    /** What to keep: the video (default), the photos or both. */
+    val save: SaveMode = SaveMode.VIDEO,
+    /** The folder the new photo folder goes in, and the new folder's name. */
+    val photosFolder: String = "",
+    val photosName: String = "",
 )
 
 /** One of the photo formats in the dialog: the space one chunk needs, or why it cannot be chosen. */
@@ -64,6 +71,8 @@ data class FormatChoice(
     val title: String,
     /** Temporary working space for one chunk of photos plus the video copies; null when it cannot be worked out. */
     val spaceBytes: Long?,
+    /** All the photos of the export, kept in the photo folder; null when it cannot be worked out. */
+    val photoBytes: Long? = null,
     /** Why this format cannot be chosen with the engine in use; null when it can. */
     val unavailable: String?,
 ) {
@@ -91,6 +100,8 @@ data class ExportSummary(
     val formatNotice: String? = null,
     val technical: String = "",
     val destination: Path? = null,
+    /** The new folder the photos will be saved in, when they are saved. */
+    val photosDestination: Path? = null,
     val problems: List<String> = emptyList(),
 ) {
     val canStart: Boolean get() = problems.isEmpty()
@@ -114,10 +125,14 @@ sealed interface ExportRun {
         val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
     }
 
-    data class Finished(val file: Path, val frames: Int) : ExportRun
+    /** [file] is the video and [photos] the photo folder; each is null when it was not saved. */
+    data class Finished(val file: Path?, val frames: Int, val photos: Path? = null) : ExportRun
 
-    /** Some frames could not be made. Nothing was written to the destination. [file] is the partial video, if any. */
-    data class Incomplete(val file: Path?, val missing: List<MissingFrame>, val total: Int) : ExportRun
+    /**
+     * Some frames could not be made. Nothing was written to the destination. [file] is the partial video, if any;
+     * [photos] is the incomplete photo set, which keeps its temporary name.
+     */
+    data class Incomplete(val file: Path?, val missing: List<MissingFrame>, val total: Int, val photos: Path? = null) : ExportRun
 
     /** [canContinue]: finished chunks are kept. [canRestart]: the earlier work does not fit and can be discarded. */
     data class Failed(val reason: String, val canContinue: Boolean = false, val canRestart: Boolean = false) : ExportRun
@@ -191,6 +206,11 @@ class ExportController(
             f = f.copy(folder = (if (Files.isDirectory(movies)) movies else home).toString())
         }
         if (seq != null && f.fileName.isBlank()) f = f.copy(fileName = freeName(f.folder, baseName(seq.project)))
+        if (seq != null && f.photosFolder.isBlank()) {
+            val pictures = home.resolve("Pictures")
+            f = f.copy(photosFolder = (if (Files.isDirectory(pictures)) pictures else home).toString())
+        }
+        if (seq != null && f.photosName.isBlank()) f = f.copy(photosName = freePhotosName(f.photosFolder, baseName(seq.project)))
         if (!isRunning && _run.value !is ExportRun.Idle) _run.value = ExportRun.Idle
         // The project remembers the format; a form carried over from another project must not leak into this one.
         if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project))
@@ -234,6 +254,14 @@ class ExportController(
         return name
     }
 
+    private fun freePhotosName(folder: String, base: String): String {
+        val dir = runCatching { Path.of(folder) }.getOrNull()
+        var name = "$base photos"
+        var n = 2
+        while (dir != null && Files.exists(dir.resolve(name), NOFOLLOW_LINKS)) name = "$base photos $n".also { n++ }
+        return name
+    }
+
     private fun nativeSize(project: Project, frame: Int): VideoSize {
         val info = session.details.value?.infos?.get(project.frames.getOrNull(frame - 1)?.name)
         val w = info?.width
@@ -270,7 +298,9 @@ class ExportController(
         val frames = if (rangeOk) last - first + 1 else 0
         val native = nativeSize(project, if (rangeOk) first else 1)
         val settings = form.preset.settings(native.width, form.width)
-        val size = try {
+        // Photos are always full size, so the video size and its choices matter only when a video is saved.
+        val save = form.save
+        val size = if (!save.video) null else try {
             settings.outputSize(native.width, native.height)
         } catch (e: IllegalArgumentException) {
             problems += e.message ?: "That size is not possible."
@@ -334,7 +364,9 @@ class ExportController(
         if (source == null) {
             problems += "The source folder is not there, so the photos cannot be rendered."
         }
-        if (form.folder.isBlank() || form.fileName.isBlank()) {
+        if (!save.video) {
+            // No video: nothing to choose here.
+        } else if (form.folder.isBlank() || form.fileName.isBlank()) {
             problems += "Choose where to save the video."
         } else {
             val folder = runCatching { Path.of(form.folder).toAbsolutePath() }.getOrNull()
@@ -354,21 +386,60 @@ class ExportController(
             }
         }
 
+        // The photo folder: new, never in the source folder, never an existing one.
+        var photosDestination: Path? = null
+        if (save.photos) {
+            val name = form.photosName.trim()
+            val parent = runCatching { Path.of(form.photosFolder).toAbsolutePath() }.getOrNull()
+            if (form.photosFolder.isBlank() || name.isBlank()) {
+                problems += "Choose a new folder for the photos."
+            } else if (parent == null || runCatching { Path.of(name).fileName.toString() }.getOrNull() != name) {
+                problems += "That photo folder or its name cannot be used."
+            } else if (!Files.isDirectory(parent)) {
+                problems += "The folder $parent does not exist."
+            } else {
+                val real = parent.toRealPath()
+                photosDestination = real.resolve(name)
+                if (source != null && real.startsWith(source)) {
+                    problems += "That is your photo folder. Keylapse never writes there; choose another place for the exported photos."
+                } else if (Files.exists(photosDestination, NOFOLLOW_LINKS)) {
+                    problems += "$name already exists in that folder and is not replaced. Choose another name."
+                }
+            }
+        }
+
         // Disk space, before any rendering.
         var spaces: Map<PhotoFormat, Long> = emptyMap()
-        if (frames > 0 && size != null) {
+        var photoSpaces: Map<PhotoFormat, Long> = emptyMap()
+        if (frames > 0 && (size != null || !save.video)) {
             val plan = ChunkPlan(listOf(FrameJob(Path.of("x"), first, emptyMap())) + (first + 1..last).map { FrameJob(Path.of("x"), it, emptyMap()) }, native.width, native.height)
             fun need(f: PhotoFormat) = try {
-                DiskSpace.requiredBytes(plan, settings, f)
+                DiskSpace.requiredBytes(plan, settings, f, save)
             } catch (e: ArithmeticException) {
                 Long.MAX_VALUE
             }
-            val required = need(format)
-            spaces = PhotoFormat.entries.associateWith { need(it) }
+            fun photoNeed(f: PhotoFormat) = try {
+                DiskSpace.photoBytes(plan, f)
+            } catch (e: ArithmeticException) {
+                Long.MAX_VALUE
+            }
+            val photoTotal = if (save.photos) photoNeed(format) else 0L
             val work = nearestExisting(workRoot(project))
+            val photoParent = photosDestination?.parent
+            // The photos and the working files may share a disk: then one budget has to hold both.
+            val shared = photoParent != null && PhotoFiles.sameVolume(work, photoParent)
+            val extra = if (shared) photoTotal else 0L
+            fun plus(a: Long, b: Long) = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+            val required = plus(need(format), extra)
+            spaces = PhotoFormat.entries.associateWith { need(it) }
+            photoSpaces = PhotoFormat.entries.associateWith { photoNeed(it) }
             val free = wiring.disk.availableBytes(work)
             if (free < required) {
-                problems += "Not enough free disk space for the working files: about ${sizeText(required)} are needed on ${tilde(work)} and ${sizeText(free)} are free."
+                problems += "Not enough free disk space for the working files${if (shared) " and the photos" else ""}: about ${sizeText(required)} are needed on ${tilde(work)} and ${sizeText(free)} are free."
+            }
+            if (photoParent != null && !shared) {
+                val room = wiring.disk.availableBytes(photoParent)
+                if (room < photoTotal) problems += "Not enough free disk space for the photos: about ${sizeText(photoTotal)} are needed in ${tilde(photoParent)} and ${sizeText(room)} are free."
             }
             destination?.parent?.let { folder ->
                 val room = wiring.disk.availableBytes(folder)
@@ -381,8 +452,8 @@ class ExportController(
             frames = frames, firstFrame = first, lastFrame = last, lengthSeconds = seconds, lengthText = frameText,
             size = size, estimatedBytes = estimated, bitDepthText = depthText, bitDepthWarning = depthWarning,
             photoshopNotice = photoshop, photoFormat = format, formatNotice = formatNotice,
-            formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], unavailable[it]) },
-            technical = form.preset.technical, destination = destination, problems = problems,
+            formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], photoSpaces[it], unavailable[it]) },
+            technical = form.preset.technical, destination = destination, photosDestination = photosDestination, problems = problems,
         )
     }
 
@@ -473,7 +544,8 @@ class ExportController(
         val option = checkNotNull(status.option)
         val format = summary.photoFormat
         val installed = checkNotNull(status.installed)
-        val target = checkNotNull(summary.destination)
+        val target = if (form.save.video) checkNotNull(summary.destination) else null
+        val photosTarget = if (form.save.photos) checkNotNull(summary.photosDestination) else null
         val source = Path.of(project.sourceFolder).toRealPath()
         val work = WorkingFolder.create(wiring.workBase, Session.workName(Path.of(project.sourceFolder)), source)
         val verifyFolder = work.finals.resolve("verify")
@@ -505,7 +577,7 @@ class ExportController(
         writeRequest(requestFile(project), form.copy(photoFormat = format))
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
-            lockedVersion = installed.version, format = format, export = settings,
+            lockedVersion = installed.version, format = format, export = settings, save = form.save,
         )
 
         val failed = ArrayList<MissingFrame>()
@@ -520,7 +592,7 @@ class ExportController(
             _run.value = ExportRun.Running(done, jobs.size, failed.toList(), left, shown, continued)
         }
         publish()
-        render.render(plan, form.rate, target, dir, restart).flowOn(ioContext).collect { event ->
+        render.render(plan, form.rate, target, dir, restart, photosTarget).flowOn(ioContext).collect { event ->
             when (event) {
                 is RenderEvent.Started -> { shown = null; publish() }
                 is RenderEvent.Resumed -> { continued = true; carried = event.frames; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }
@@ -533,19 +605,25 @@ class ExportController(
                     publish()
                 }
                 is RenderEvent.SegmentReady -> { done += event.frames; shown = null; publish() }
+                is RenderEvent.PhotosReady -> { done += event.frames; shown = null; publish() }
                 is RenderEvent.Complete -> {
-                    if (!Files.isRegularFile(event.file, NOFOLLOW_LINKS) || Files.size(event.file) == 0L) {
-                        note("Reported success but ${event.file} is missing or empty")
-                        _run.value = ExportRun.Failed("The export reported success but the video ${tilde(event.file)} is missing or empty. Nothing can be trusted from it.")
+                    val video = event.file
+                    val folder = event.photos
+                    if (video != null && (!Files.isRegularFile(video, NOFOLLOW_LINKS) || Files.size(video) == 0L)) {
+                        note("Reported success but $video is missing or empty")
+                        _run.value = ExportRun.Failed("The export reported success but the video ${tilde(video)} is missing or empty. Nothing can be trusted from it.")
+                    } else if (folder != null && !photosPresent(folder, jobs.size)) {
+                        note("Reported success but $folder does not hold ${jobs.size} photos")
+                        _run.value = ExportRun.Failed("The export reported success but the photo folder ${tilde(folder)} does not hold all ${jobs.size} photos. Nothing can be trusted from it.")
                     } else {
-                        note("Wrote ${event.file}")
-                        _run.value = ExportRun.Finished(event.file, jobs.size)
+                        note("Wrote ${video ?: folder}")
+                        _run.value = ExportRun.Finished(video, jobs.size, folder)
                         withContext(NonCancellable) { removeTree(dir); Files.deleteIfExists(requestFile(project)) }
                     }
                 }
                 is RenderEvent.Incomplete -> {
                     note("Incomplete: ${event.missing.size} of ${jobs.size} frames could not be made")
-                    _run.value = ExportRun.Incomplete(event.file, event.missing, jobs.size)
+                    _run.value = ExportRun.Incomplete(event.file, event.missing, jobs.size, event.photos)
                     withContext(NonCancellable) { Files.deleteIfExists(requestFile(project)) }
                 }
                 is RenderEvent.ResumeRefused -> {
@@ -562,6 +640,10 @@ class ExportController(
             }
         }
     }
+
+    private fun photosPresent(folder: Path, count: Int): Boolean =
+        Files.isDirectory(folder, NOFOLLOW_LINKS) &&
+            Files.newDirectoryStream(folder).use { s -> s.count { Files.isRegularFile(it, NOFOLLOW_LINKS) && Files.size(it) > 0L } } == count
 
     private fun fail(reason: String) {
         note("Not started: $reason")
@@ -622,6 +704,9 @@ class ExportController(
         p["folder"] = form.folder
         p["file"] = form.fileName
         form.photoFormat?.let { p["format"] = it.name }
+        p["save"] = form.save.cliName
+        p["photosFolder"] = form.photosFolder
+        p["photosName"] = form.photosName
         Files.createDirectories(file.parent)
         Files.newBufferedWriter(file).use { p.store(it, "Keylapse export request") }
     }
@@ -643,6 +728,10 @@ class ExportController(
             fileName = p.getProperty("file"),
             // A request without a format was made before the choice existed: the engine's default then applied.
             photoFormat = p.getProperty("format")?.let { name -> PhotoFormat.entries.firstOrNull { it.name == name } },
+            // A request without a choice was made before photos could be saved: it is a video.
+            save = p.getProperty("save")?.let { SaveMode.parse(it) } ?: SaveMode.VIDEO,
+            photosFolder = p.getProperty("photosFolder").orEmpty(),
+            photosName = p.getProperty("photosName").orEmpty(),
         )
     } catch (e: Exception) {
         null
@@ -686,7 +775,7 @@ class ExportController(
         out.appendLine("Engine: ${status.installed?.let { "${it.id} ${it.version}" } ?: "none"}, final bit depth: ${status.bitDepth?.text ?: "unknown"}")
         val s = _summary.value
         _form.value.let { f ->
-            out.appendLine("Choices: ${f.preset.title}, frames ${s.firstFrame} to ${s.lastFrame} at ${rateText(f.rate)} fps, ${s.size?.let { "${it.width}x${it.height}" } ?: "size unknown"}")
+            out.appendLine("Choices: save ${f.save.cliName}, ${f.preset.title}, frames ${s.firstFrame} to ${s.lastFrame} at ${rateText(f.rate)} fps, ${s.size?.let { "${it.width}x${it.height}" } ?: "size unknown"}")
         }
         out.appendLine("State: ${describe(_run.value)}")
         (_run.value as? ExportRun.Running)?.failed?.forEach { out.appendLine("Failed frame ${it.index} ${it.source.fileName}: ${it.reason}") }

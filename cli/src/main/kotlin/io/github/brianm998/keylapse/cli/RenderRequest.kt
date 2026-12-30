@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.cli
 import io.github.brianm998.keylapse.core.FrameRange
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.render.deflicker.DeflickerOptions
 import io.github.brianm998.keylapse.video.ExportSettings
 import io.github.brianm998.keylapse.video.FrameRate
@@ -12,7 +13,8 @@ import java.math.BigDecimal
 /** What the user asked for, checked for form only. [frames] is null for the whole sequence. */
 data class RenderRequest(
     val folder: java.nio.file.Path,
-    val out: java.nio.file.Path,
+    /** `--out`; null when no video is saved. */
+    val out: java.nio.file.Path?,
     val frames: FrameRangeText?,
     val rate: FrameRate,
     val keyframes: List<KeyframeArgument>,
@@ -25,11 +27,15 @@ data class RenderRequest(
     val export: ExportSettings = ExportSettings(),
     /** `--photo-format`; null means the default for the chosen engine. */
     val photoFormat: PhotoFormat? = null,
+    /** `--save`: the video (default), the photos, or both. */
+    val save: SaveMode = SaveMode.VIDEO,
+    /** `--photos-dir`: the new folder for the photos; set exactly when photos are saved. */
+    val photosDir: java.nio.file.Path? = null,
 ) {
     companion object {
         fun parse(
             folder: String,
-            out: String,
+            out: String?,
             frames: String?,
             fps: String,
             keyframes: List<String>,
@@ -43,9 +49,39 @@ data class RenderRequest(
             format: String = VideoProfile.PRORES_422_HQ.id,
             width: String? = null,
             photoFormat: String? = null,
+            save: String? = null,
+            photosDir: String? = null,
+        ): RenderRequest {
+            val mode = save?.let { SaveMode.parse(it) ?: throw InputError("--save '$it' is not a choice; use ${SaveMode.entries.joinToString(", ") { m -> m.cliName }}") } ?: SaveMode.VIDEO
+            if (mode.video && out == null) throw InputError("--out is required when a video is saved")
+            if (!mode.video && out != null) throw InputError("--out is only used when a video is saved; with --save photos use --photos-dir")
+            if (mode.photos && photosDir == null) throw InputError("--photos-dir is required when photos are saved")
+            if (!mode.photos && photosDir != null) throw InputError("--photos-dir is only used with --save photos or --save both")
+            if (!mode.video && width != null) throw InputError("--width does not apply when only photos are saved; photos are always full size")
+            return build(folder, out, frames, fps, keyframes, workDir, engine, restart, deflicker, window, area, tolerance, format, width, photoFormat, mode, photosDir)
+        }
+
+        private fun build(
+            folder: String,
+            out: String?,
+            frames: String?,
+            fps: String,
+            keyframes: List<String>,
+            workDir: String?,
+            engine: String?,
+            restart: Boolean,
+            deflicker: Boolean,
+            window: String?,
+            area: String?,
+            tolerance: String?,
+            format: String,
+            width: String?,
+            photoFormat: String?,
+            save: SaveMode,
+            photosDir: String?,
         ): RenderRequest = RenderRequest(
             java.nio.file.Path.of(folder),
-            java.nio.file.Path.of(out),
+            out?.let { java.nio.file.Path.of(it) },
             frames?.let(FrameRangeText::parse),
             parseFrameRate(fps),
             KeyframeParser.parseAll(keyframes),
@@ -62,6 +98,8 @@ data class RenderRequest(
                 },
             ),
             photoFormat?.let(::parsePhotoFormat),
+            save,
+            photosDir?.let { java.nio.file.Path.of(it) },
         )
 
         private fun parseDeflicker(enabled: Boolean, window: String?, area: String?, tolerance: String?): DeflickerOptions? {
