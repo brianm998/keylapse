@@ -24,6 +24,7 @@ import java.nio.file.attribute.FileTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ProjectTest {
@@ -284,9 +285,20 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 5", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 6", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
+    }
+
+    @Test
+    fun exportPhotoFormatIsRememberedAndOlderFilesHaveNone() {
+        assertNull(ProjectFile.decode(ProjectFile.encode(sample())).exportPhotoFormat)
+        val chosen = sample().copy(exportPhotoFormat = "JPEG")
+        assertEquals("JPEG", ProjectFile.decode(ProjectFile.encode(chosen)).exportPhotoFormat)
+        // A version 5 file, as saved before the choice existed, opens with the default and is otherwise unchanged.
+        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 6", "\"schemaVersion\": 5")
+            .replace(Regex(",\\s*\"exportPhotoFormat\": null"), "")
+        assertEquals(sample(), ProjectFile.decode(v5))
     }
 
     @Test
@@ -322,15 +334,15 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 5" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 6" in ProjectFile.encode(p))
     }
 
     @Test
     fun workingFolderHasAreas() {
         val source = tmp()
         val wf = WorkingFolder.create(tmp(), "proj", source)
-        for (d in listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs)) assertTrue(Files.isDirectory(d))
-        assertEquals(5, listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs).toSet().size)
+        for (d in listOf(wf.settings, wf.previews, wf.proxies, wf.finals, wf.segments, wf.logs)) assertTrue(Files.isDirectory(d))
+        assertEquals(6, listOf(wf.settings, wf.previews, wf.proxies, wf.finals, wf.segments, wf.logs).toSet().size)
     }
 
     @Test

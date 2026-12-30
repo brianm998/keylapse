@@ -15,6 +15,7 @@ import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.CompletableDeferred
@@ -294,12 +295,117 @@ class ExportTest {
         assertTrue(cleaned.contains("frame=  10") && cleaned.contains("-- done"))
     }
 
+    private fun noPhotoshop() = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = false, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+
+    @Test fun choosingAFormatChangesTheSpaceTheDepthTextAndTheFilesAsked() = runBlocking {
+        val asked = ArrayList<PhotoFormat>()
+        val (r, c) = opened(3) { onFinals = { f -> synchronized(asked) { asked += f } } }
+        val choices = c.summary.value.formatChoices
+        assertEquals(PhotoFormat.entries, choices.map { it.format })
+        assertTrue(choices.all { it.available })
+        val space = choices.associate { it.format to it.spaceBytes!! }
+        assertTrue(space.getValue(PhotoFormat.TIFF16) > space.getValue(PhotoFormat.TIFF8) && space.getValue(PhotoFormat.TIFF8) > space.getValue(PhotoFormat.JPEG), "$space")
+        assertEquals(PhotoFormat.TIFF16, c.summary.value.photoFormat)
+        val sixteenText = c.summary.value.bitDepthText
+
+        c.choosePhotoFormat(PhotoFormat.TIFF8)
+        assertEquals(PhotoFormat.TIFF8, c.summary.value.photoFormat)
+        assertTrue(c.summary.value.bitDepthText.contains("8-bit final") && c.summary.value.bitDepthText != sixteenText)
+        assertFalse(c.summary.value.bitDepthWarning!!.contains("Photoshop"), "someone who chose 8-bit is not told to install Photoshop")
+        c.choosePhotoFormat(PhotoFormat.JPEG)
+        assertTrue(c.summary.value.bitDepthText.contains("JPEG"))
+
+        // The engine is asked for the chosen format only, once its check has been made.
+        r.session.runEngineCheck()!!.join()
+        r.engines.refresh()
+        synchronized(asked) { asked.clear() }
+        c.start()!!.join()
+        assertEquals(3, assertIs<ExportRun.Finished>(c.run.value).frames)
+        assertTrue(asked.isNotEmpty() && asked.all { it == PhotoFormat.JPEG }, "$asked")
+    }
+
+    @Test fun aFormatTheEngineCannotMakeIsDisabledWithItsReasonAndTheDefaultFollowsTheEngine() = runBlocking {
+        val r = rig {
+            photos("a.ARW", "b.ARW")
+            facts = noPhotoshop()
+            formats = { setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG) }
+        }
+        r.session.importFolder(r.source).join()
+        val c = controllerFor(r)
+        val s = c.summary.value
+        val sixteen = s.formatChoices.first { it.format == PhotoFormat.TIFF16 }
+        assertFalse(sixteen.available)
+        assertEquals("16-bit needs Photoshop", sixteen.unavailable)
+        assertTrue(s.formatChoices.filter { it.format != PhotoFormat.TIFF16 }.all { it.available })
+        assertEquals(PhotoFormat.TIFF8, s.photoFormat, "the default without a 16-bit route")
+        assertNull(s.formatNotice)
+        // With nothing chosen the engine's own 8-bit note, including Photoshop, still shows.
+        assertTrue(s.bitDepthWarning!!.contains("Photoshop"))
+
+        // A remembered 16-bit choice cannot be used: the default is used and it is said.
+        c.update { it.copy(photoFormat = PhotoFormat.TIFF16) }
+        assertEquals(PhotoFormat.TIFF8, c.summary.value.photoFormat)
+        assertTrue(c.summary.value.formatNotice!!.contains("16-bit TIFF") && c.summary.value.formatNotice!!.contains("8-bit TIFF"))
+        // Choosing JPEG works, and is not told to install Photoshop.
+        c.choosePhotoFormat(PhotoFormat.JPEG)
+        assertEquals(PhotoFormat.JPEG, c.summary.value.photoFormat)
+        assertFalse(c.summary.value.bitDepthWarning!!.contains("Photoshop"))
+        OffscreenRenderer.render("export-format-disabled", 700, 1100) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun theChoiceIsRememberedInTheProjectWithoutAnUndoStep() = runBlocking {
+        val (r, c) = opened(3)
+        assertNull(r.app.sequence.value!!.project.exportPhotoFormat)
+        val steps = r.app.history.value!!.labels.size
+        c.choosePhotoFormat(PhotoFormat.TIFF8)
+        assertEquals("TIFF8", r.app.sequence.value!!.project.exportPhotoFormat)
+        assertEquals(steps, r.app.history.value!!.labels.size, "not an edit")
+        // An edit and its undo leave the remembered choice alone.
+        r.app.execute(EditCommand.ChangeBaseValue(ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), SettingValue.Numeric(0.5)))
+        r.app.undo()
+        assertEquals("TIFF8", r.app.sequence.value!!.project.exportPhotoFormat)
+        // A fresh controller (the dialog opened again) starts from it.
+        val again = ExportController(r.scope, r.session, kotlinx.coroutines.Dispatchers.IO, home = r.root.resolve("home"))
+        again.open()
+        assertEquals(PhotoFormat.TIFF8, again.form.value.photoFormat)
+    }
+
+    @Test fun aContinuedExportKeepsItsOwnFormat() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val asked = ArrayList<PhotoFormat>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+            onFinals = { f -> synchronized(asked) { asked += f } }
+        }
+        r.session.runEngineCheck()!!.join()
+        r.engines.refresh()
+        synchronized(asked) { asked.clear() }
+        c.choosePhotoFormat(PhotoFormat.JPEG)
+        val job = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        job.join()
+        r.encoder.beforeEncode = {}
+        val again = controllerFor(r)
+        again.choosePhotoFormat(PhotoFormat.TIFF8) // the dialog now shows another one
+        again.checkForResume()
+        assertEquals(PhotoFormat.JPEG, assertNotNull(again.resumeOffer.value).form.photoFormat)
+        again.resume()!!.join()
+        assertIs<ExportRun.Finished>(again.run.value, again.diagnostics())
+        assertTrue(asked.all { it == PhotoFormat.JPEG }, "$asked")
+        assertEquals(PhotoFormat.JPEG, again.form.value.photoFormat)
+    }
+
     @Test fun theDialogRendersOfflineForTheChoicesTheProgressAndTheQuitQuestion() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val (r, c) = opened(30) { encoder.beforeEncode = { if (gate.isCompleted.not()) { gate.complete(Unit); awaitCancellation() } } }
         val choices = OffscreenRenderer.render("export-choices", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
         val closed = OffscreenRenderer.render("export-closed", 700, 900) { KeylapseTheme { androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {} } }
         assertTrue(choices.pixel(350, 450) != closed.pixel(350, 450) || choices.pixel(100, 100) != closed.pixel(100, 100), "the dialog draws")
+        // The photo format row: all three choices, one disabled with its reason, drawn without clipping.
+        c.choosePhotoFormat(PhotoFormat.TIFF8)
+        OffscreenRenderer.render("export-choices-format", 700, 1100) { KeylapseTheme { ExportOverlay(c) } }
         val job = c.start()!!
         gate.await()
         until("running") { c.run.value is ExportRun.Running }

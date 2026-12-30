@@ -73,6 +73,13 @@ class AppState(
     val selection: StateFlow<Selection> = _selection
     val viewMode: StateFlow<ViewMode> = _viewMode
     val playback: StateFlow<PlaybackState> = _playback
+
+    private val _exporting = MutableStateFlow(false)
+
+    /** True while an export is checking or rendering; background work such as proxy building gives way to it. */
+    val exporting: StateFlow<Boolean> = _exporting
+
+    fun setExporting(on: Boolean) { _exporting.value = on }
     val history: StateFlow<History?> = _history
     val frameFilter: StateFlow<FrameFilter> = _frameFilter
 
@@ -177,6 +184,18 @@ class AppState(
         true
     }
 
+    /**
+     * Remembers the photo format chosen in the Export dialog in the open project. It is a choice, not an edit: there is
+     * no history step, and undo and redo leave it as it is. [name] is a photo format name, or null for the default.
+     */
+    fun setExportPhotoFormat(name: String?): Boolean = synchronized(lock) {
+        val seq = _sequence.value ?: return false
+        if (seq.project.exportPhotoFormat == name) return false
+        _sequence.value = seq.copy(project = seq.project.copy(exportPhotoFormat = name))
+        saver.markChanged()
+        true
+    }
+
     private var anchor = 1
 
     fun chooseFrame(frame: Int) = selectFrame(frame, extend = false, toggle = false)
@@ -266,7 +285,9 @@ class AppState(
             h.position < old.position -> old.entries[h.position].shownOnUndo
             else -> old.entries.getOrNull(h.position - 1)?.after?.engine ?: h.project.engine
         }
+        val remembered = _sequence.value!!.project.exportPhotoFormat
         val shown = h.project.let { if (it.engine == engine) it else it.copy(engine = engine) }
+            .let { if (it.exportPhotoFormat == remembered) it else it.copy(exportPhotoFormat = remembered) }
         publish(h, shown, resetDeflicker = true)
     }
 

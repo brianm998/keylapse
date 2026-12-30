@@ -75,6 +75,41 @@ class RawTherapeeEngine internal constructor(
         }
     }
 
+    /** The program's file as it was when its version was read. A change to any part means a new look. */
+    private data class Fingerprint(val path: Path, val size: Long, val modified: Long)
+
+    private val cacheLock = Any()
+    private var cached: Pair<Fingerprint, Detection.Installed>? = null
+
+    /**
+     * The version of one program file is read once per engine. Only a working result is kept, and it is
+     * dropped when the file's path, size or modified time changes. Concurrent callers wait for one check.
+     */
+    private fun discoverCached(command: RawTherapeeCommand): Detection {
+        val key = fingerprint() ?: return discover(command)
+        synchronized(cacheLock) {
+            cached?.let { (known, detection) -> if (known == key) return detection }
+            val detection = discover(command)
+            // Look again if the file changed while the check ran.
+            cached = if (detection is Detection.Installed && detection.path == key.path && fingerprint() == key) key to detection else null
+            return detection
+        }
+    }
+
+    /** Finds the program without starting it. Null when there is nothing working to key on. */
+    private fun fingerprint(): Fingerprint? = try {
+        val locate = object : ToolEnvironment by RealToolEnvironment {
+            override fun run(path: Path, args: List<String>) = ProbeOutput(0, "0")
+        }
+        val found = ToolDiscovery(platform.os, platform.tools, locate)
+            .find(Tool.RAWTHERAPEE, executable, System.getenv("PATH")) as? ToolResult.Found
+        found?.path?.toAbsolutePath()?.let {
+            Fingerprint(it, Files.size(it), Files.getLastModifiedTime(it).toMillis())
+        }
+    } catch (e: IOException) {
+        null
+    }
+
     override suspend fun canOpen(sample: Path): OpenResult =
         when (val result = renderPreviews(listOf(FrameJob(sample, 0, emptyMap())), 512).single()) {
             is FrameResult.Failed -> OpenResult.Unsupported(result.reason)
@@ -125,7 +160,7 @@ class RawTherapeeEngine internal constructor(
             val scratch = Files.createDirectory(run.resolve("scratch"))
             try {
                 val command = RawTherapeeCommand(scratch, program)
-                val detection = discover(command)
+                val detection = discoverCached(command)
                 if (detection !is Detection.Installed) {
                     val reason = (detection as? Detection.Broken)?.reason ?: "RawTherapee is not installed"
                     for (job in jobs) emit(FrameResult.Failed(job.index, reason, false))
