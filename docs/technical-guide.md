@@ -115,6 +115,17 @@ Package `corpus/github`. Uploads a sequence to a private repository and download
 - **JUnit XML**: one `testcase` per case and engine, `classname` the sequence label, `name` such as `case 1-6 [rawtherapee]`, with a time. Messages are the runner's own wording: no paths, no photo names, no metadata.
 - Tests: `CorpusRunnerTest` (pass, missing image, wrong size, 8-bit where 16 was expected, missing engine, no engine, video checks, XML, corpus unchanged) and `CorpusRunCommandTest` (the real render path with a fake engine, Photoshop never used without the flag).
 
+### Flicker check [DESIGN]
+
+`core/deflicker/FlickerCheck.kt` (`FlickerAccumulator`, `measureFlicker`, `judgeFlicker`) and `corpus/run/FlickerReport` decide whether a rendered case flickers. Tested only with generated frames **[TESTED: synthetic, JDK 21, 2026-12-30]**; every limit below for real photos is **[UNTESTED]**.
+
+- **Measure**: the final images (and the decoded video when there is one), never the previews. Per frame, `measureLuminance` of the whole picture and of each cell of a 4x4 grid; `smoothTarget` (window 15) per region; the residual is the deviation. Reported: the worst region's RMS, the largest jump between neighbouring frames' deviations (EV), and the worst frames with their values.
+- **Limit**: baseline (RMS and jump of the render the owner accepted at export, per engine; the settings store it) times 1.5 plus 0.01 EV, never above the ceilings 0.08 EV RMS and 0.25 EV jump. Evidence for the ceiling: clean photos 0.021 to 0.027 EV, 0.2 EV added flicker 0.18 to 0.21 (docs/results/milestone-4.md). Factor, margin and ceilings are **[UNTESTED]** on real cases.
+- **No value**: clipped or too dark frames (and regions) have none; they are counted. With fewer than 70% of frames (or 10) measurable the result is `not judged`. With no baseline the run makes one and is `not judged`. Never a pass.
+- **Real changes** (sunset, exposure steps, headlights) pass because the accepted baseline contains them.
+- Saving the baseline in the settings and the run with deliberately added flicker on a real case wait for the corpus to have a case **[UNTESTED]**.
+- Tests: `FlickerCheckTest` (ramp passes; random, one bright frame and one corner fail), `FlickerReportTest`.
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:
