@@ -1,0 +1,273 @@
+package io.github.brianm998.keylapse.cli
+
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.optional
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.int
+import io.github.brianm998.keylapse.corpus.CorpusLocation
+import io.github.brianm998.keylapse.corpus.CorpusManager
+import io.github.brianm998.keylapse.corpus.CorpusRefused
+import io.github.brianm998.keylapse.corpus.CorpusStore
+import io.github.brianm998.keylapse.corpus.RemovalPlan
+import io.github.brianm998.keylapse.corpus.SequenceRow
+import io.github.brianm998.keylapse.corpus.SideRemoval
+import io.github.brianm998.keylapse.corpus.Stored
+import io.github.brianm998.keylapse.corpus.github.GithubClient
+import io.github.brianm998.keylapse.corpus.github.GithubConfig
+import io.github.brianm998.keylapse.corpus.github.GithubCorpus
+import io.github.brianm998.keylapse.corpus.github.GithubInterrupted
+import io.github.brianm998.keylapse.corpus.github.GithubRefused
+import io.github.brianm998.keylapse.platform.Platform
+import java.io.IOException
+import java.nio.file.Path
+
+/** The corpus folder, the store in it and GitHub when it is set up. [githubProblem] says why [remote] is null. */
+class CorpusSetup(val root: Path, val store: CorpusStore, val remote: GithubCorpus?, val githubProblem: String?)
+
+/** What the corpus commands need from outside: the setup, and whether and how a person can be asked. */
+class CorpusWiring(
+    val setup: (folder: String?) -> CorpusSetup = ::realCorpusSetup,
+    /** True when a person can answer a question. Without it a removal needs `--yes`. */
+    val hasTerminal: () -> Boolean = { System.console() != null },
+    /** Asks the question and returns the answer line, or null at the end of input. */
+    val ask: (String) -> String? = { q -> print(q); System.out.flush(); readlnOrNull() },
+)
+
+/** Folder: `--folder`, else the line in `~/.config/keylapse/corpus-folder`, else `test-corpus` in the data folder. GitHub: see [GithubConfig]. */
+fun realCorpusSetup(folder: String?): CorpusSetup {
+    val platform = Platform.current()
+    val dirs = platform.appDirs
+    val root = folder?.let { Path.of(it) } ?: CorpusLocation.resolve(dirs.configDir.resolve("corpus-folder"), dirs)
+    val store = CorpusStore(root, platform.diskSpace, platform.cloner)
+    return try {
+        val config = GithubConfig.load(System.getenv(), dirs.configDir.resolve("github.env"))
+        val client = GithubClient(config.token)
+        CorpusSetup(root, store, GithubCorpus(client, GithubCorpus.resolveRepository(client, config.repository)), null)
+    } catch (e: GithubRefused) {
+        CorpusSetup(root, store, null, e.message)
+    }
+}
+
+/** `keylapse corpus ...`: list, add-case, activate, deactivate, remove, fetch and sync. */
+class CorpusCommand(
+    wiring: CorpusWiring = CorpusWiring(),
+    print: (String) -> Unit = ::println,
+    printError: (String) -> Unit = { System.err.println(it) },
+) : CliktCommand(name = "corpus") {
+    init {
+        subcommands(
+            ListSub(wiring, print, printError),
+            AddCaseSub(wiring, print, printError),
+            ActivationSub("activate", true, wiring, print, printError),
+            ActivationSub("deactivate", false, wiring, print, printError),
+            RemoveSub(wiring, print, printError),
+            FetchSub(wiring, print, printError),
+            SyncSub(wiring, print, printError),
+        )
+    }
+
+    override fun help(context: Context) = "Manage the test corpus: list, add cases, switch cases off, remove, fetch and sync with GitHub."
+
+    override fun helpEpilog(context: Context) = """
+        A sequence is named by its ID (the start of it is enough, at least 4 characters) or by its label.
+        Exit codes: 0 done, 1 failed, 2 bad input, 3 incomplete (a conflict, or a transfer that stopped), 130 you refused the confirmation.
+    """.trimIndent()
+
+    override fun run() = Unit
+}
+
+/** Shared by the subcommands: the folder option, the error-to-exit-code mapping and the setup. */
+private abstract class CorpusSub(
+    name: String,
+    protected val wiring: CorpusWiring,
+    protected val print: (String) -> Unit,
+    protected val printError: (String) -> Unit,
+) : CliktCommand(name = name) {
+    protected val folder by option("--folder", help = "The corpus folder. Default: the line in ~/.config/keylapse/corpus-folder, else test-corpus in the data folder.")
+
+    /** Runs the command with the manager. Returns the exit code. */
+    protected abstract fun execute(setup: CorpusSetup, manager: CorpusManager): Int
+
+    final override fun run() {
+        val code = try {
+            val setup = wiring.setup(folder)
+            execute(setup, CorpusManager(setup.store, setup.remote))
+        } catch (e: CorpusRefused) {
+            printError("Error: ${e.message}")
+            EXIT_USAGE
+        } catch (e: GithubInterrupted) {
+            printError("Stopped: ${e.message}")
+            EXIT_INCOMPLETE
+        } catch (e: GithubRefused) {
+            printError("Error: ${e.message}")
+            EXIT_FAILED
+        } catch (e: IOException) {
+            printError("Error: ${e.message ?: e.javaClass.simpleName}")
+            EXIT_FAILED
+        } catch (e: io.github.brianm998.keylapse.corpus.CorpusFormatException) {
+            printError("Error: ${e.message}")
+            EXIT_FAILED
+        }
+        if (code != EXIT_OK) throw ProgramResult(code)
+    }
+
+    protected fun needGithub(setup: CorpusSetup) {
+        if (setup.remote == null) throw CorpusRefused(setup.githubProblem ?: "GitHub is not set up.")
+    }
+}
+
+private fun caseText(from: Int, to: Int) = "$from-$to"
+
+private class ListSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("list", w, p, e) {
+    override fun help(context: Context) = "List sequences and cases: size class, resolution, engines, active or not, and where each is stored."
+
+    private val localOnly by option("--local", help = "Do not ask GitHub.").flag()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        val overview = manager.overview(includeGithub = !localOnly)
+        if (overview.rows.isEmpty()) print("The corpus is empty (folder ${setup.root}).")
+        for (row in overview.rows) printRow(row)
+        overview.githubNote?.let { printError("Note: $it") }
+        return EXIT_OK
+    }
+
+    private fun printRow(row: SequenceRow) {
+        val where = when (row.stored) {
+            Stored.LOCAL -> "local"
+            Stored.GITHUB -> "GitHub"
+            Stored.BOTH -> "local and GitHub"
+        }
+        if (row.label == null) {
+            print("${row.id.take(12)}  [$where]  not usable: ${row.problem}")
+            return
+        }
+        print(
+            "${row.label}  ${row.id.take(12)}  ${row.sizeClass.toString().lowercase()}, ${row.resolution!!.megapixels} MP (${row.width}x${row.height}), " +
+                "${row.frames} frames  engines: ${row.engines.joinToString()}  stored: $where",
+        )
+        for (c in row.cases) print("    case ${caseText(c.start, c.end)}  ${if (c.active) "active" else "inactive"}")
+        row.problem?.let { print("    problem: $it") }
+    }
+}
+
+private class AddCaseSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("add-case", w, p, e) {
+    override fun help(context: Context) = "Add a shorter case to a sequence, between two of its keypoints."
+
+    private val sequence by argument(help = "Sequence ID (or its start) or label.")
+    private val from by argument(help = "First frame of the case: a keypoint.").int()
+    private val to by argument(help = "Last frame of the case: a keypoint.").int()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        val updated = manager.addCase(sequence, from, to)
+        print("Added case ${caseText(from, to)} to ${updated.label} (${updated.id.take(12)}). It is active. Run corpus sync to send it to GitHub.")
+        return EXIT_OK
+    }
+}
+
+private class ActivationSub(
+    name: String,
+    private val active: Boolean,
+    w: CorpusWiring,
+    p: (String) -> Unit,
+    e: (String) -> Unit,
+) : CorpusSub(name, w, p, e) {
+    override fun help(context: Context) =
+        if (active) "Switch a case, or a whole sequence, on again." else "Switch a case, or a whole sequence, off. It stays stored but is never run."
+
+    private val sequence by argument(help = "Sequence ID (or its start) or label.")
+    private val from by argument(help = "First frame of one case. Leave out both to take every case.").int().optional()
+    private val to by argument(help = "Last frame of that case.").int().optional()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        val changed = manager.setActive(sequence, from, to, active)
+        val what = if (from != null) "case ${caseText(from!!, to ?: from!!)}" else "the sequence"
+        print(if (changed == 0) "Nothing to do: $what is already ${if (active) "active" else "inactive"}." else "Switched $changed case(s) of $what ${if (active) "on" else "off"}. Run corpus sync to send it to GitHub.")
+        return EXIT_OK
+    }
+}
+
+private class RemoveSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("remove", w, p, e) {
+    override fun help(context: Context) =
+        "Remove a case, or a whole sequence, from this computer and from GitHub. It asks first, and it cannot be undone."
+
+    private val sequence by argument(help = "Sequence ID (or its start) or label.")
+    private val from by argument(help = "First frame of one case. Leave out both to remove the whole sequence.").int().optional()
+    private val to by argument(help = "Last frame of that case.").int().optional()
+    private val localFlag by option("--local", help = "Remove only from this computer.").flag()
+    private val githubFlag by option("--github", help = "Remove only from GitHub.").flag()
+    private val yes by option("--yes", help = "Do not ask. Needed when there is no terminal.").flag()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        if ((from == null) != (to == null)) throw CorpusRefused("Give both the first and the last frame of the case, or neither.")
+        val both = localFlag == githubFlag
+        val wantLocal = localFlag || both
+        val wantGithub = githubFlag || (both && setup.remote != null)
+        if (githubFlag && !localFlag) needGithub(setup)
+        if (both && setup.remote == null) printError("Note: ${setup.githubProblem ?: "GitHub is not set up"}. Only the local copy is considered.")
+        val plan = manager.planRemoval(sequence, from?.let { it to to!! }, wantLocal, wantGithub)
+        if (plan.isEmpty) {
+            print("Nothing to remove.")
+            return EXIT_OK
+        }
+        show(plan)
+        if (!yes) {
+            if (!wiring.hasTerminal()) throw CorpusRefused("There is no terminal to ask on. Look at the list above, then run it again with --yes to go ahead.")
+            val answer = wiring.ask("Type yes to delete this for good: ")?.trim()?.lowercase()
+            if (answer != "yes") {
+                print("Not confirmed. Nothing was changed.")
+                return EXIT_CANCELLED
+            }
+        }
+        manager.remove(plan) { print(it) }
+        print("Removed.")
+        return EXIT_OK
+    }
+
+    private fun show(plan: RemovalPlan) {
+        val what = plan.case?.let { "case ${caseText(it.start, it.end)} of " } ?: ""
+        print("This will delete $what${plan.label ?: "sequence"} (${plan.id.take(12)}). It cannot be undone.")
+        plan.local?.let { showSide("On this computer", it) }
+        plan.github?.let { showSide("On GitHub", it) }
+    }
+
+    private fun showSide(title: String, side: SideRemoval) {
+        print("$title:")
+        for (item in side.items) print("  delete $item")
+        if (side.dropsSequence) print("  (the photos go with it: no case is left that uses them)")
+        for (u in side.keptUnknown) print("  keep $u (not named in the manifest, never deleted)")
+    }
+}
+
+private class FetchSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("fetch", w, p, e) {
+    override fun help(context: Context) = "Download the photos that are missing here: every sequence, one sequence or one case."
+
+    private val sequence by argument(help = "Sequence ID (or its start) or label. Default: every sequence on GitHub.").optional()
+    private val from by argument(help = "First frame of one case.").int().optional()
+    private val to by argument(help = "Last frame of that case.").int().optional()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        needGithub(setup)
+        val report = manager.fetch(sequence, from, to) { print(it) }
+        report.lines.forEach(print)
+        print("Fetched ${report.framesFetched} frame(s).")
+        return EXIT_OK
+    }
+}
+
+private class SyncSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("sync", w, p, e) {
+    override fun help(context: Context) =
+        "Compare this computer with GitHub, send and receive what differs. A conflict is reported, never guessed."
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        needGithub(setup)
+        val report = manager.sync { print(it) }
+        report.lines.forEach(print)
+        print("Sent ${report.sent}, received ${report.received}, the same ${report.unchanged}, conflicts ${report.conflicts}.")
+        return if (report.conflicts > 0) EXIT_INCOMPLETE else EXIT_OK
+    }
+}
