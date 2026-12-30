@@ -6,7 +6,7 @@ name: Corpus
 on:
   push:
     branches: [develop]
-  # By hand. There is no pull_request_target on purpose: a pull request never gets the secret.
+  # By hand. A pull request does not start this workflow, so no pull request gets the secret.
   workflow_dispatch:
 
 permissions:
