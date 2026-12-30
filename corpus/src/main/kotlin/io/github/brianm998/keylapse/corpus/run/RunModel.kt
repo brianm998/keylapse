@@ -28,6 +28,8 @@ class RenderJob(
     /** An existing empty folder for the render's own working files. */
     val workDir: Path,
     val finalBits: Int,
+    /** A render that runs longer than this is stopped. Null: no limit besides the no-progress timeout. */
+    val timeLimitSeconds: Double? = null,
 )
 
 /** What a render says about itself. It is never believed: the output is checked. */
