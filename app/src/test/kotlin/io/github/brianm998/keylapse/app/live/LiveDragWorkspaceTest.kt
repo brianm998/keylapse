@@ -19,6 +19,7 @@ import io.github.brianm998.keylapse.app.playback.PreviewJobs
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.FrameView
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
+import io.github.brianm998.keylapse.app.thumbs.rememberPreviews
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.app.state.ViewMode
@@ -80,7 +81,8 @@ class LiveDragWorkspaceTest {
         var shown: Picture? = null
         val scene = ImageComposeScene(900, 700, Density(1f)) {
             KeylapseTheme {
-                val v = rememberViewer(rig.session, ViewMode.FRAME)
+                val previews = rememberPreviews(rig.session, rig.app.sequence.collectAsState().value)
+                val v = rememberViewer(rig.session, ViewMode.FRAME, previews)
                 viewer = v
                 if (v != null) {
                     val current = rig.app.currentFrame.collectAsState().value

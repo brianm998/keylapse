@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
+import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
 import io.github.brianm998.keylapse.app.thumbs.previewJobs
 import io.github.brianm998.keylapse.app.ui.shell.shortcuts
 import io.github.brianm998.keylapse.core.*
@@ -106,8 +107,12 @@ class BoostTest {
         val boost = MutableStateFlow(false)
         val boosted = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
         val normal = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
+        val previews = SequencePreviews(this, cache, 64, { fake }, projects, boost, MutableStateFlow(false))
+        previews.setViewer(viewport.value)
         val worker = launch(Dispatchers.IO) {
-            watchPreviews(projects, viewport, { fake to cache }, boost = boost, onBoost = { boosted.value = it }) { normal.value = it }
+            val queues = previews.active.filterNotNull().first()
+            launch { queues.boostStatuses.collect { boosted.value = it } }
+            queues.statuses.collect { normal.value = it }
         }
         fun boostedJobs() = synchronized(fake.jobs) { fake.jobs.toList() }.filter { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) }
         try {
@@ -146,7 +151,7 @@ class BoostTest {
                 delay(300)
                 assertEquals(rendered, boostedJobs().size)
             }
-        } finally { worker.cancelAndJoin() }
+        } finally { previews.close(); worker.cancelAndJoin() }
     }
 
     @Test
@@ -156,15 +161,18 @@ class BoostTest {
         val statuses = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
         val boost = MutableStateFlow(true)
         val boosted = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
+        val previews = SequencePreviews(this, PreviewCache(dir.resolve("cache"), 10_000_000), 64, { fake }, MutableStateFlow(p), boost, MutableStateFlow(false))
+        previews.setViewer(Viewport(1, null, emptyList()))
         val worker = launch(Dispatchers.IO) {
-            watchPreviews(MutableStateFlow(p), MutableStateFlow(Viewport(1, null, emptyList())),
-                { fake to PreviewCache(dir.resolve("cache"), 10_000_000) }, boost = boost, onBoost = { boosted.value = it }) { statuses.value = it }
+            val queues = previews.active.filterNotNull().first()
+            launch { queues.boostStatuses.collect { boosted.value = it } }
+            queues.statuses.collect { statuses.value = it }
         }
         try {
             withTimeout(20_000) { statuses.first { s -> s.size == 3 && s.values.all { it is PreviewStatus.Ready } } }
             assertTrue(boosted.value.isEmpty())
             assertTrue(synchronized(fake.jobs) { fake.jobs.toList() }.none { vibrance in it.settings && it.settings[vibrance] == SettingValue.Numeric(100.0) })
-        } finally { worker.cancelAndJoin() }
+        } finally { previews.close(); worker.cancelAndJoin() }
     }
 
     @Test

@@ -21,6 +21,7 @@ import io.github.brianm998.keylapse.app.thumbs.ThumbnailCache
 import io.github.brianm998.keylapse.project.PreviewSettings
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -51,7 +52,9 @@ class SessionTest {
         val sequence = assertNotNull(r.app.sequence.value)
         val ready = kotlinx.coroutines.CompletableDeferred<io.github.brianm998.keylapse.render.preview.PreviewQueue>()
         val worker = launch {
-            r.session.runPreviews(sequence, assertNotNull(r.engines.status.value.option)) { ready.complete(it.normal) }
+            r.session.runPreviews(sequence) { previews ->
+                launch { ready.complete(previews.active.filterNotNull().first().normal) }
+            }
         }
         try {
             withTimeout(10000) {
