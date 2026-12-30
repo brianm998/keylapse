@@ -34,6 +34,7 @@ class LeftPanelActions(
     val acceptVersionChange: () -> Unit = {},
     val declineVersionChange: () -> Unit = {},
     val suggestKeyframes: () -> Unit = {},
+    val markAllReviewed: () -> Unit = {},
 ) {
     companion object {
         fun from(session: Session, suggest: (() -> Unit)? = null) = LeftPanelActions(
@@ -44,6 +45,7 @@ class LeftPanelActions(
             acceptVersionChange = { session.engines.acceptVersionChangeInBackground() },
             declineVersionChange = session.engines::declineVersionChange,
             suggestKeyframes = suggest ?: {},
+            markAllReviewed = { session.app.markAllReviewed() },
         )
     }
 }
@@ -155,10 +157,14 @@ private fun KeyframeGroup(model: LeftPanelModel, actions: LeftPanelActions) {
         Label(if (model.hasSequence) "No keyframes yet" else "No keyframes")
         return
     }
+    model.reviewSummary?.let { summary ->
+        Note(summary, bright = true, modifier = Modifier.padding(top = 4.dp))
+        ActionButton("Mark all reviewed", actions.markAllReviewed)
+    }
     for (row in model.keyframes) {
         Box(Modifier.fillMaxWidth().background(if (row.isCurrent) KeylapseColors.Selected else KeylapseColors.Panel)
             .clickable { actions.chooseFrame(row.frame) }.padding(vertical = 3.dp, horizontal = 4.dp)) {
-            Label("Frame ${row.frame}: ${row.controls}", dim = !row.isCurrent)
+            Label((if (row.unreviewed) "◇ " else "") + "Frame ${row.frame}: ${row.controls}" + if (row.unreviewed) "  (to review)" else "", dim = !row.isCurrent)
         }
     }
 }

@@ -27,6 +27,10 @@ import io.github.brianm998.keylapse.render.ProResEncoder
 import io.github.brianm998.keylapse.render.RenderEncoder
 import io.github.brianm998.keylapse.verify.EngineVerifier
 import io.github.brianm998.keylapse.verify.VerificationStore
+import io.github.brianm998.keylapse.video.ExpectedVideo
+import io.github.brianm998.keylapse.video.ImageSequence
+import io.github.brianm998.keylapse.video.Segment
+import io.github.brianm998.keylapse.video.VideoOutcome
 import java.nio.file.Path
 
 /** A tool or setting the render needs is not available. Shown as it is, with exit code 1. */
@@ -60,6 +64,12 @@ class EngineSet(
     val engineFor: (EngineOption, Path) -> RawEngine,
 )
 
+/** Stands in for the encoder when FFmpeg is not installed: photos can still be saved, a video cannot. */
+class MissingEncoder(val reason: String) : RenderEncoder {
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>) = VideoOutcome.Failed(reason)
+    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = VideoOutcome.Failed(reason)
+}
+
 /** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
 internal class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
     // Callers that ask for the default (16-bit) get 8-bit TIFFs; this route never produces 16-bit.
@@ -74,7 +84,7 @@ internal fun hostOf(os: OperatingSystem) = when (os) {
 }
 
 /**
- * Finds ExifTool and FFmpeg, which every render needs, and RawTherapee and the Adobe programs, of which at least one is
+ * Finds ExifTool, which every render needs, FFmpeg, which only a video needs, and RawTherapee and the Adobe programs, of which at least one is
  * needed. Throws [WiringException] naming what is missing.
  */
 fun realWiring(): Wiring {
@@ -91,8 +101,9 @@ fun realWiring(): Wiring {
 
     val rawTherapee = find(Tool.RAWTHERAPEE)
     val exiftool = path(Tool.EXIFTOOL)
-    val ffmpeg = path(Tool.FFMPEG)
-    val ffprobe = path(Tool.FFPROBE)
+    // Only a video needs FFmpeg: saving just the photos works without it, so a missing one is reported when a video is asked for.
+    val ffmpeg = find(Tool.FFMPEG)
+    val ffprobe = find(Tool.FFPROBE)
     val adobe = AdobeApps.findAll(platform.apps)
     fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
     val dng = install(AdobeProgram.DNG_CONVERTER)
@@ -127,7 +138,8 @@ fun realWiring(): Wiring {
         engineFor = { dir ->
             RawTherapeeEngine(workDir = dir, executable = rawTherapee ?: throw WiringException("rawtherapee was not found. Run 'keylapse doctor' for what to install."))
         },
-        encoder = ProResEncoder(ffmpeg.toString(), ffprobe.toString()),
+        encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
+        else MissingEncoder("ffmpeg and ffprobe were not found, so no video can be made. Run 'keylapse doctor' for what to install, or save only the photos with --save photos."),
         metadata = { dir -> ExifToolReader(dir, exiftool.toString()) },
         verificationFolder = platform.appDirs.dataDir.resolve("verification"),
         defaultWorkBase = platform.appDirs.cacheDir,

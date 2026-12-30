@@ -24,6 +24,7 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.left.ActionButton
 import io.github.brianm998.keylapse.app.ui.shell.Label
 import io.github.brianm998.keylapse.app.ui.start.Note
+import io.github.brianm998.keylapse.render.SaveMode
 import java.nio.file.Path
 
 /**
@@ -82,9 +83,24 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
     val summary by controller.summary.collectAsState()
     var technical by remember { mutableStateOf(false) }
 
-    Label("Export a video", dim = false)
-    Note("What is the video for?")
-    ExportPreset.entries.forEach { preset ->
+    val video = form.save.video
+    val photos = form.save.photos
+    Label("Export", dim = false)
+    Label("Save")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        saveChoices.forEach { (mode, title) ->
+            Choice(title, form.save == mode, modifier = Modifier.weight(1f)) { controller.update { it.copy(save = mode) } }
+        }
+    }
+    Note(
+        when (form.save) {
+            SaveMode.VIDEO -> "The video only. The developed photos are temporary and are deleted after the video is made."
+            SaveMode.PHOTOS -> "The developed photos only, full size, in a new folder you choose. No video is made, so FFmpeg is not needed."
+            SaveMode.BOTH -> "The video and the developed photos, which are kept in a new folder you choose."
+        },
+    )
+    if (video) Note("What is the video for?")
+    if (video) ExportPreset.entries.forEach { preset ->
         val selected = preset == form.preset
         Column(
             Modifier.fillMaxWidth().background(if (selected) KeylapseColors.Selected else KeylapseColors.Background, RoundedCornerShape(4.dp))
@@ -106,52 +122,77 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
         NumberField(if (form.last <= 0) summary.lastFrame else form.last, 70) { n -> controller.update { it.copy(last = n) } }
     }
 
-    Label("Frames per second")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        exportRates.forEach { (name, rate) -> Choice(name, form.rate == rate) { controller.update { it.copy(rate = rate) } } }
+    if (video) {
+        Label("Frames per second")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            exportRates.forEach { (name, rate) -> Choice(name, form.rate == rate) { controller.update { it.copy(rate = rate) } } }
+        }
     }
 
     Label("Photo format")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         summary.formatChoices.forEach { choice ->
-            val detail = choice.unavailable ?: choice.spaceBytes?.let { "about ${sizeText(it)} temporary working space" }
+            val detail = choice.unavailable ?: if (photos) {
+                choice.photoBytes?.let { "about ${sizeText(it)} for the photos" }
+            } else {
+                choice.spaceBytes?.let { "about ${sizeText(it)} temporary working space" }
+            }
             Choice(
                 choice.title, summary.photoFormat == choice.format, enabled = choice.available, detail = detail,
                 modifier = Modifier.weight(1f),
             ) { controller.choosePhotoFormat(choice.format) }
         }
     }
-    Note("The photos are temporary working files and are deleted after the video is made. 8-bit uses less space but can show banding in skies.")
+    Note(
+        (if (photos) "The photos are kept in the folder you choose below. " else "The photos are temporary working files and are deleted after the video is made. ") +
+            "8-bit uses less space but can show banding in skies.",
+    )
     summary.formatNotice?.let { Note(it, bright = true) }
 
-    Label("Picture width")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Choice("Suits the purpose", form.width == WidthChoice.PresetDefault) { controller.update { it.copy(width = WidthChoice.PresetDefault) } }
-        Choice("Original", form.width == WidthChoice.Original) { controller.update { it.copy(width = WidthChoice.Original) } }
-        listOf(3840, 1920, 1280).forEach { w ->
-            Choice("$w", form.width == WidthChoice.Fixed(w)) { controller.update { it.copy(width = WidthChoice.Fixed(w)) } }
+    if (video) {
+        Label("Picture width")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Choice("Suits the purpose", form.width == WidthChoice.PresetDefault) { controller.update { it.copy(width = WidthChoice.PresetDefault) } }
+            Choice("Original", form.width == WidthChoice.Original) { controller.update { it.copy(width = WidthChoice.Original) } }
+            listOf(3840, 1920, 1280).forEach { w ->
+                Choice("$w", form.width == WidthChoice.Fixed(w)) { controller.update { it.copy(width = WidthChoice.Fixed(w)) } }
+            }
         }
-    }
-    summary.size?.let { Note("The video will be ${it.width} × ${it.height} pixels.") }
+        summary.size?.let { Note("The video will be ${it.width} × ${it.height} pixels.") }
 
-    Label("Save as")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.weight(1f)) { TextBox(form.folder) { v -> controller.update { it.copy(folder = v) } } }
-        ActionButton("Choose…") { chooseFolder(form.folder)?.let { f -> controller.update { it.copy(folder = f.toString()) } } }
+        Label("Save as")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { TextBox(form.folder) { v -> controller.update { it.copy(folder = v) } } }
+            ActionButton("Choose…") { chooseFolder(form.folder)?.let { f -> controller.update { it.copy(folder = f.toString()) } } }
+        }
+        TextBox(form.fileName) { v -> controller.update { it.copy(fileName = v) } }
     }
-    TextBox(form.fileName) { v -> controller.update { it.copy(fileName = v) } }
+
+    if (photos) {
+        Label("Photo folder (a new folder)")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { TextBox(form.photosFolder) { v -> controller.update { it.copy(photosFolder = v) } } }
+            ActionButton("Choose…") { chooseFolder(form.photosFolder)?.let { f -> controller.update { it.copy(photosFolder = f.toString()) } } }
+        }
+        TextBox(form.photosName) { v -> controller.update { it.copy(photosName = v) } }
+        Note("The photos are named after this folder and the frame number, for example ${form.photosName.trim().ifEmpty { "folder" }}_00001. Photos are always full size.")
+    }
 
     Column(Modifier.fillMaxWidth().background(KeylapseColors.Canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (summary.lengthText.isNotEmpty()) Label("Length of the video: ${summary.lengthText}", dim = false)
+        if (video && summary.lengthText.isNotEmpty()) Label("Length of the video: ${summary.lengthText}", dim = false)
+        if (!video && summary.frames > 0) Label("${summary.frames} photos", dim = false)
         if (summary.estimatedBytes > 0) Note("Estimated file size: about ${sizeText(summary.estimatedBytes)}")
+        if (photos) summary.formatChoices.firstOrNull { it.format == summary.photoFormat }?.photoBytes?.let {
+            Note("The photos will take about ${sizeText(it)}.")
+        }
         Note(summary.bitDepthText, bright = true)
         summary.bitDepthWarning?.let { Note(it, bright = true) }
         summary.photoshopNotice?.let { Note(it, bright = true) }
     }
     summary.problems.forEach { Note("Cannot start: $it", bright = true) }
 
-    Box(Modifier.clickable { technical = !technical }.padding(vertical = 2.dp)) { Label((if (technical) "▾  " else "▸  ") + "Technical details") }
-    if (technical) Note(summary.technical + (summary.size?.let { ", ${it.width}×${it.height}" } ?: ""))
+    if (video) Box(Modifier.clickable { technical = !technical }.padding(vertical = 2.dp)) { Label((if (technical) "▾  " else "▸  ") + "Technical details") }
+    if (video && technical) Note(summary.technical + (summary.size?.let { ", ${it.width}×${it.height}" } ?: ""))
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (summary.canStart) ActionButton(if (summary.photoshopNotice != null) "Start export (opens Photoshop)" else "Start export") { controller.start() }
@@ -198,3 +239,5 @@ private fun NumberField(value: Int, width: Int, onChange: (Int) -> Unit) {
         modifier = Modifier.width(width.dp).background(KeylapseColors.Canvas).padding(6.dp),
     )
 }
+
+private val saveChoices = listOf(SaveMode.VIDEO to "Video", SaveMode.PHOTOS to "Photos", SaveMode.BOTH to "Both")

@@ -285,7 +285,7 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 6", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
     }
@@ -296,9 +296,25 @@ class ProjectTest {
         val chosen = sample().copy(exportPhotoFormat = "JPEG")
         assertEquals("JPEG", ProjectFile.decode(ProjectFile.encode(chosen)).exportPhotoFormat)
         // A version 5 file, as saved before the choice existed, opens with the default and is otherwise unchanged.
-        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 6", "\"schemaVersion\": 5")
+        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 5")
             .replace(Regex(",\\s*\"exportPhotoFormat\": null"), "")
         assertEquals(sample(), ProjectFile.decode(v5))
+    }
+
+    @Test
+    fun unreviewedFramesAreSavedPerEngineAndOlderFilesHaveNone() {
+        val p = twoEngines().let {
+            it.copy(engines = it.engines + ("adobe" to it.recordOf("adobe").copy(unreviewed = setOf(3, 1))))
+        }
+        val back = ProjectFile.decode(ProjectFile.encode(p))
+        assertEquals(p, back)
+        assertEquals(setOf(1, 3), back.unreviewedOf("adobe"))
+        assertEquals(emptySet(), back.unreviewedOf("rawtherapee"))
+        // A version 6 file has no marks at all.
+        val v6 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 6")
+            .replace(Regex(",\\s*\"unreviewed\": \\[\\s*\\]"), "")
+        assertTrue("unreviewed" !in v6)
+        assertEquals(sample(), ProjectFile.decode(v6))
     }
 
     @Test
@@ -334,7 +350,7 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 6" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 7" in ProjectFile.encode(p))
     }
 
     @Test

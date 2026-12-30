@@ -63,7 +63,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 5. **Write settings** in the engine's format, in an app-owned working folder.
 6. **Preview:** the engine renders 8-bit frames into a cache.
 7. **Deflicker:** measure previews, adjust the deflicker layer, repeat.
-8. **Final:** the engine renders finals in chunks: 16-bit TIFFs unless the user chooses 8-bit (TIFF or JPEG) or the engine offers nothing else, and then they are labelled 8-bit.
+8. **Final:** the engine renders finals in chunks: 16-bit TIFFs unless the user chooses 8-bit (TIFF or JPEG) or the engine offers nothing else, and then they are labelled 8-bit. The user chooses whether to save the video (default), the photos, or both; photos are kept only in a new folder the user chose.
 9. **Encode:** FFmpeg encodes each chunk to ProRes, then joins them by stream copy.
 
 Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg as files and never pass through Java or Compose image classes, which usually hold 8 bits per channel.
@@ -288,6 +288,7 @@ These hold for the whole project, at every milestone:
 - No frame is reported as rendered unless its file exists, opens and has the expected size.
 - No engine is described as 16-bit until it has passed the check on that machine and version.
 - Finals always come from the raws, never from preview pixels.
+- Finals are deleted after each chunk is made into video, unless the user asks to keep them (Photos or Both). They are then kept only in the new folder the user chose, built under a temporary name beside it and renamed when the export is complete. Keylapse refuses a folder that exists or lies inside the source folder, and never replaces a file there.
 - `core` has no I/O.
 - No raw photos, tokens or personal paths are committed to the public repository.
 - `./scripts/test.sh` passes before anything is merged to `develop`.

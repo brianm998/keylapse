@@ -22,6 +22,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
 import io.github.brianm998.keylapse.app.state.CardImportController
+import io.github.brianm998.keylapse.app.state.TestDataCopyController
+import io.github.brianm998.keylapse.app.ui.testdata.TestDataOverlay
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.ui.cardimport.CardImportOverlay
 import io.github.brianm998.keylapse.app.state.Session
@@ -44,6 +46,7 @@ import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.awt.Cursor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -81,6 +84,8 @@ class ShellContext(
     val quit: () -> Unit = {},
     /** The Suggest Keyframes dialog of the open sequence. Without it the menu item and button do nothing. */
     internal val suggest: SuggestController? = null,
+    /** The Export Test Data dialog. Without it the menu item does nothing. */
+    val testData: TestDataCopyController? = null,
 )
 
 @Composable
@@ -107,6 +112,8 @@ fun Workspace(
             if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
         }
         val stripState = rememberLazyListState()
+        // A frame that has stayed the current one with playback stopped counts as reviewed (see AppState.reviewTick).
+        if (app != null) LaunchedEffect(app) { while (true) { delay(250); app.reviewTick() } }
         val viewer = shell?.let { rememberViewer(it.session, mode, previews) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
@@ -170,6 +177,7 @@ fun Workspace(
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
             shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
+            shell?.testData?.let { TestDataOverlay(it, shell.quit) }
         }
     }
 }
