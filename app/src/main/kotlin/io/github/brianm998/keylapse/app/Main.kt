@@ -20,10 +20,13 @@ import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.app.state.GithubEnvFile
 import io.github.brianm998.keylapse.app.state.SettingsStore
+import io.github.brianm998.keylapse.app.state.TestDataController
+import io.github.brianm998.keylapse.app.state.TestDataMenu
 import io.github.brianm998.keylapse.app.ui.settings.SettingsWindowContent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.ui.firstrun.*
+import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.launch
 import java.awt.Dimension
@@ -61,13 +64,17 @@ fun ApplicationScope.KeylapseWindow() {
     }
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
+    val settingsStore = remember { SettingsStore(Platform.current().appDirs.dataDir) }
+    val testData = remember { TestDataController(session) { settingsStore.load().debugBehaviours } }
     val suggest = remember { SuggestController(scope, session) }
     val imports = remember { CardImportController(scope, wiring, session = session).also { c -> session.openGuard = c::refusal } }
     LaunchedEffect(Unit) { engines.refresh() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
     val commands = remember {
-        shortcuts(meta, app) { layout = layout.toggle(it) }
+        shortcuts(meta, app, nextEngine = {
+            nextSetUpEngine(app.sequence.value?.project)?.let { id -> EngineKind.parse(id)?.let { engines.chooseInBackground(it) } }
+        }) { layout = layout.toggle(it) }
     }
     var normal by remember {
         val width = state.size.width.value.toInt()
@@ -124,6 +131,12 @@ fun ApplicationScope.KeylapseWindow() {
                     recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
                 }
                 Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
+                // Shown only with Debug behaviours on; the controller decides, and says why when it is disabled.
+                val testDataMenu = remember(showSettings, app.sequence.collectAsState().value, exports.run.collectAsState().value) { testData.menu() }
+                if (testDataMenu !is TestDataMenu.Hidden) {
+                    Item("Export Test Data…", enabled = testDataMenu is TestDataMenu.Ready, onClick = { testData.prepare() })
+                    (testDataMenu as? TestDataMenu.Disabled)?.let { Item("(${it.reason})", enabled = false, onClick = {}) }
+                }
                 Item("Import from Card…", onClick = imports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
                 // Cmd+comma on a Mac, Ctrl+comma elsewhere. Compose has no app-menu hook, so it sits in File [UNTESTED on a Mac].
@@ -157,7 +170,7 @@ fun ApplicationScope.KeylapseWindow() {
             ) {
                 val dirs = Platform.current().appDirs
                 SettingsWindowContent(
-                    remember { SettingsStore(dirs.dataDir) },
+                    settingsStore,
                     remember { GithubEnvFile(dirs.configDir, Platform.current().os) },
                 )
             }
