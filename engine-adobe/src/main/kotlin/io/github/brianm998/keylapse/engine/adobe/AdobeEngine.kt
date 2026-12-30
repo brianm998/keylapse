@@ -88,13 +88,15 @@ class AdobeEngine(
         return render(jobs, DngOutput.Preview(longEdge))
     }
 
+    /** With Photoshop every format comes from Photoshop; without it DNG Converter makes the two 8-bit formats. */
+    override fun supportedFormats(): Set<PhotoFormat> =
+        if (photoshop != null) PhotoFormat.entries.toSet() else setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)
+
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
-        if (format != PhotoFormat.TIFF16) return flow {
-            for (job in jobs) emit(FrameResult.Failed(job.index, "Adobe cannot write $format finals yet", false))
-        }
-        val bridge = photoshop ?: return flow {
+        if (format !in supportedFormats()) return flow {
             for (job in jobs) emit(FrameResult.Failed(job.index, "16-bit finals need Photoshop; use the 8-bit final route", false))
         }
+        val bridge = photoshop ?: return render(jobs, if (format == PhotoFormat.JPEG) DngOutput.JpegFinal else DngOutput.EightBitFinal)
         return flow {
             var announced = false
             staged(jobs, bridge.batchSize) { frames, scratch, out ->
@@ -102,13 +104,10 @@ class AdobeEngine(
                     bridge.announce()
                     announced = true
                 }
-                bridge.render(frames, scratch, out)
+                bridge.render(frames, scratch, out, format)
             }.collect { emit(it) }
         }
     }
-
-    /** Full-size 8-bit TIFFs, labelled [DngConverter.EIGHT_BIT_LABEL]. Always rendered anew. */
-    fun renderEightBitFinals(jobs: List<FrameJob>): Flow<FrameResult> = render(jobs, DngOutput.EightBitFinal)
 
     private fun render(jobs: List<FrameJob>, output: DngOutput): Flow<FrameResult> {
         val exe = executable
