@@ -25,6 +25,18 @@ sealed interface PreviewStatus {
     data class Failed(val reason: String) : PreviewStatus
 }
 
+/** How far down its list a queue may start new work. Work already running is stopped only by [NONE]. */
+enum class Reach(internal val maxRank: Int) {
+    /** Everything: the current frame, the frames soon needed, the visible ones and the rest. */
+    ALL(3),
+
+    /** Only frames somebody needs now or soon; the rest of the sequence waits. */
+    NEEDED(2),
+
+    /** Nothing starts, and batches that are running are cancelled (their frames go back to waiting). */
+    NONE(-1),
+}
+
 /** How many frames go to the engine in one call. */
 data class BatchPolicy(
     /** When the current or a visible frame is waiting: small, so the user sees results soon. */
@@ -36,7 +48,8 @@ data class BatchPolicy(
 }
 
 /**
- * Renders previews for a sequence in priority order: the current frame, then visible frames, then the rest.
+ * Renders previews for a sequence in priority order: the current frame, then the frames needed soon (playback
+ * read-ahead), then visible frames, then the rest.
  *
  * Call [setFrames] with the frames as they are now (after every edit) and [setViewport] when the user
  * scrolls. Only frames whose [PreviewKey] has no cached file are rendered. A result is applied only if
@@ -70,7 +83,9 @@ class PreviewQueue(
     private val running = HashSet<Batch>()
     private var current: Int? = null
     private var visible: Set<Int> = emptySet()
+    private var soon: Set<Int> = emptySet()
     private var held = false
+    private var reach = Reach.ALL
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val state = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
 
@@ -121,11 +136,28 @@ class PreviewQueue(
         }
     }
 
-    /** Tells the queue what the user is looking at; waiting work is reordered at once. */
-    fun setViewport(current: Int?, visible: Set<Int>) {
+    /**
+     * Tells the queue what the user is looking at; waiting work is reordered at once. [soon] are frames that
+     * will be needed next (playback read-ahead); they come after [current] and before [visible].
+     */
+    fun setViewport(current: Int?, visible: Set<Int>, soon: Set<Int> = emptySet()) {
         synchronized(lock) {
+            if (this.current == current && this.visible == visible && this.soon == soon) return
             this.current = current
             this.visible = visible
+            this.soon = soon
+            changed()
+        }
+    }
+
+    /**
+     * Limits what may start (see [Reach]). Used to keep this queue out of the way of more urgent work and of
+     * playback. Frames that are not started stay waiting and are rendered once the limit is lifted.
+     */
+    fun setReach(reach: Reach) {
+        synchronized(lock) {
+            if (this.reach == reach) return
+            this.reach = reach
             changed()
         }
     }
@@ -155,11 +187,11 @@ class PreviewQueue(
     private fun changed() {
         // Cancel batches that no longer have any frame they are the answer for.
         for (b in running.toList()) {
-            val useful = b.members.keys.any { i -> entries[i]?.let { it.owner === b && it.status == PreviewStatus.Rendering } == true }
+            val useful = reach != Reach.NONE && b.members.keys.any { i -> entries[i]?.let { it.owner === b && it.status == PreviewStatus.Rendering } == true }
             if (!useful) b.job.cancel()
         }
         for ((i, e) in entries) {
-            val want = e.status is PreviewStatus.Ready && e.key != null && (i == current || i in visible)
+            val want = e.status is PreviewStatus.Ready && e.key != null && rank(i) < 3
             if (want && e.lease == null) e.lease = e.key?.let { cache.acquire(it) }
             if (!want) { e.lease?.close(); e.lease = null }
         }
@@ -169,19 +201,21 @@ class PreviewQueue(
 
     private fun rank(index: Int): Int = when {
         index == current -> 0
-        index in visible -> 1
-        else -> 2
+        index in soon -> 1
+        index in visible -> 2
+        else -> 3
     }
 
     private fun nextBatch(): Batch? {
         if (running.size >= maxParallel) return null
         val c = current
+        val limit = if (held) minOf(0, reach.maxRank) else reach.maxRank
         val waiting = entries.entries
-            .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null && (!held || rank(it.key) == 0) }
+            .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null && rank(it.key) <= limit }
             .sortedWith(compareBy({ rank(it.key) }, { if (c == null) it.key else abs(it.key - c) }, { it.key }))
         if (waiting.isEmpty()) return null
-        val user = rank(waiting.first().key) < 2
-        val take = waiting.filter { (rank(it.key) < 2) == user }.take(if (user) batches.userBatch else batches.backgroundBatch)
+        val user = rank(waiting.first().key) < 3
+        val take = waiting.filter { (rank(it.key) < 3) == user }.take(if (user) batches.userBatch else batches.backgroundBatch)
         val members = take.associate { it.key to it.value.key!! }
         val batch = Batch(members)
         for (i in members.keys) entries.getValue(i).apply { status = PreviewStatus.Rendering; owner = batch }

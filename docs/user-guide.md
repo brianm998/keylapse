@@ -129,7 +129,7 @@ Photos added to the folder later are reported but don’t join the saved project
 | Linux | `~/.cache/keylapse` | `~/.local/share/keylapse/projects` | `~/.local/share/keylapse` |
 | Windows | `%LOCALAPPDATA%\Keylapse\Cache` | `%APPDATA%\Keylapse\projects` | `%APPDATA%\Keylapse` |
 
-Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has separate preview storage targets of 8 GiB for playback, 4 GiB for browsing and 256 MiB for thumbnails. Older previews are removed as space is needed. Files in use may take the cache over its target. Temporary finals and saved video segments need extra space.
+Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has one preview storage target of 12 GiB, shared by the Frame view, the filmstrip, the grid and the curves, and a separate 256 MiB for thumbnails. When an engine has keyframes in the sequence, its previews are made too, after the engine in use is done and never during playback. Older previews are removed as space is needed. Files in use may take the cache over its target. Temporary finals and saved video segments need extra space.
 
 To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports. Your finished movie goes to the destination you chose.
 
