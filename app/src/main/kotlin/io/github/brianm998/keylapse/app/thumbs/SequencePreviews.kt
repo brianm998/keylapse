@@ -212,10 +212,13 @@ internal class SequencePreviews(
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
                 q.appliedRecord = record
             }
+            // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
+            val isVersus = !isActive && id == inputs.viewer?.versus
             q.normal.setViewport(current, visible, soon)
             q.normal.setReach(
                 when {
                     isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
+                    isVersus && !inputs.playing -> if (ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true) Reach.NEEDED else Reach.ALL
                     inputs.playing || ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true -> Reach.NONE
                     else -> Reach.ALL
                 },
@@ -225,7 +228,7 @@ internal class SequencePreviews(
             q.before.setViewport(base, emptySet())
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
             val values = q.boostValues
-            val on = isActive && inputs.boost && values != null
+            val on = (isActive || isVersus) && inputs.boost && values != null
             // Boosted visible frames must not wait behind the normal queue's other work.
             q.normal.setHold(on)
             if (!on || values == null) {

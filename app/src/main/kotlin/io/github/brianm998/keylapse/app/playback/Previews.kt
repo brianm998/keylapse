@@ -23,7 +23,7 @@ internal class PreviewJobs(private val project: Project, controls: List<ControlS
 internal val Project.edge get() = maxOf(preview.width, preview.height)
 
 /** What the Frame view needs: the current frame, the compare reference (negative: the "Before" of that frame) and the read-ahead. */
-internal data class Viewport(val current: Int, val reference: Int?, val ahead: List<Int>)
+internal data class Viewport(val current: Int, val reference: Int?, val ahead: List<Int>, val versus: String? = null)
 
 /** The engine's name as the playback bar and the picture marks show it. */
 internal fun engineLabel(id: String): String = when (EngineKind.parse(id)) {
