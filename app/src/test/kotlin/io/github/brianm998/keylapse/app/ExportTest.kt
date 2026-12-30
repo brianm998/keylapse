@@ -911,6 +911,7 @@ class ExportTest {
     @Test fun anExistingOutputOfOneEngineStopsTheStart() = runBlocking {
         val (r, c) = twoEngines(6)
         Files.writeString(r.root.resolve("out").resolve("clip-adobe.mov"), "x")
+        c.recompute()
         assertTrue(c.summary.value.problems.any { "clip-adobe.mov already exists" in it }, c.summary.value.problems.toString())
         assertFalse(c.summary.value.canStart)
     }
