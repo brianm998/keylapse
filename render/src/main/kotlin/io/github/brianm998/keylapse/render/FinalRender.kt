@@ -115,7 +115,8 @@ class FinalRender(
                             }
                         }
                         done = verified
-                        reference = found.journal.reference.takeIf { done.isNotEmpty() }
+                        // The journal does not record the image format (the fingerprint does, and it matched): it is this one.
+                        reference = found.journal.reference?.copy(format = format.imageFormat).takeIf { done.isNotEmpty() }
                     }
                 }
                 val keep = done.mapNotNull { it.file }.toMutableSet()

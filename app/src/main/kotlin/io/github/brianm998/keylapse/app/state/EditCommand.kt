@@ -216,3 +216,55 @@ private fun Project.editExisting(controlId: String, change: (List<Keyframe>) -> 
     val existing = keyframes.byControl[controlId] ?: throw IllegalArgumentException("no keyframes for '$controlId'")
     return editKeyframes(existing.control, change)
 }
+
+/** The project after a keyframe edit with the other set-up engines brought along, and how many of them changed. */
+data class KeyframeSync(val project: Project, val otherEnginesRemoved: Boolean)
+
+/** True for the edits that can add, move or remove keyframe frames of the active engine. */
+fun EditCommand.changesKeyframeFrames(): Boolean = when (this) {
+    is EditCommand.AddKeyframe, is EditCommand.MoveKeyframe, is EditCommand.DeleteKeyframe,
+    is EditCommand.ApplySuggestedKeyframes -> true
+    else -> false
+}
+
+/**
+ * Keeps every set-up engine on the same keyframe frames. Compares the active engine's keyframe frames in [before]
+ * and [after] and updates the other set-up engines of [after] to match:
+ * - A frame that appears gets a keyframe on each slider that already has keyframes there, with the value its
+ *   curve had in [before]. Values are taken before anything is removed.
+ * - A frame that disappears loses all its keyframes there.
+ * - A move of one frame to a new one (with [command] a move) carries the keyframes with their values.
+ * Changing a value, or keying another slider on a frame that is already a keyframe frame, changes nothing else.
+ */
+fun syncKeyframeFrames(before: Project, after: Project, command: EditCommand): KeyframeSync {
+    val old = keyframeFrames(before.keyframes).toSet()
+    val new = keyframeFrames(after.keyframes).toSet()
+    val appeared = new - old
+    val gone = old - new
+    // An engine that was not set up before is being set up by hand; the others are not changed for it.
+    if ((appeared.isEmpty() && gone.isEmpty()) || old.isEmpty()) return KeyframeSync(after, false)
+    val moveFrom = (command as? EditCommand.MoveKeyframe)?.from?.takeIf { it in gone && appeared.size == 1 && gone.size == 1 }
+    val moveTo = (command as? EditCommand.MoveKeyframe)?.to?.takeIf { moveFrom != null && it in appeared }
+    var removed = false
+    var engines = after.engines
+    for ((id, record) in before.engines) {
+        if (id == before.engine.id || !record.isSetUp) continue
+        val tracks = record.keyframes.byControl.values.filter { it.frames.isNotEmpty() }.map { track ->
+            val keep = track.frames.filter { it.frame !in gone }
+            val next = when {
+                moveFrom != null && moveTo != null ->
+                    track.frames.map { if (it.frame == moveFrom) it.copy(frame = moveTo) else it }
+                else -> keep + appeared.filter { f -> track.frames.none { it.frame == f } }
+                    .map { Keyframe(it, track.valueAt(it)) }
+            }
+            if (next.size < track.frames.size) removed = true
+            Keyframes(track.control, next)
+        }.filter { it.frames.isNotEmpty() }
+        val layer = KeyframeLayer(tracks)
+        engines = engines + (id to record.copy(
+            keyframes = layer,
+            analysis = record.analysis?.copy(state = DeflickerState.STALE),
+        ))
+    }
+    return KeyframeSync(after.copy(engines = engines), removed)
+}
