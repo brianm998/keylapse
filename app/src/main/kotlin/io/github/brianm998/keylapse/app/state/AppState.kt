@@ -134,8 +134,12 @@ class AppState(
         val h = _history.value ?: return EditResult.Rejected("no sequence is open")
         // The open project, not the history's snapshot: a plain engine switch is not a history step.
         val current = _sequence.value!!.project
+        var otherRemoved = false
         val result = try {
-            command.apply(current)
+            command.apply(current).let { applied ->
+                if (applied === current || !command.changesKeyframeFrames()) applied
+                else syncKeyframeFrames(current, applied, command).also { otherRemoved = it.otherEnginesRemoved }.project
+            }
         } catch (e: IllegalArgumentException) {
             return EditResult.Rejected(e.message ?: "invalid edit")
         } catch (e: IllegalStateException) {
@@ -148,7 +152,8 @@ class AppState(
             else -> Long.MAX_VALUE
         }
         if (gesture) gestureFirst = false
-        publish(h.record(command, result, clock.millis(), window, from = current.engine), result)
+        val name = if (otherRemoved) "${command.name} (also in other engines)" else command.name
+        publish(h.record(command, result, clock.millis(), window, from = current.engine, name = name), result)
         EditResult.Applied
     }
 
