@@ -21,7 +21,7 @@ class GithubEnvFileTest {
         assertFalse(env.hasKey())
         env.save("ghp_abc123")
         assertTrue(env.hasKey())
-        assertEquals("GITHUB_TOKEN=ghp_abc123\n", Files.readString(env.path))
+        assertEquals("KEYLAPSE_CORPUS_TOKEN=ghp_abc123\n", Files.readString(env.path))
         if (posix) assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(env.path)))
     }
 
@@ -31,11 +31,20 @@ class GithubEnvFileTest {
         Files.writeString(env.path, "# mine\nA=1\nGITHUB_TOKEN=old\nB=two words\n")
         if (posix) Files.setPosixFilePermissions(env.path, PosixFilePermissions.fromString("rw-r--r--"))
         env.save("new1")
-        assertEquals("# mine\nA=1\nB=two words\nGITHUB_TOKEN=new1\n", Files.readString(env.path))
+        assertEquals("# mine\nA=1\nB=two words\nKEYLAPSE_CORPUS_TOKEN=new1\n", Files.readString(env.path))
         if (posix) assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(env.path)))
         env.remove()
         assertEquals("# mine\nA=1\nB=two words\n", Files.readString(env.path))
         assertFalse(env.hasKey())
+    }
+
+    @Test
+    fun anOlderKeyLineCountsAndIsReplacedByTheNewName(@TempDir dir: Path) {
+        val env = GithubEnvFile(dir, os)
+        Files.writeString(env.path, "GITHUB_TOKEN=old\n")
+        assertTrue(env.hasKey())
+        env.save("fresh")
+        assertEquals("KEYLAPSE_CORPUS_TOKEN=fresh\n", Files.readString(env.path))
     }
 
     @Test

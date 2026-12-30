@@ -8,7 +8,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 /**
- * `github.env` in the config folder. Holds `GITHUB_TOKEN=...` and any other lines the user keeps there.
+ * `github.env` in the config folder. Holds `KEYLAPSE_CORPUS_TOKEN=...` (an older `GITHUB_TOKEN=...` line still counts) and any other lines the user keeps there.
  * The key is only ever written to the file: it is never returned, logged or put into an exception message.
  */
 class GithubEnvFile(
@@ -43,7 +43,7 @@ class GithubEnvFile(
         emptyList()
     }
 
-    private fun isKeyLine(line: String) = Regex("""^\s*(export\s+)?$KEY_NAME\s*=""").containsMatchIn(line)
+    private fun isKeyLine(line: String) = Regex("""^\s*(export\s+)?($KEY_NAME|$OLD_KEY_NAME)\s*=""").containsMatchIn(line)
 
     private fun replaceWith(lines: List<String>) {
         val temp = PrivateFiles.createOwnerOnly(os, dir, "github-", ".tmp")
@@ -59,6 +59,9 @@ class GithubEnvFile(
     }
 
     companion object {
-        const val KEY_NAME = "GITHUB_TOKEN"
+        const val KEY_NAME = "KEYLAPSE_CORPUS_TOKEN"
+
+        /** What earlier versions wrote; the corpus reads it when the new key is absent. */
+        const val OLD_KEY_NAME = "GITHUB_TOKEN"
     }
 }
