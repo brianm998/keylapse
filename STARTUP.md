@@ -57,7 +57,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 ### Pipeline
 
 1. **Import:** ExifTool reads the whole folder in one batch.
-2. **Choose engines:** one or more per sequence, one active at a time. Each engine keeps its own version, base values, keyframes and deflicker result in the project. An engine is set up for a sequence when it has at least one keyframe.
+2. **Choose engines:** one or more per sequence, one active at a time. Each engine keeps its own version, base values, keyframes and deflicker result in the project. An engine is set up for a sequence when it has at least one keyframe. All set-up engines keep keyframes on the same frames: an edit that adds, moves or removes a keyframe frame in one engine does the same in the others, in the same undo step; added frames keep the other engine's curve value there.
 3. **Edit:** the user sets keyframes.
 4. **Resolve:** combine the settings layers for each frame.
 5. **Write settings** in the engine's format, in an app-owned working folder.
