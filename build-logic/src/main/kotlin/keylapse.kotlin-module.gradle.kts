@@ -47,7 +47,7 @@ val allowed: Map<String, Set<String>> = mapOf(
     "core" to emptySet(),
     "process" to emptySet(),
     "project" to setOf("core"),
-    "corpus" to setOf("core", "project"),
+    "corpus" to setOf("core", "project", "process"),
     "metadata" to setOf("core", "process"),
     "engine-api" to setOf("core"),
     "engine-rawtherapee" to setOf("engine-api", "process"),
