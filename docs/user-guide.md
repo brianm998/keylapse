@@ -153,6 +153,17 @@ Open **File → Settings…** (Cmd+comma on a Mac, Ctrl+comma on Linux and Windo
 
 With Debug behaviours on, Settings shows the **GitHub key**, the **repository** name, the **local corpus folder** and the **GitHub size cap** (200 GB by default). The key is masked when you type it. After it is saved it is never shown again; the window says **Saved** and offers **Replace** and **Remove**. Saving writes `KEYLAPSE_CORPUS_TOKEN=…` to `github.env` (an older `GITHUB_TOKEN=…` line is still read when there is no new one) through a temporary file only you can read and write (mode 0600; an owner-only access list on Windows). Other lines already in that file stay. The key is never written to the project file, diagnostics or logs.
 
+### Export Test Data
+
+With Debug behaviours on, **File → Export Test Data…** (enabled after a complete render of the whole sequence with the current settings) opens a confirmation inside the window. It shows the number of frames, the picture size, each engine with its version, whether it rendered and its keypoints, the local space needed and free, and the upload size against your cap. It has two buttons, **Proceed** and **Cancel**; Cancel writes nothing.
+
+- Too little local space is said and Proceed is disabled. So is an engine without a keyframe at the first and last frame.
+- If a file is over GitHub's limit or your size cap, the dialog says Proceed will save locally only. GitHub publishes no remaining-space figure for release files, so Keylapse cannot tell whether the repository has room.
+- Without `github.env` the data is saved locally only. If the sequence is already stored, only its settings are updated.
+- The photos keep their metadata (serial number, location, name) and go to a private repository.
+
+Proceed copies the photos into the local corpus, then uploads them in the background with a progress panel and Cancel. You can keep editing; the data is what the dialog showed. Quitting while it runs asks first. Both parts continue where they stopped the next time you use Proceed, also after quitting. If the upload fails, the verified local copy is kept and the result says so.
+
 ## Common problems
 
 - **Engine missing** — Check that the command-line program is installed, restart Keylapse and inspect the start screen for missing tools. The command-line tool’s `keylapse doctor` lists paths and versions.
