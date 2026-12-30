@@ -18,6 +18,11 @@ import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
 import io.github.brianm998.keylapse.app.ui.start.startFolderOf
 import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.app.state.GithubEnvFile
+import io.github.brianm998.keylapse.app.state.SettingsStore
+import io.github.brianm998.keylapse.app.ui.settings.SettingsWindowContent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.ui.firstrun.*
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.launch
@@ -45,6 +50,7 @@ fun ApplicationScope.KeylapseWindow() {
     val engines = remember { EngineController(scope, wiring, app) }
     val guide = remember { GuidePreference(Platform.current().appDirs.dataDir) }
     var showAbout by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(guide.firstStart()) }
     val entries = remember { guideEntries(wiring.facts(VerificationStore(wiring.verificationFolder))) }
     var checking by remember { mutableStateOf<GuideEntry?>(null) }
@@ -120,6 +126,8 @@ fun ApplicationScope.KeylapseWindow() {
                 Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
                 Item("Import from Card…", onClick = imports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
+                // Cmd+comma on a Mac, Ctrl+comma elsewhere. Compose has no app-menu hook, so it sits in File [UNTESTED on a Mac].
+                Item("Settings…", shortcut = KeyShortcut(Key.Comma, meta = meta, ctrl = !meta), onClick = { showSettings = true })
                 Item("Quit", onClick = { if (exports.requestQuit()) quit() })
             }
             commands.groupBy { it.menu }.forEach { (name, items) ->
@@ -141,6 +149,18 @@ fun ApplicationScope.KeylapseWindow() {
                 onCloseRequest = { showAbout = false }, title = "About Keylapse",
                 state = rememberDialogState(width = 680.dp, height = 540.dp),
             ) { AboutDialog(wiring.tools) }
+        }
+        if (showSettings) {
+            DialogWindow(
+                onCloseRequest = { showSettings = false }, title = "Settings",
+                state = rememberDialogState(width = 560.dp, height = 560.dp),
+            ) {
+                val dirs = Platform.current().appDirs
+                SettingsWindowContent(
+                    remember { SettingsStore(dirs.dataDir) },
+                    remember { GithubEnvFile(dirs.configDir, Platform.current().os) },
+                )
+            }
         }
         if (showGuide) {
             DialogWindow(
