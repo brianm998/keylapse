@@ -152,10 +152,11 @@ object FakeMosaicConverter {
             val text = Files.readString(raw).trim()
             val mode = text.substringBefore(' ')
             val seed = text.substringAfter(' ', "0").toIntOrNull() ?: 0
-            synchronized(this) { Files.writeString(log, "$text\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) }
             val marker = log.resolveSibling(log.fileName.toString() + "." + text.replace(' ', '-') + ".seen")
             val second = Files.exists(marker)
             Files.writeString(marker, "x")
+            // The marker comes first: a test that sees the log line may end this process at once.
+            synchronized(this) { Files.writeString(log, "$text\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND) }
             val dng = out.resolve(raw.fileName.toString().substringBeforeLast('.') + ".dng")
             when {
                 mode == "fail" -> println("*** Error: Failed to convert '${raw.fileName}' ***")

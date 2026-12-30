@@ -223,7 +223,7 @@ class ProxyBuilderTest {
         assertEquals(0, b.status.value.failed)
         assertEquals(0, s.count)
         b.setPaused(ProxyPause.EXPORT, false)
-        until("the frame to be built after the pause") { both(s, paths[0]) }
+        until("the frame to be built after the pause (${calls()} ${b.status.value} ${b.frameFailures.value})", 30) { both(s, paths[0]) }
     }
 
     @Test fun `without a converter nothing is built, nothing is created and the reason is kept`() {

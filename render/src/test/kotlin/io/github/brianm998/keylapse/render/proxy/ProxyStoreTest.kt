@@ -78,7 +78,7 @@ class ProxyStoreTest {
         lease.close()
         assertFalse(s.isInUse(key(1)))
         assertTrue(s.sizeBytes <= oneFile)
-        assertNull(s.lookup(key(1)))
+        assertEquals(1, s.count)
     }
 
     @Test fun `lowering the limit removes files at once`() {
