@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.render.preview
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
 import java.nio.file.Files
@@ -64,9 +65,15 @@ class PreviewQueueTest {
 
     private val seen = mutableListOf<List<FrameJob>>()
     private var failProxies = false
+
+    /** While [gating], every engine call waits for a permit; [cancelled] counts calls stopped while they waited. */
+    private val permits = Channel<Unit>(Channel.UNLIMITED)
+    private var gating = false
+    private var cancelled = 0
     private val proxyEngine = object : RawEngine by fake {
         override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
             seen.add(jobs)
+            if (gating) try { permits.receive() } catch (e: CancellationException) { cancelled++; throw e }
             if (failProxies && jobs.any { it.fromProxy }) return flowOf(*jobs.map { FrameResult.Failed(it.index, "bad proxy", true) }.toTypedArray())
             return fake.renderPreviews(jobs, longEdge)
         }
@@ -329,5 +336,177 @@ class PreviewQueueTest {
             assertIs<PreviewStatus.Ready>(s)
             assertTrue(Files.exists(s.file), "visible frame $i must still be on disk")
         }
+    }
+
+    // --- drafts first, the full preview after a pause ---
+
+    private fun TestScope.draftQueue(p: Proxies?, parallel: Int = 1, policy: BatchPolicy = BatchPolicy(1, 1)) =
+        PreviewQueue(scopeFor(testScheduler), proxyEngine, "1.0", cache, 32, parallel, policy, p, PreviewDetail.QUARTER)
+
+    private fun renders() = seen.flatten().map { it.index to it.fromProxy }
+
+    private fun PreviewQueue.ready(i: Int) = statuses.value.getValue(i) as PreviewStatus.Ready
+
+    private val allProxied = Proxies((0 until 8).associateWith { 4 })
+
+    @Test fun `the current frame gets a draft and then its full preview, the others only drafts`() = runTest {
+        val q = draftQueue(allProxied)
+        q.setViewport(2, setOf(1, 2, 3), emptySet(), setOf(2))
+        q.setFrames(jobs(6))
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS - 1)
+        runCurrent()
+        assertTrue(q.statuses.value.values.all { it is PreviewStatus.Ready && it.draft })
+        assertTrue(q.ready(2).fullComing, "the current frame's draft says its full preview is coming")
+        assertFalse(q.ready(3).fullComing)
+        assertTrue(renders().all { it.second }, "no full render before the pause is over")
+        val draftPicture = q.ready(2).picture
+        assertNotNull(draftPicture)
+        advanceTimeBy(2)
+        advanceUntilIdle()
+        assertEquals(listOf(2 to false), renders().filter { !it.second })
+        val full = q.ready(2)
+        assertFalse(full.draft)
+        assertFalse(full.fullComing)
+        assertEquals(setOf(0, 1, 3, 4, 5), q.statuses.value.filterValues { (it as PreviewStatus.Ready).draft }.keys)
+        assertEquals(6 + 1, renders().size)
+        // The draft and the full preview of the same settings name the same picture.
+        assertEquals(draftPicture, full.picture)
+    }
+
+    @Test fun `scrubbing and playback start no full render`() = runTest {
+        val q = draftQueue(allProxied)
+        q.setFrames(jobs(8))
+        for (f in 0 until 8) {
+            q.setViewport(f, emptySet(), emptySet(), setOf(f))
+            advanceTimeBy(FULL_PREVIEW_PAUSE_MS / 2)
+        }
+        runCurrent()
+        assertTrue(renders().all { it.second }, "a frame that is current for less than the pause gets no full render")
+        // Playback: nothing is wanted in full, however long it plays.
+        q.setViewport(3, emptySet(), setOf(4, 5), emptySet())
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS * 10)
+        runCurrent()
+        assertTrue(renders().all { it.second })
+        // Resting on a frame starts exactly one.
+        q.setViewport(5, emptySet(), emptySet(), setOf(5))
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        advanceUntilIdle()
+        assertEquals(listOf(5 to false), renders().filter { !it.second })
+    }
+
+    @Test fun `the order is the current draft, soon and visible drafts, the full previews, the drafts of the rest`() = runTest {
+        gating = true
+        val q = draftQueue(allProxied)
+        q.setViewport(2, setOf(4), setOf(1, 3), setOf(2, 1))
+        q.setFrames(jobs(6))
+        runCurrent()
+        repeat(3) { permits.send(Unit); runCurrent() }
+        // The pause is over while the draft of frame 4 is still held back by the gate.
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        repeat(8) { permits.send(Unit); runCurrent() }
+        advanceUntilIdle()
+        assertEquals(
+            listOf(2 to true, 1 to true, 3 to true, 4 to true, 2 to false, 1 to false, 0 to true, 5 to true),
+            renders(),
+        )
+    }
+
+    @Test fun `a full render that is no longer wanted is cancelled and the frame keeps its draft`() = runTest {
+        gating = true
+        val q = draftQueue(Proxies((0 until 3).associateWith { 4 }))
+        q.setViewport(1, emptySet(), emptySet(), setOf(1))
+        q.setFrames(jobs(3))
+        runCurrent()
+        repeat(3) { permits.send(Unit); runCurrent() }
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        runCurrent()
+        assertEquals(1 to false, renders().last(), "the full render of frame 1 is running")
+        assertEquals(0, cancelled)
+        // The user moves on: nobody wants it any more.
+        q.setViewport(2, emptySet(), emptySet(), setOf(2))
+        runCurrent()
+        assertEquals(1, cancelled)
+        assertTrue(q.ready(1).draft)
+        assertFalse(q.ready(1).fullComing)
+    }
+
+    @Test fun `an edit cancels the full render of the old settings and the old result never replaces the new one`() = runTest {
+        gating = true
+        val q = draftQueue(Proxies((0 until 2).associateWith { 4 }))
+        q.setViewport(0, emptySet(), emptySet(), setOf(0))
+        q.setFrames(jobs(2))
+        runCurrent()
+        repeat(2) { permits.send(Unit); runCurrent() }
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        runCurrent()
+        assertEquals(0 to false, renders().last())
+        val oldPicture = q.ready(0).picture
+        q.setFrames(jobs(2, mapOf(0 to 1.5)))
+        runCurrent()
+        assertEquals(1, cancelled)
+        // The new settings get a draft at once; the full preview waits for a new pause.
+        permits.send(Unit)
+        runCurrent()
+        assertTrue(q.ready(0).draft)
+        assertNotEquals(oldPicture, q.ready(0).picture)
+        assertEquals(1, renders().count { it.first == 0 && !it.second })
+        permits.send(Unit)
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        advanceUntilIdle()
+        assertFalse(q.ready(0).draft)
+        assertEquals(2, renders().count { it.first == 0 && !it.second })
+    }
+
+    @Test fun `a frame never goes back from full to draft for the same settings`() = runTest {
+        val q = draftQueue(allProxied)
+        q.setViewport(1, emptySet(), emptySet(), setOf(1))
+        q.setFrames(jobs(3))
+        advanceTimeBy(FULL_PREVIEW_PAUSE_MS + 1)
+        advanceUntilIdle()
+        val full = q.ready(1)
+        assertFalse(full.draft)
+        val before = renders().size
+        q.setViewport(2, emptySet(), emptySet(), setOf(2))
+        q.setFrames(jobs(3))
+        q.setDetail(PreviewDetail.EIGHTH)
+        advanceUntilIdle()
+        assertEquals(full.file, q.ready(1).file)
+        assertFalse(q.ready(1).draft)
+        assertEquals(2, renders().count { it.first == 1 }, "its draft and its full preview, and nothing again")
+        assertTrue(renders().size >= before)
+        // A fresh queue finds the cached full preview and shows it without drafting or rendering.
+        seen.clear()
+        val again = draftQueue(allProxied)
+        again.setFrames(jobs(3))
+        advanceUntilIdle()
+        assertFalse(again.ready(1).draft)
+        assertEquals(full.file, again.ready(1).file)
+        assertTrue(renders().isEmpty(), "every picture, draft or full, was cached")
+    }
+
+    @Test fun `frames without a proxy are rendered in full at once, with no draft`() = runTest {
+        val q = draftQueue(Proxies(mapOf(0 to 4)))
+        q.setViewport(1, emptySet(), emptySet(), setOf(1))
+        q.setFrames(jobs(3))
+        runCurrent()
+        assertEquals(setOf(1 to false, 2 to false, 0 to true), renders().toSet())
+        assertTrue(q.ready(1).let { !it.draft && !it.fullComing })
+        assertEquals(listOf(1 to false), renders().take(1), "the current frame comes first")
+    }
+
+    @Test fun `without proxies the renders are the same whatever the viewport says about full previews`() = runTest {
+        val plain = draftQueue(null)
+        plain.setViewport(1, setOf(0, 1), setOf(2), setOf(1))
+        plain.setFrames(jobs(4))
+        advanceUntilIdle()
+        val withFull = renders()
+        seen.clear()
+        val other = draftQueue(null)
+        other.setViewport(1, setOf(0, 1), setOf(2))
+        other.setFrames(jobs(4, mapOf(0 to 1.0, 1 to 1.0, 2 to 1.0, 3 to 1.0)))
+        advanceUntilIdle()
+        assertEquals(withFull, renders())
+        assertTrue(renders().none { it.second })
+        assertTrue(other.statuses.value.values.all { it is PreviewStatus.Ready && !it.draft && !it.fullComing })
     }
 }
