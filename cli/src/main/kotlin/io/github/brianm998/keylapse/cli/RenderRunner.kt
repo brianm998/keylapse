@@ -230,7 +230,7 @@ class RenderRunner(
         var done = 0
         val started = nanoTime()
         var runDirectory: Path? = null
-        val journalDirectory = work.segments.resolve("final-$sourceId")
+        val journalDirectory = RenderJournal.runDirectory(work.segments, source, probe.id)
         var completed = false
         val finalRender = FinalRender(
             selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version,
