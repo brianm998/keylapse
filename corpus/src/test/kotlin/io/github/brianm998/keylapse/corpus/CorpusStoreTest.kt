@@ -38,7 +38,9 @@ class CorpusStoreTest {
         }
     }
 
-    private fun space(free: Long?) = DiskSpace { free }
+    private fun space(free: Long?) = object : DiskSpace {
+        override fun freeBytes(path: Path): Long? = free
+    }
 
     private fun tmp(): Path = Files.createTempDirectory("kl-corpus").toRealPath()
 
