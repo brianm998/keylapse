@@ -1,0 +1,263 @@
+package io.github.brianm998.keylapse.app
+
+import io.github.brianm998.keylapse.app.playback.Viewport
+import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
+import io.github.brianm998.keylapse.app.thumbs.removeOldPreviewFiles
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.project.*
+import io.github.brianm998.keylapse.render.preview.PreviewCache
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.*
+
+/** One owner per sequence: one cache, one queue set per engine that is set up, the active engine first. */
+class SequencePreviewsTest {
+    private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    @AfterTest fun stop() { scope.cancel() }
+
+    private fun layer(vararg frames: Pair<Int, Double>) =
+        KeyframeLayer(listOf(Keyframes(exposure, frames.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })))
+
+    private fun sources(dir: Path, count: Int): Path {
+        val src = Files.createDirectory(dir.resolve("src"))
+        for (n in 1..count) Files.write(src.resolve("$n.raw"), byteArrayOf(n.toByte()))
+        return src
+    }
+
+    /** "fake" is active; "other" is set up as well unless [otherSetUp] is false. */
+    private fun project(src: Path, count: Int, otherSetUp: Boolean = true, otherVersion: String = "1.0"): Project {
+        val one = Project(
+            src.toString(), (1..count).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", "1.0"),
+            preview = PreviewSettings(64, 48),
+        ).withKeyframes(layer(1 to 0.0, count to 1.0))
+        if (!otherSetUp) return one
+        return one.withEngine(EngineRef("other", otherVersion)).withKeyframes(layer(2 to 1.0)).withEngine(EngineRef("fake", "1.0"))
+    }
+
+    private class Counting(
+        private val out: Path,
+        override val id: String,
+        private val log: MutableList<Pair<String, Int>>,
+        @Volatile var delayMs: Long = 0,
+        private val detection: Detection = Detection.Installed("1.0", Path.of("fake-engine")),
+    ) : RawEngine by FakeEngine(out, id, detection) {
+        val jobs: MutableList<Int> = Collections.synchronizedList(ArrayList())
+        val finished = AtomicInteger()
+        val running = AtomicInteger()
+        private val calls = AtomicInteger()
+
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flow {
+            this@Counting.jobs += jobs.map { it.index }
+            for (j in jobs) log += id to j.index
+            running.incrementAndGet()
+            try {
+                if (delayMs > 0) delay(delayMs)
+                emitAll(FakeEngine(out.resolve("run-${calls.incrementAndGet()}"), id).renderPreviews(jobs, longEdge))
+                finished.addAndGet(jobs.size)
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+    }
+
+    private suspend fun until(what: String, check: () -> Boolean) {
+        try {
+            withTimeout(20_000) { while (!check()) delay(10) }
+        } catch (e: TimeoutCancellationException) {
+            fail("timed out waiting for $what")
+        }
+    }
+
+    private class Rig(
+        val previews: SequencePreviews,
+        val projects: MutableStateFlow<Project>,
+        val playing: MutableStateFlow<Boolean>,
+        val boost: MutableStateFlow<Boolean>,
+        val cache: PreviewCache,
+    ) {
+        fun ready(id: String) = previews.progress.value[id]?.ready ?: 0
+    }
+
+    private fun rig(dir: Path, p: Project, vararg engines: RawEngine, playing: Boolean = false): Rig {
+        val byId = engines.associateBy { it.id }
+        val projects = MutableStateFlow(p)
+        val flag = MutableStateFlow(playing)
+        val boost = MutableStateFlow(false)
+        val cache = PreviewCache(dir.resolve("cache"), 100_000_000)
+        val previews = SequencePreviews(scope, cache, 64, { ref -> byId[ref.id] ?: error("${ref.id} is not set up here") }, projects, boost, flag)
+        return Rig(previews, projects, flag, boost, cache)
+    }
+
+    @Test
+    fun baseAndResolvedPreviewsUseSeparateQueueKeys(@TempDir dir: Path) = runBlocking {
+        val p = project(sources(dir, 3), 3, otherSetUp = false).withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25))))
+        val r = rig(dir, p, Counting(dir.resolve("out"), "fake", ArrayList()))
+        try {
+            r.previews.setViewer(Viewport(1, null, emptyList()))
+            val queues = withTimeout(10_000) { r.previews.active.filterNotNull().first() }
+            withTimeout(10_000) { queues.statuses.first { it[1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            r.previews.setViewer(Viewport(1, -1, emptyList()))
+            val result = withTimeout(10_000) { queues.statuses.first { it[-1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            assertNotEquals(result[-1], result[1])
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun withOneEngineTheViewerAndTheStripShareEveryRender(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val r = rig(dir, project(sources(dir, 8), 8, otherSetUp = false), fake)
+        try {
+            // The Frame view and the strip want the same frames, and the strip wants more.
+            r.previews.setViewer(Viewport(2, null, listOf(3, 4, 5)))
+            r.previews.setView(2, setOf(1, 2, 3, 4, 5, 6))
+            until("all frames ready") { r.ready("fake") == 8 }
+            assertEquals((1..8).toList(), fake.jobs.sorted(), "each frame was rendered exactly once")
+            assertEquals(8, r.cache.count)
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun twoEnginesBothRenderWithoutSwitchingTheActiveOneFirst(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val other = Counting(dir.resolve("out2"), "other", log)
+        val r = rig(dir, project(sources(dir, 8), 8), fake, other)
+        try {
+            r.previews.setViewer(Viewport(1, null, listOf(2, 3)))
+            until("both engines ready") { r.ready("fake") == 8 && r.ready("other") == 8 }
+            val order = synchronized(log) { log.toList() }
+            assertEquals(16, order.size)
+            assertTrue(order.indexOfLast { it.first == "fake" } < order.indexOfFirst { it.first == "other" }, "$order")
+            assertEquals(setOf("fake", "other"), r.previews.engineIds)
+            assertEquals(2, r.cache.count / 8, "one cache holds both engines' pictures")
+            assertEquals(16, r.cache.count)
+            // Switching the active engine reuses the queues and renders nothing again.
+            val queues = r.previews.queuesOf("other")
+            r.projects.value = r.projects.value.withEngine(EngineRef("other", "1.0"))
+            until("other is active") { r.previews.active.value?.ref?.id == "other" }
+            assertSame(queues, r.previews.active.value)
+            delay(200)
+            assertEquals(8, fake.jobs.size)
+            assertEquals(8, other.jobs.size)
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun aSliderEditOnTheActiveEngineIsServedBeforeMoreBackgroundWork(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val other = Counting(dir.resolve("out2"), "other", log, delayMs = 600)
+        val r = rig(dir, project(sources(dir, 6), 6), fake, other)
+        try {
+            r.previews.setViewer(Viewport(1, null, emptyList()))
+            until("active ready and background started") { r.ready("fake") == 6 && other.running.get() > 0 }
+            val finishedBefore = other.finished.get()
+            val edited = r.projects.value.withKeyframes(layer(1 to 0.0, 6 to 2.0))
+            val before = r.previews.active.value!!.normal.statuses.value[6]
+            r.projects.value = edited
+            until("edit rendered") { r.previews.active.value!!.normal.statuses.value[6].let { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready && it != before } }
+            assertEquals(finishedBefore, other.finished.get(), "no background batch finished before the edit was served")
+            until("background resumes and finishes") { r.ready("other") == 6 }
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun nothingBackgroundStartsWhilePlaying(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val other = Counting(dir.resolve("out2"), "other", log)
+        val r = rig(dir, project(sources(dir, 8), 8), fake, other, playing = true)
+        try {
+            r.previews.setViewer(Viewport(1, null, listOf(2, 3)))
+            until("the needed frames") { fake.jobs.toSet() == setOf(1, 2, 3) }
+            delay(400)
+            assertEquals(setOf(1, 2, 3), fake.jobs.toSet(), "only the current frame and the read-ahead render while playing")
+            assertTrue(other.jobs.isEmpty(), "the other engine does not start while playing")
+            r.playing.value = false
+            until("everything renders once playback stops") { r.ready("fake") == 8 && r.ready("other") == 8 }
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun undoingAnEnginesKeyframesStopsItsRendersAndClosingStopsAll(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val other = Counting(dir.resolve("out2"), "other", log, delayMs = 60_000)
+        val p = project(sources(dir, 4), 4)
+        val r = rig(dir, p, fake, other)
+        try {
+            r.previews.setViewer(Viewport(1, null, emptyList()))
+            until("the other engine is rendering in the background") { r.ready("fake") == 4 && other.running.get() > 0 }
+            r.projects.value = p.withEngine(EngineRef("other", "1.0")).withKeyframes(KeyframeLayer()).withEngine(EngineRef("fake", "1.0"))
+            until("the other engine is gone") { r.previews.queuesOf("other") == null && other.running.get() == 0 }
+            assertNull(r.previews.progress.value["other"])
+            // Closing stops what is still running.
+            fake.delayMs = 60_000
+            r.projects.value = r.projects.value.withKeyframes(layer(1 to 0.5, 4 to 1.5))
+            until("the active engine is rendering again") { fake.running.get() > 0 }
+            r.previews.close()
+            until("nothing renders after closing") { fake.running.get() == 0 && other.running.get() == 0 }
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun anEngineAtAnotherVersionOrNotInstalledRendersNothingAndSaysWhy(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val newer = Counting(dir.resolve("out2"), "other", log, detection = Detection.Installed("2.0", Path.of("x")))
+        val r = rig(dir, project(sources(dir, 3), 3), fake, newer)
+        try {
+            r.previews.setViewer(Viewport(1, null, emptyList()))
+            until("the version mismatch is reported") { r.previews.progress.value["other"]?.unavailable != null }
+            val why = r.previews.progress.value.getValue("other")
+            assertTrue("1.0" in why.unavailable!! && "2.0" in why.unavailable!!, why.unavailable)
+            assertEquals(0, why.ready)
+            assertTrue(newer.jobs.isEmpty(), "it was never asked to render")
+            assertEquals(3, r.ready("fake"), "the other engine does not hold the active one back")
+        } finally { r.previews.close() }
+    }
+
+    @Test
+    fun anEngineThatCannotBeOpenedOrHasNoStoredVersionIsReported(@TempDir dir: Path) = runBlocking {
+        val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())
+        val fake = Counting(dir.resolve("out"), "fake", log)
+        val r = rig(dir, project(sources(dir, 3), 3), fake)
+        try {
+            r.previews.setViewer(Viewport(1, null, emptyList()))
+            until("the missing engine is reported") { r.previews.progress.value["other"]?.unavailable == "other is not set up here" }
+            assertEquals("other is not set up here", r.previews.failures.value["other"])
+            until("the active one renders") { r.ready("fake") == 3 }
+        } finally { r.previews.close() }
+        val blank = rig(dir.resolve("b").also { Files.createDirectories(it) }, project(sources(dir.resolve("b"), 3), 3, otherVersion = ""), fake)
+        try {
+            until("the blank version is reported") { blank.previews.progress.value["other"]?.unavailable?.contains("not recorded") == true }
+        } finally { blank.previews.close() }
+    }
+
+    @Test
+    fun oldPreviewFilesAreRemovedFromTheWorkingFolderOnly(@TempDir dir: Path) {
+        val source = Files.createDirectory(dir.resolve("source"))
+        val photo = Files.write(source.resolve("a.raw"), byteArrayOf(1))
+        val work = WorkingFolder.create(dir.resolve("work"), "seq", source)
+        val old = Files.write(work.previews.resolve("0123.jpg"), byteArrayOf(1, 2, 3))
+        val leftover = Files.write(work.previews.resolve("0123.1.tmp"), byteArrayOf(1))
+        val kept = Files.write(work.previews.resolve("notes.txt"), byteArrayOf(1))
+        val cached = Files.write(Files.createDirectories(work.previews.resolve("cache")).resolve("abcd.jpg"), byteArrayOf(1, 2))
+        val outside = Files.write(dir.resolve("outside.jpg"), byteArrayOf(9))
+        val link = Files.createSymbolicLink(work.previews.resolve("link.jpg"), outside)
+        removeOldPreviewFiles(work)
+        assertFalse(Files.exists(old))
+        assertFalse(Files.exists(leftover))
+        assertTrue(Files.exists(kept) && Files.exists(cached) && Files.exists(outside) && Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        assertTrue(Files.exists(photo), "the source folder is untouched")
+    }
+}

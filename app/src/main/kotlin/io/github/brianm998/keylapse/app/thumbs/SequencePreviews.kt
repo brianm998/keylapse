@@ -1,53 +1,296 @@
 package io.github.brianm998.keylapse.app.thumbs
 
 import androidx.compose.runtime.*
+import io.github.brianm998.keylapse.app.playback.PreviewJobs
+import io.github.brianm998.keylapse.app.playback.Viewport
+import io.github.brianm998.keylapse.app.playback.boostFrames
 import io.github.brianm998.keylapse.app.state.OpenSequence
+import io.github.brianm998.keylapse.app.state.PlaybackState
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.boostShown
-import io.github.brianm998.keylapse.app.playback.boostFrames
-import io.github.brianm998.keylapse.app.playback.boostJobs
-import io.github.brianm998.keylapse.engine.boostValues
 import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.ApproximatePreview
 import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.boosted
+import io.github.brianm998.keylapse.engine.boostValues
+import io.github.brianm998.keylapse.project.EngineRecord
+import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.project.WorkingFolderException
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
-import io.github.brianm998.keylapse.verify.EngineOption
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import io.github.brianm998.keylapse.render.preview.Reach
+import io.github.brianm998.keylapse.verify.EngineChoice
+import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.EngineSelection
+import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.*
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
+/** The one preview cache of a sequence: the sum of the two it replaced (the Frame view's 8 GiB and the strip's 4 GiB). */
+internal const val PREVIEW_CACHE_BYTES = 12L * 1024 * 1024 * 1024
+
+/** How many frames of one engine have a preview, are waiting for one, or failed; [unavailable] says why it renders nothing. */
+internal data class EngineProgress(val ready: Int, val waiting: Int, val failed: Int, val unavailable: String? = null)
+
 /**
- * The queues of the filmstrip, the grid and the curves: [normal] holds the whole sequence; [boosted] shares its
- * cache and renders only what Boost shows. [view] is what the filmstrip and the grid show now.
+ * The queues of one engine at one locked version: [normal] holds the whole sequence; [boosted] shares its cache and
+ * renders only what Boost shows; [before] and [boostedBefore] hold the single "Before" frame of compare mode.
+ * Edits replace jobs in these same queues.
  */
-internal class SequenceQueues(val normal: PreviewQueue, val boosted: PreviewQueue) {
-    class View(val current: Int?, val visible: Set<Int>)
+internal class EngineQueues(
+    val ref: EngineRef,
+    val normal: PreviewQueue,
+    val before: PreviewQueue,
+    val boosted: PreviewQueue,
+    val boostedBefore: PreviewQueue,
+    val controls: List<ControlSpec>,
+    val boostValues: Map<String, SettingValue>?,
+    val approximation: ApproximatePreview?,
+    /** Why this engine cannot render, once a render found out; null while nothing is wrong. */
+    val unavailable: StateFlow<String?>,
+    private val job: Job,
+) {
+    internal var appliedRecord: EngineRecord? = null
 
-    val view = MutableStateFlow(View(null, emptySet()))
+    /** The statuses of the normal pictures; negative slots are the "Before" versions. */
+    val statuses: Flow<Map<Int, PreviewStatus>> = combine(normal.statuses, before.statuses) { a, b ->
+        if (b.isEmpty()) a else a + b.mapKeys { -it.key }
+    }
 
-    fun setViewport(current: Int?, visible: Set<Int>) {
-        normal.setViewport(current, visible)
-        view.value = View(current, visible)
+    /** The statuses of the boosted pictures; negative slots are the "Before" versions. */
+    val boostStatuses: Flow<Map<Int, PreviewStatus>> = combine(boosted.statuses, boostedBefore.statuses) { a, b ->
+        if (b.isEmpty()) a else a + b.mapKeys { -it.key }
+    }
+
+    /** Something of this engine is waiting or rendering now (read from the queues, not from a copy that may lag). */
+    fun isBusy() = all().any { q -> q.statuses.value.values.any { it == PreviewStatus.Waiting || it == PreviewStatus.Rendering } }
+
+    internal fun all() = listOf(normal, before, boosted, boostedBefore)
+
+    /** Stops every render of this engine and lets go of its files. */
+    fun close() {
+        all().forEach { it.setFrames(emptyList()) }
+        job.cancel()
     }
 }
 
-/** One queue per open project and locked engine. Edits replace jobs in that same queue. */
+/**
+ * Everything that makes preview pictures for one open sequence: one [PreviewCache] and, for every engine that is
+ * set up (has a keyframe) and for the active one, one [EngineQueues]. The Frame view, the filmstrip, the grid and
+ * the curves all read the active engine's queues, and tell this owner what they need through [setViewer] and
+ * [setView]; the owner combines those needs: the current frame, then the playback read-ahead, then the visible
+ * frames, then the rest.
+ *
+ * The active engine renders first. The others render only while the active engine has nothing waiting and nothing
+ * plays, and stop as soon as it gets new work. Nothing outside the active engine's needs starts during playback.
+ * An engine that is not installed, or installed at another version than the one stored for it, renders nothing
+ * and says why in [progress]. Switching the active engine reuses the queues and their finished pictures.
+ *
+ * [close] (or cancelling [parent]) stops every render.
+ */
+internal class SequencePreviews(
+    parent: CoroutineScope,
+    val cache: PreviewCache,
+    private val edge: Int,
+    /** The engine for a locked engine; throws with the reason in words if it cannot be used at all. */
+    private val engineFor: (EngineRef) -> RawEngine,
+    projects: Flow<Project>,
+    /** True while boosted pictures are wanted (Boost on and nothing playing). */
+    boost: Flow<Boolean>,
+    playing: Flow<Boolean>,
+) {
+    private class View(val current: Int?, val visible: Set<Int>)
+
+    private class Inputs(
+        val project: Project, val boost: Boolean, val playing: Boolean,
+        val viewer: Viewport?, val view: View, val busy: Set<String>,
+    )
+
+    private val job = SupervisorJob(parent.coroutineContext[Job])
+    private val scope = CoroutineScope(parent.coroutineContext + job)
+    private val viewer = MutableStateFlow<Viewport?>(null)
+    private val view = MutableStateFlow(View(null, emptySet()))
+    private val busy = MutableStateFlow<Set<String>>(emptySet())
+    private val queues = HashMap<String, EngineQueues>()
+    private val cannotOpen = HashMap<String, Pair<EngineRef, String>>()
+    private val _active = MutableStateFlow<EngineQueues?>(null)
+    private val _progress = MutableStateFlow<Map<String, EngineProgress>>(emptyMap())
+    private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** The queues of the active engine; null until they exist, or when that engine cannot be opened (see [failures]). */
+    val active: StateFlow<EngineQueues?> get() = _active
+
+    /** Per engine id: frames ready, waiting and failed; the reason when it renders nothing. */
+    val progress: StateFlow<Map<String, EngineProgress>> get() = _progress
+
+    /** Per engine id: why it could not be opened at all. */
+    val failures: StateFlow<Map<String, String>> get() = _failures
+
+    /** The engine ids that have queues now. */
+    val engineIds: Set<String> get() = synchronized(queues) { queues.keys.toSet() }
+
+    /** The queues of engine [id], whether or not it is the active one; null when it has none. */
+    fun queuesOf(id: String): EngineQueues? = synchronized(queues) { queues[id] }
+
+    init {
+        scope.launch {
+            val inputs = combine(
+                combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
+                combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
+            ) { (p, b, pl), (v, w, bs) -> Inputs(p, b, pl, v, w, bs) }
+            inputs.conflate().collect { apply(it) }
+        }
+    }
+
+    /** What the Frame view shows: current frame, the compare reference (negative: the "Before" of that frame) and the read-ahead. */
+    fun setViewer(viewport: Viewport?) { viewer.value = viewport }
+
+    /** What the filmstrip and the grid show now (and frames a dialog shows). */
+    fun setView(current: Int?, visible: Set<Int>) { view.value = View(current, visible) }
+
+    fun close() { job.cancel() }
+
+    private fun apply(inputs: Inputs) {
+        val project = inputs.project
+        val activeId = project.engine.id
+        val wanted = LinkedHashMap<String, EngineRef>()
+        wanted[activeId] = project.engine
+        for (ref in project.setUpEngines) wanted.putIfAbsent(ref.id, ref)
+        synchronized(queues) {
+            // An engine that is no longer wanted (its keyframes were undone) or whose locked version changed stops now.
+            for ((id, q) in queues.toMap()) if (wanted[id] != q.ref) { q.close(); queues.remove(id); dropProgress(id) }
+            cannotOpen.keys.retainAll { wanted[it] == cannotOpen.getValue(it).first }
+            for ((id, ref) in wanted) if (id !in queues && id !in cannotOpen) open(ref)
+            _failures.value = cannotOpen.mapValues { it.value.second }
+        }
+        val current = inputs.viewer?.current ?: inputs.view.current
+        val soon = inputs.viewer?.let { it.ahead.toSet() + listOfNotNull(it.reference?.takeIf { r -> r > 0 }) }.orEmpty()
+        val visible = inputs.view.visible
+        val beforeFrame = inputs.viewer?.reference?.takeIf { it < 0 }?.let { -it }
+        // The active engine goes first, so that its new work is known before the others are let loose.
+        val ordered = synchronized(queues) { queues.toMap() }.entries.sortedBy { it.key != activeId }
+        for ((id, q) in ordered) {
+            val isActive = id == activeId
+            val p = if (isActive) project else project.viewedThrough(id) ?: continue
+            val record = project.recordOf(id)
+            if (q.appliedRecord != record) {
+                val jobs = PreviewJobs(p, q.controls)
+                q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
+                q.appliedRecord = record
+            }
+            q.normal.setViewport(current, visible, soon)
+            q.normal.setReach(
+                when {
+                    isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
+                    inputs.playing || ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true -> Reach.NONE
+                    else -> Reach.ALL
+                },
+            )
+            val jobs = PreviewJobs(p, q.controls)
+            val base = beforeFrame.takeIf { isActive }
+            q.before.setViewport(base, emptySet())
+            q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
+            val values = q.boostValues
+            val on = isActive && inputs.boost && values != null
+            // Boosted visible frames must not wait behind the normal queue's other work.
+            q.normal.setHold(on)
+            if (!on || values == null) {
+                q.boosted.setFrames(emptyList())
+                q.boostedBefore.setFrames(emptyList())
+                continue
+            }
+            val shown = visible + listOfNotNull(inputs.viewer?.reference?.takeIf { it > 0 })
+            q.boosted.setFrames(boostFrames(p, current, shown).sorted().map { jobs.job(it).boosted(values) })
+            q.boosted.setViewport(current, shown)
+            q.boostedBefore.setViewport(base, emptySet())
+            q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
+        }
+        _active.value = synchronized(queues) { queues[activeId] }
+    }
+
+    private fun dropProgress(id: String) {
+        _progress.update { it - id }
+        busy.update { it - id }
+    }
+
+    private fun open(ref: EngineRef) {
+        fun refuse(why: String) {
+            cannotOpen[ref.id] = ref to why
+            _progress.update { it + (ref.id to EngineProgress(0, 0, 0, why)) }
+        }
+        if (ref.version.isBlank()) return refuse("Its version is not recorded yet; choose this engine once to lock it")
+        val engine = try {
+            engineFor(ref)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return refuse(e.message ?: "The ${ref.id} engine cannot be used")
+        }
+        val child = SupervisorJob(job)
+        val cs = CoroutineScope(scope.coroutineContext + child)
+        val unavailable = MutableStateFlow<String?>(null)
+        val detection = cs.async(start = CoroutineStart.LAZY) { engine.detect() }
+        // The installed version is checked only when a cache miss has to be rendered; never mix versions.
+        val locked = object : RawEngine by engine {
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                val why = when (val d = detection.await()) {
+                    Detection.NotInstalled -> "${engine.id} is not installed"
+                    is Detection.Broken -> d.reason
+                    is Detection.Installed -> if (d.version == ref.version) null
+                    else "This sequence needs ${engine.id} ${ref.version}, installed ${d.version}"
+                }
+                if (why != null) {
+                    unavailable.value = why
+                    error(why)
+                }
+                return engine.renderPreviews(jobs, longEdge)
+            }
+        }
+        val normal = PreviewQueue(cs, locked, ref.version, cache, edge)
+        val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1)
+        val boosted = PreviewQueue(cs, locked, ref.version, cache, edge)
+        val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1)
+        val q = EngineQueues(
+            ref, normal, before, boosted, boostedBefore, engine.controls(ref.version), engine.boostValues(ref.version),
+            engine.approximatePreview(), unavailable, child,
+        )
+        queues[ref.id] = q
+        cs.launch {
+            combine(normal.statuses, unavailable) { s, why ->
+                EngineProgress(
+                    s.values.count { it is PreviewStatus.Ready },
+                    s.values.count { it == PreviewStatus.Waiting || it == PreviewStatus.Rendering },
+                    s.values.count { it is PreviewStatus.Failed },
+                    why,
+                )
+            }.collect { p -> _progress.update { it + (ref.id to p) } }
+        }
+        cs.launch {
+            combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> busy.update { if (on) it + ref.id else it - ref.id } }
+        }
+    }
+}
+
+/** The preview owner of the open sequence, for the Frame view and the strip, grid and curves. Null until it exists. */
 @Composable
-internal fun rememberPreviews(session: Session, sequence: OpenSequence?): SequenceQueues? {
-    val status by session.engines.status.collectAsState()
-    val option = status.option ?: return null
-    if (sequence == null || status.installed != sequence.project.engine) return null
-    return key(session, sequence.file, sequence.project.engine, sequence.project.preview, option) {
-        produceState<SequenceQueues?>(null) {
+internal fun rememberPreviews(session: Session, sequence: OpenSequence?): SequencePreviews? {
+    if (sequence == null) return null
+    val p = sequence.project
+    return key(session, sequence.file, p.sourceFolder, p.frames, p.preview) {
+        produceState<SequencePreviews?>(null) {
             try {
-                session.runPreviews(sequence, option) { value = it }
+                session.runPreviews(sequence) { value = it }
             } catch (e: WorkingFolderException) {
                 System.err.println("Preview folder unavailable: ${e.message}")
             } catch (e: IOException) {
@@ -57,41 +300,57 @@ internal fun rememberPreviews(session: Session, sequence: OpenSequence?): Sequen
     }
 }
 
-internal suspend fun Session.runPreviews(sequence: OpenSequence, option: EngineOption, publish: (SequenceQueues) -> Unit) =
+/** Runs the previews of [sequence] until cancelled; everything stops when it is. */
+internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (SequencePreviews) -> Unit): Unit =
     withContext(Dispatchers.IO) {
         val project = sequence.project
         val source = Path.of(project.sourceFolder)
         val work = WorkingFolder.create(wiring.workBase, Session.workName(source), source)
-        val engine = wiring.engineFor(option, work.settings.resolve("preview-engine"))
-        val version = project.engine.version
-        val controls = engine.controls(version)
-        val disk = PreviewCache(work.previews.resolve("cache"), 4L * 1024 * 1024 * 1024)
-        val queue = PreviewQueue(this, engine, version, disk, maxOf(project.preview.width, project.preview.height))
-        val boosted = PreviewQueue(this, engine, version, disk, maxOf(project.preview.width, project.preview.height))
-        val queues = SequenceQueues(queue, boosted)
-        val boostValues = engine.boostValues(version)
-        publish(queues)
-        launch {
-            combine(app.sequence.filterNotNull(), app.boost, app.playback, queues.view) { open, boost, playback, view ->
-                if (open.file != sequence.file || open.project.engine != project.engine) return@combine
-                val on = boostValues != null && boostShown(boost, playback)
-                // Boosted visible frames must not wait behind the normal queue's other work.
-                queue.setHold(on)
-                if (!on || boostValues == null) {
-                    boosted.setFrames(emptyList())
-                    return@combine
+        removeOldPreviewFiles(work)
+        val cache = PreviewCache(work.previews.resolve("cache"), PREVIEW_CACHE_BYTES)
+        val previews = SequencePreviews(
+            this, cache, maxOf(project.preview.width, project.preview.height),
+            engineFor = { ref ->
+                val kind = EngineKind.parse(ref.id) ?: error("Unknown engine: ${ref.id}")
+                val option = when (val choice = EngineChoice.select(wiring.facts(VerificationStore(wiring.verificationFolder)), kind)) {
+                    is EngineSelection.Chosen -> choice.option
+                    is EngineSelection.Refused -> error(choice.reason)
                 }
-                val frames = boostFrames(open.project, view.current, view.visible)
-                boosted.setFrames(boostJobs(open.project.previewJobs(controls), frames, boostValues))
-                boosted.setViewport(view.current, view.visible)
-            }.collect { }
-        }
-        app.sequence.filterNotNull().collect { open ->
-            if (open.file == sequence.file && open.project.engine == project.engine) {
-                queue.setFrames(open.project.previewJobs(controls))
-            }
+                val out = work.settings.resolve("preview-engine").resolve(ref.id)
+                Files.createDirectories(out)
+                wiring.engineFor(option, out)
+            },
+            projects = app.sequence.filterNotNull().filter { it.file == sequence.file }.map { it.project },
+            boost = combine(app.boost, app.playback) { b, pl -> boostShown(b, pl) },
+            playing = app.playback.map { it == PlaybackState.PLAYING },
+        )
+        publish(previews)
+        try {
+            awaitCancellation()
+        } finally {
+            previews.close()
         }
     }
+
+/**
+ * Deletes the JPEGs the Frame view kept directly in the previews folder before there was one cache (now in its
+ * `cache` folder). Only plain files directly inside the app's own working folder; never anything else.
+ */
+internal fun removeOldPreviewFiles(work: WorkingFolder) {
+    val root = work.root.toRealPath()
+    val folder = work.previews.toRealPath()
+    if (!folder.startsWith(root) || folder == root) return
+    try {
+        Files.newDirectoryStream(folder).use { stream ->
+            for (p in stream) {
+                val name = p.fileName.toString()
+                if ((name.endsWith(".jpg") || name.endsWith(".tmp")) && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    try { Files.deleteIfExists(p) } catch (_: IOException) { }
+                }
+            }
+        }
+    } catch (_: IOException) { }
+}
 
 /** The one place the project's layers are combined; the preview jobs and the curves strip both read it. */
 internal fun Project.resolvedSettings(controls: List<ControlSpec>): List<ResolvedFrame> {
