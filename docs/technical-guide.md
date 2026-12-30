@@ -283,6 +283,18 @@ app.displayDialogs = old;
 | `CameraRAWSettingsType.SELECTED` | Error: invalid enumeration value |
 | `app.open(file)` without options | Follows the XMP, but depth and colour space come from user preferences |
 
+Formats **[UNTESTED]** (the real Photoshop has not been run for them; they are covered by fakes only):
+
+| Format | Open as | Save with |
+| --- | --- | --- |
+| `TIFF16` | `BitsPerChannelType.SIXTEEN` | `TiffSaveOptions` as above **[TESTED]** |
+| `TIFF8` | `BitsPerChannelType.EIGHT` | the same `TiffSaveOptions` |
+| `JPEG` | `BitsPerChannelType.EIGHT` | `JPEGSaveOptions`, `quality = 12`, `embedColorProfile = true` |
+
+- Photoshop develops every format when it is in use, so changing the format never changes the program behind the look. All keep sRGB and leave `o.settings` unset.
+- The generated `jobs.json` carries one `["raw URI","target URI","FORMAT"]` line per frame; `render.jsx` accepts only `TIFF16`, `TIFF8` or `JPEG` there. `PhotoshopFinals` checks the file against the requested format (3 or 6 bytes per pixel for TIFF, `OutputProbe` for JPEG, and the reported size for all).
+- Without Photoshop, DNG Converter makes `TIFF8` (decoded from its preview) and `JPEG` (its extracted full-size JPEG moved into place unchanged, not compressed again). `TIFF16` is refused, not retryable. Its finals are labelled "8-bit final". `AdobeEngine.supportedFormats()` reports the formats for the case in use.
+
 - `osascript` returns success even when files fail. Have the script log one result line per frame.
 - Close only documents the script opened, and restore `displayDialogs` even after an error. Tell the user before starting.
 - A notarized build needs the `com.apple.security.automation.apple-events` entitlement and `NSAppleEventsUsageDescription` **[DOCUMENTED, not tested]**.
