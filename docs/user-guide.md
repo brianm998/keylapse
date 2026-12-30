@@ -120,6 +120,14 @@ Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has separate
 
 To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports. Your finished movie goes to the destination you chose.
 
+## Settings and Debug behaviours
+
+Open **File → Settings…** (Cmd+comma on a Mac, Ctrl+comma on Linux and Windows). The Mac app menu is not used; the item sits in the File menu [UNTESTED on a Mac]. Settings are kept in `settings.json` in the preferences folder listed below.
+
+**Debug behaviours** is off until you turn it on, and stays as you leave it after a restart. The first time you turn it on, Keylapse explains that test data can be uploaded to GitHub, that this needs `~/.config/keylapse/github.env`, and that you can enter the key in Settings. You can skip this and work locally. The notice shows once.
+
+With Debug behaviours on, Settings shows the **GitHub key**, the **repository** name, the **local corpus folder** and the **GitHub size cap** (200 GB by default). The key is masked when you type it. After it is saved it is never shown again; the window says **Saved** and offers **Replace** and **Remove**. Saving writes `GITHUB_TOKEN=…` to `github.env` through a temporary file only you can read and write (mode 0600; an owner-only access list on Windows). Other lines already in that file stay. The key is never written to the project file, diagnostics or logs.
+
 ## Common problems
 
 - **Engine missing** — Check that the command-line program is installed, restart Keylapse and inspect the start screen for missing tools. The command-line tool’s `keylapse doctor` lists paths and versions.

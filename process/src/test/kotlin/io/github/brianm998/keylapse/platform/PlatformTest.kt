@@ -220,6 +220,9 @@ class AppDirsTest {
         val win = WindowsAppDirs(home, mapOf("APPDATA" to "/r", "LOCALAPPDATA" to "/l"))
         assertEquals(Path.of("/r/Keylapse"), win.dataDir)
         assertEquals(Path.of("/l/Keylapse/Cache"), win.cacheDir)
+        assertEquals(Path.of("/Users/u/.config/keylapse"), mac.configDir)
+        assertEquals(Path.of("/home/u/.config/keylapse"), LinuxAppDirs(home, mapOf("XDG_DATA_HOME" to "/x/d")).configDir)
+        assertEquals(Path.of("/home/u/.config/keylapse"), win.configDir)
     }
 
     @Test
@@ -291,5 +294,23 @@ class FileClonerTest {
         assertFailsWith<SourceFolderViolation> { WindowsFileCloner(SourceFolderGuard()).clone(src, root.resolve("in").resolve("x")) }
         assertFalse(ran)
         assertFalse(Files.exists(root.resolve("in").resolve("x")))
+    }
+}
+
+class PrivateFilesTest {
+    @Test
+    fun `a private temp file is owner only from its creation`(@org.junit.jupiter.api.io.TempDir dir: Path) {
+        val os = OperatingSystem.fromName(System.getProperty("os.name"))
+        val file = PrivateFiles.createOwnerOnly(os, dir, "x-", ".tmp")
+        assertTrue(java.nio.file.Files.isRegularFile(file))
+        if (os != OperatingSystem.WINDOWS) {
+            assertEquals(
+                "rw-------",
+                java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(file)),
+            )
+        } else {
+            val acl = java.nio.file.Files.getFileAttributeView(file, java.nio.file.attribute.AclFileAttributeView::class.java)
+            assertEquals(1, acl.acl.size)
+        }
     }
 }
