@@ -72,7 +72,7 @@ sealed interface FrameResult {
 - Each engine has its own record (D17 in `STARTUP.md`). `Project.base`, `keyframes`, `deflicker` and `analysis` read the active engine's record; `setUpEngines` lists engines with keyframes and `viewedThrough(id)` shows the project through another set-up engine without changing the active one. Edits, deflicker runs and stale marking touch the active engine only. Switching engine starts an empty record or brings back the engine's own, including its deflicker result, not marked stale.
 - A stored version that differs from the installed one after switching back shows the version notice; an unknown version (from migration) takes the installed one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
-- Implemented in the `project` module: `ProjectFile` (schema version 5, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 5; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
+- Implemented in the `project` module: `ProjectFile` (schema version 5, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 5; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base), `WorkingFolder` (settings, previews, proxies, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
@@ -250,6 +250,29 @@ exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
 - It can hang (LRTimelapse's changelog describes ending converter processes after five minutes). Kill it on a stall and retry the unfinished files.
 - `-lossy -side 1600` was slower than full size, and stored previews as JPEG XL. Use full-size previews and shrink them in the app.
 - The XMP behaviour is undocumented, so run the settings check on every new version. Pass files in chunks.
+
+### Raw proxies [TESTED, one camera]
+
+A **proxy** is a small raw file (DNG) made once from the original raw, 4x or 8x smaller on each side. Later previews can be rendered from it; finals never are. This section is what item 2 of the raw proxies plan builds and stores. Nothing renders from proxies yet.
+
+Evidence **[TESTED: Adobe DNG Converter 19.1, RawTherapee 5.13, Apple M5 Ultra, macOS 27.2, 24-megapixel Sony ILCE-9 compressed ARW, 2026-12-29; the Mac was busy with other work]**:
+
+- `Adobe DNG Converter -mp -u -p0 -d OUT raws...` writes an uncompressed mosaic DNG (one 16-bit strip). Averaging same-colour samples gives a mosaic with the same 2x2 pattern, which is written as a smaller DNG. Both engines open it.
+- Size per frame: 4x (1512 x 1006) about 3.2 MB, 8x (756 x 502) about 1.1 MB. For 1,472 frames about 4.8 GB and 1.5 GB.
+- Time for 48 frames: the converter 1.5 s, shrinking to both sizes about 10 s with a slow prototype that started one JVM per file.
+- Adobe's `-lossy -side N` DNGs do **not** work: RawTherapee refuses them (JPEG XL), and when they are made uncompressed it opens them with badly wrong colours (linear RGB).
+- `NewRawImageDigest` (tag 51111) **must be removed**. If it stays, DNG Converter still writes a correct-looking DNG but prints `Failed to convert`, which the engine rightly rejects. Without it there were no errors. Keylapse removes tags 50972 and 51111 from the first directory.
+- Other cameras are **[UNTESTED]**. So are cameras whose DNG carries opcode lists (gain maps, bad-pixel lists): the code leaves them as they are, though their coordinates would no longer fit the smaller image **[DESIGN]**.
+
+Format **[DESIGN]**, in `render/.../proxy`:
+
+- `MosaicDng` reads and writes the converter's own output only. It finds the full-size image through the first directory's `SubIFDs` (330) and accepts it only if it is a classic TIFF with photometric 32803, a 2x2 `CFARepeatPatternDim`, one sample of 16 bits, compression 1 and one strip that ends the file. Anything else (X-Trans, linear, tiles, compression, data after the pixels) is "not supported", which is not an error; a file that ends too early or points outside itself is "damaged".
+- For a factor f, output sample (x, y) is the rounded mean of the f x f same-colour samples of its block: the block starts at (x/2*2f + x%2, y/2*2f + y%2) and steps by 2. The output is (w / 2f * 2) x (h / 2f * 2), so the pattern and its phase never change. Samples are 16-bit integers from file to file; no image classes are used.
+- Updated in the full-size directory: width (256), height (257), rows per strip (278), strip byte count (279), `DefaultCropOrigin` (50719), `DefaultCropSize` (50720) and `ActiveArea` (50829). Values are scaled from the source's own, the active area and crop origin keep even edges, and the crop stays inside the image. The file is cut off after the new strip. Both byte orders work.
+- `ProxyStore` keeps `<sha256 of key>.dng` in the `proxies` area of the working folder. The key is the source path, size and modified time, the converter version, the factor and a format version (`ProxyKey.FORMAT_VERSION`), so replacing a source or updating the converter makes the old proxy stale. Files are written under a temporary name and renamed; the index is rebuilt from the files at start (last use from the modified time); leftovers are deleted and a damaged file counts as missing. The limit is 12 GiB per sequence; the least recently used go first, never a file held by a lease.
+- `ProxyBuilder` clones raws into `proxies/scratch` (as the engines do), runs the converter in chunks of at most 12 frames (4 while the current or a visible frame is waiting) through `ProcessRunner` with a stall timeout, reads its `Failed to convert` lines (the exit code is never believed), retries frames it never reported on once each alone, makes the 4x and 8x proxies, reopens and checks each, and deletes the large DNG at once, so scratch holds one chunk (about 64 MB per frame is reserved).
+- Order: the current frame, the visible frames, then the rest by distance from the current frame. One converter process at a time. Playback, an export and a user render (a picture the user needs now or soon) each pause the work and end a converter run in progress; the frames in it are tried again afterwards.
+- Without DNG Converter, on Linux, with an unsupported mosaic, or with too little free disk space, nothing is built and `ProxyBuilder.status` keeps one short reason, which the app writes to its log. A frame that failed is not tried again until its source or the converter changes. Previews then work exactly as without proxies.
 
 ### Photoshop finals [TESTED]
 

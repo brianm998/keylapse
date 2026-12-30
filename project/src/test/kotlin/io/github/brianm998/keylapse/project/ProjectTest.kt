@@ -329,8 +329,8 @@ class ProjectTest {
     fun workingFolderHasAreas() {
         val source = tmp()
         val wf = WorkingFolder.create(tmp(), "proj", source)
-        for (d in listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs)) assertTrue(Files.isDirectory(d))
-        assertEquals(5, listOf(wf.settings, wf.previews, wf.finals, wf.segments, wf.logs).toSet().size)
+        for (d in listOf(wf.settings, wf.previews, wf.proxies, wf.finals, wf.segments, wf.logs)) assertTrue(Files.isDirectory(d))
+        assertEquals(6, listOf(wf.settings, wf.previews, wf.proxies, wf.finals, wf.segments, wf.logs).toSet().size)
     }
 
     @Test

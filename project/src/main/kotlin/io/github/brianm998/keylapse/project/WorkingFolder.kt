@@ -11,6 +11,7 @@ class WorkingFolderException(message: String) : Exception(message)
 class WorkingFolder private constructor(val root: Path) {
     val settings: Path = root.resolve("settings")
     val previews: Path = root.resolve("previews")
+    val proxies: Path = root.resolve("proxies")
     val finals: Path = root.resolve("finals")
     val segments: Path = root.resolve("segments")
     val logs: Path = root.resolve("logs")
@@ -28,7 +29,7 @@ class WorkingFolder private constructor(val root: Path) {
             val root = baseFolder.toAbsolutePath().resolve(name)
             requireOutside(root, sourceFolder)
             val folder = WorkingFolder(root)
-            for (dir in listOf(folder.settings, folder.previews, folder.finals, folder.segments, folder.logs)) {
+            for (dir in listOf(folder.settings, folder.previews, folder.proxies, folder.finals, folder.segments, folder.logs)) {
                 Files.createDirectories(dir)
             }
             return folder
