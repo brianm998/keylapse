@@ -238,12 +238,12 @@ class FfmpegEncodeTest {
         }
         writer.dispose()
 
-        fun decode(images: ImageSequence, formats: Set<String>, name: String): ByteArray {
+        fun decode(images: ImageSequence, formats: Set<String>, name: String): ByteArray = runBlocking {
             val out = dir.resolve("$name.mov")
             log(name).use { assertIs<VideoOutcome.Done>(encoder().encode(images, rate, cw, ch, out, it, sourceFormats = formats)) }
             val raw = dir.resolve("$name.rgb")
             ff("-i", out.toString(), "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", raw.toString())
-            return Files.readAllBytes(raw)
+            Files.readAllBytes(raw)
         }
         val fromTiff = decode(ImageSequence(tiffDir, "f%03d.tif", 0, 1), SourceFormats.TIFF16, "c16")
         val fromJpeg = decode(ImageSequence(jpgDir, "f%03d.jpg", 0, 1), SourceFormats.JPEG, "cjpg")
