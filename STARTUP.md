@@ -15,7 +15,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 - Import a folder of raw frames and read its metadata.
 - Keyframe development settings, with interpolation between keyframes.
 - Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop), several per sequence, each with its own settings and its own locked version.
-- Edit against fast 8-bit previews, then render finals again from the raws in 16-bit.
+- Edit against fast 8-bit previews, then render finals again from the raws in 16-bit, unless the user chooses 8-bit or the engine offers nothing else; those finals are labelled 8-bit.
 - Remove flicker by measuring previews and correcting exposure in the raw settings.
 - Export 10-bit or better video.
 - Verify every engine on each machine and version: real 16-bit output, and settings that take effect.
@@ -63,7 +63,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 5. **Write settings** in the engine's format, in an app-owned working folder.
 6. **Preview:** the engine renders 8-bit frames into a cache.
 7. **Deflicker:** measure previews, adjust the deflicker layer, repeat.
-8. **Final:** the engine renders 16-bit TIFFs in chunks.
+8. **Final:** the engine renders finals in chunks: 16-bit TIFFs unless the user chooses 8-bit (TIFF or JPEG) or the engine offers nothing else, and then they are labelled 8-bit.
 9. **Encode:** FFmpeg encodes each chunk to ProRes, then joins them by stream copy.
 
 Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg as files and never pass through Java or Compose image classes, which usually hold 8 bits per channel.

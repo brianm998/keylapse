@@ -16,7 +16,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 
 - Never create, change or delete anything in the user's source folder. The one exception is card import (D15 in STARTUP.md): it may add new files to the destination folder the user chose, never replaces one, and never writes to the card.
 - Never trust an exit code. Check that the output exists, opens and has the right size.
-- Never let final frames pass through 8-bit image classes. TIFFs go from engine to FFmpeg as files.
+- Finals are 16-bit unless the user chooses 8-bit (8-bit TIFF or JPEG) or the engine offers nothing else, and are then labelled 8-bit. Never let 16-bit final frames pass through 8-bit image classes. Finals go from engine to FFmpeg as files.
 - Never call an engine 16-bit before the bit-depth check passes for that version on that machine.
 - Pass process arguments as a list, never as a shell string.
 - Keep `core` pure Kotlin with no I/O.

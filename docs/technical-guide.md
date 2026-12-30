@@ -370,6 +370,8 @@ ffmpeg -framerate 24 -start_number 0 -i f%03d.tif -frames:v 25 \
 - Hardware encoders (`prores_videotoolbox`, `hevc_videotoolbox`) **[TESTED]** on the default arm64 Mac, macOS 27.2, FFmpeg 9.1. See the [comparison](results/hardware-encoders.md) (`VID-3`).
 - FFmpeg's licence depends on its build; including `libx265` makes it GPL.
 
+Finals are 16-bit unless the user chooses 8-bit or the engine offers nothing else, and are then labelled 8-bit. The encoder accepts only the source pixel formats of the chosen format: `rgb48le`/`rgb48be` (16-bit TIFF), `rgb24` (8-bit TIFF), `yuvj444p`/`yuvj422p`/`yuvj420p` (JPEG); anything else is refused. The filter needs no change for JPEG **[TESTED: one 6000x4000 frame, RawTherapee, FFmpeg 9.1, ProRes 422 HQ at 3000x2000, 2026-12-29: average luma 402.0 from 16-bit TIFF, 400.7 from 8-bit TIFF and from JPEG; PSNR against the 16-bit version 53.3 dB and 49.4 dB]**. The settings check must pass for any render; the bit-depth check is needed only for a 16-bit choice. The disk estimate is 6 bytes per pixel for 16-bit TIFF, 3 for 8-bit TIFF and 1.5 for JPEG **[DESIGN: about twice the 0.6 to 0.75 measured at quality 95]**.
+
 A 16-bit TIFF takes `width x height x 6` bytes: about 72 MB at 12 MP. Render 25 to 50 frames, encode a segment, verify its frame count, delete the TIFFs, then join:
 
 ```bash

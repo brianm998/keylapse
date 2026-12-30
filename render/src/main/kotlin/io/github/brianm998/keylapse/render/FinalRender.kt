@@ -23,12 +23,14 @@ class FinalRender(
     private val disk: DiskSpace = DiskSpace.SYSTEM,
     /** The engine version the render started with. When set, it is checked before every chunk. */
     private val lockedVersion: String? = null,
-    /** 16 normally; 8 only for an engine whose output is labelled "8-bit final". */
-    private val finalBits: Int = 16,
+    /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
+    private val format: PhotoFormat = PhotoFormat.TIFF16,
     private val export: ExportSettings = ExportSettings(),
 ) {
-    init {
-        require(finalBits == 16 || finalBits == 8) { "finalBits must be 16 or 8" }
+    private val sourceFormats = when (format) {
+        PhotoFormat.TIFF16 -> SourceFormats.TIFF16
+        PhotoFormat.TIFF8 -> SourceFormats.TIFF8
+        PhotoFormat.JPEG -> SourceFormats.JPEG
     }
 
     /**
@@ -50,11 +52,11 @@ class FinalRender(
         }
         require(Files.notExists(target, NOFOLLOW_LINKS)) { "Cannot replace $target" }
         if (export.hevc) encoder.hevcUnavailableReason()?.let { error(it) }
-        val required = DiskSpace.requiredBytes(plan, export)
+        val required = DiskSpace.requiredBytes(plan, export, format)
         val run = journalDirectory?.also { Files.createDirectories(it) }?.toRealPath()
         val free = disk.availableBytes(run ?: parent)
         require(free >= required) {
-            "Insufficient disk space in ${run ?: parent}: need $required bytes for one TIFF chunk, segments and movie, $free available"
+            "Insufficient disk space in ${run ?: parent}: need $required bytes for one chunk of finals, segments and movie, $free available"
         }
 
         val lock = run?.let { RunLock.tryAcquire(it.resolve(RunLock.FILE)) }
@@ -134,7 +136,7 @@ class FinalRender(
                 val name = "segment" + number.toString().padStart(4, '0')
                 val images = Files.createDirectory(directory.resolve(name))
                 val batch = attempt(engine, jobs)
-                val numbering = ImageSequence(images, "f%03d.tif", 0, jobs.size)
+                val numbering = ImageSequence(images, "f%03d.${format.extension}", 0, jobs.size)
                 var accepted = 0
                 val chunkMissing = mutableListOf<MissingFrame>()
                 for (job in jobs) {
@@ -167,7 +169,6 @@ class FinalRender(
                 val sequence = numbering.copy(count = accepted)
                 val file = directory.resolve("$name.mov")
                 val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
-                val sourceFormats = if (finalBits == 8) SourceFormats.EIGHT_BIT else emptySet()
                 verify(encoder.encode(sequence, expected, file, sourceFormats), file, expected)
                 currentCoroutineContext().ensureActive()
                 sequence.all.forEach(Files::delete)
@@ -237,7 +238,7 @@ class FinalRender(
             }
             sources.append('\n')
         }
-        val exportText = "rate=${rate.numerator}/${rate.denominator} bits=$finalBits profile=${export.profile} " +
+        val exportText = "rate=${rate.numerator}/${rate.denominator} bits=${if (format == PhotoFormat.JPEG) "jpeg" else format.bitsPerSample} profile=${export.profile} " +
             (export.width?.let { "width=$it " } ?: "") +
             (if (export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
             "chunk=${plan.chunkSize} output=$target"
@@ -310,7 +311,7 @@ class FinalRender(
         val results = mutableMapOf<Int, FrameResult>()
         val reason = try {
             currentCoroutineContext().ensureActive()
-            engine.renderFinals(jobs).collect { results[it.index] = it }
+            engine.renderFinals(jobs, format).collect { results[it.index] = it }
             "Engine returned no result"
         } catch (e: CancellationException) {
             throw e
@@ -327,18 +328,19 @@ class FinalRender(
     private fun inspect(result: FrameResult, directory: Path, reference: ImageInfo?): Inspection {
         if (result is FrameResult.Failed) return Rejected(result.reason)
         val file = (result as FrameResult.Ok).file
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return Rejected("Missing TIFF: ${file.fileName}")
+        val kind = if (format == PhotoFormat.JPEG) "JPEG" else "TIFF"
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return Rejected("Missing $kind: ${file.fileName}")
         val real = try {
             file.toRealPath()
         } catch (e: IOException) {
-            return Rejected("Cannot open TIFF: ${e.message}")
+            return Rejected("Cannot open $kind: ${e.message}")
         }
-        if (!real.startsWith(directory)) return Rejected("TIFF outside engine directory")
+        if (!real.startsWith(directory)) return Rejected("$kind outside engine directory")
         val probe = OutputProbe.probe(real)
         if (probe is ProbeResult.Invalid) return Rejected(probe.reason)
         val info = (probe as ProbeResult.Ok).info
-        if (info.format != ImageFormat.TIFF || info.channels != 3 || info.bitsPerSample != finalBits) {
-            return Rejected("Expected a $finalBits-bit RGB TIFF, got $info")
+        if (info.format != format.imageFormat || info.channels != 3 || info.bitsPerSample != format.bitsPerSample) {
+            return Rejected("Expected a ${format.bitsPerSample}-bit RGB $kind, got $info")
         }
         if (reference != null && info != reference) {
             return Rejected("Size ${info.width}x${info.height}, expected ${reference.width}x${reference.height}")
