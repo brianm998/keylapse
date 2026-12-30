@@ -15,6 +15,7 @@ import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.render.DiskSpace
 import io.github.brianm998.keylapse.render.ProResEncoder
+import io.github.brianm998.keylapse.render.proxy.ProxyConverter
 import io.github.brianm998.keylapse.render.RenderEncoder
 import io.github.brianm998.keylapse.video.ExpectedVideo
 import io.github.brianm998.keylapse.video.ImageSequence
@@ -69,6 +70,10 @@ class Wiring(
     val tools: List<ToolResult> = emptyList(),
     /** The mounted volumes, to look for cards. */
     val volumes: Volumes = Volumes.None,
+    /** Adobe DNG Converter as the proxy builder runs it; null means no proxies are built (see [proxyReason]). */
+    val proxyConverter: ProxyConverter? = null,
+    /** The one short reason there is no [proxyConverter], for the log. */
+    val proxyReason: String = "Adobe DNG Converter was not found, so no proxies are built",
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -143,8 +148,17 @@ fun realWiring(): Wiring {
     val dng = install(AdobeProgram.DNG_CONVERTER)
     val photoshop = install(AdobeProgram.PHOTOSHOP)
     val host = hostOf(platform.os)
+    val dngExecutable = dng?.app?.resolve("Contents")?.resolve("MacOS")?.resolve("Adobe DNG Converter")
+        ?.takeIf { java.nio.file.Files.isRegularFile(it) }
+    val (proxyConverter, proxyReason) = when {
+        platform.os == OperatingSystem.LINUX -> null to "Proxies are not built on Linux, where Adobe DNG Converter does not run"
+        dng == null || dngExecutable == null -> null to "Adobe DNG Converter was not found, so no proxies are built"
+        else -> ProxyConverter(listOf(dngExecutable.toString()), dng.version, platform.cloner) to ""
+    }
 
     return Wiring(
+        proxyConverter = proxyConverter,
+        proxyReason = proxyReason,
         tools = results,
         metadata = { dir ->
             ExifToolReader(
