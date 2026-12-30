@@ -26,7 +26,22 @@ class FinalRender(
     /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
     private val format: PhotoFormat = PhotoFormat.TIFF16,
     private val export: ExportSettings = ExportSettings(),
+    /** The folder holding proxy DNGs. A source inside it is refused: finals are rendered from original raws only. */
+    private val proxyFolder: Path? = null,
 ) {
+    /** No final, 8-bit ones included, is ever rendered from a proxy. */
+    private fun refuseProxies(plan: ChunkPlan) {
+        val folder = proxyFolder?.toAbsolutePath()?.normalize()
+        for (job in plan.jobs) {
+            require(!job.fromProxy) { "A final cannot be rendered from a proxy: ${job.source}" }
+            if (folder != null) {
+                require(!job.source.toAbsolutePath().normalize().startsWith(folder)) {
+                    "A final cannot be rendered from a proxy: ${job.source}"
+                }
+            }
+        }
+    }
+
     private val sourceFormats = when (format) {
         PhotoFormat.TIFF16 -> SourceFormats.TIFF16
         PhotoFormat.TIFF8 -> SourceFormats.TIFF8
@@ -45,6 +60,7 @@ class FinalRender(
         journalDirectory: Path? = null,
         restart: Boolean = false,
     ): Flow<RenderEvent> = flow {
+        refuseProxies(plan)
         val parent = output.toAbsolutePath().parent.toRealPath()
         val target = parent.resolve(output.fileName)
         for (source in plan.jobs.map { it.source.toAbsolutePath().parent }.distinct()) {

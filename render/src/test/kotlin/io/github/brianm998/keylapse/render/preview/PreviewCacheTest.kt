@@ -38,6 +38,18 @@ class PreviewCacheTest {
         assertEquals(others.size, (others + base).map { it.hash }.toSet().size - 1)
     }
 
+    @Test fun `keys for full, 4x and 8x differ and a full key hashes as before`() {
+        val full = key(1)
+        val quarter = full.copy(input = PreviewInput.Proxy(4))
+        val eighth = full.copy(input = PreviewInput.Proxy(8))
+        val newFormat = full.copy(input = PreviewInput.Proxy(8, formatVersion = 99))
+        assertEquals(4, setOf(full, quarter, eighth, newFormat).map { it.hash }.toSet().size)
+        // The text of a full raw's key has no input line, so cached previews made before proxies stay valid.
+        assertFalse("input=" in full.canonical)
+        assertTrue(full.canonical.startsWith("v1\nsource=/p/IMG_1.raw\nsize=100\nmodified=5\nengine=fake\nversion=1.0\npreview=32\nset 8:exposure=n"))
+        assertTrue("input=proxy:8:format" in eighth.canonical)
+    }
+
     @Test fun `removes the least recently used first`() {
         val c = cache(3)
         for (i in 1..3) c.put(key(i), jpeg())
