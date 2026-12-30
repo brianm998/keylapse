@@ -47,6 +47,18 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         private set
     /** The engine the user chose. Differs from [engine] only for the moment between choosing and the queues arriving. */
     var wanted by mutableStateOf("")
+    /** The ids of the engines that have a keyframe (are set up). */
+    var setUp by mutableStateOf<List<String>>(emptyList())
+    /** Compare's Engines mode: the id of the engine shown beside the active one; null in the other modes. */
+    var versus by mutableStateOf<String?>(null)
+    /** The statuses of [versus]'s normal and boosted pictures. */
+    var otherStatuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
+    var otherBoostStatuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
+    /** Why [versus] shows nothing at all (not installed, wrong version, cannot open); null while nothing is wrong. */
+    var otherFailure by mutableStateOf<String?>(null)
+    /** Whether the active engine and [versus] have Boost values. */
+    var hasBoost by mutableStateOf(true)
+    var otherHasBoost by mutableStateOf(true)
     var approximation: ApproximatePreview? = null
     var controls: List<ControlSpec> = emptyList()
 
@@ -145,6 +157,40 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         return Picture(bitmap, frame.mark.text)
     }
 
+    /** Leaves the Engines mode when fewer than two engines are set up, or the one beside the active engine is gone. */
+    fun syncEngines() {
+        val current = versus ?: return
+        val others = setUp.filter { it != wanted }
+        versus = when {
+            wanted !in setUp || others.isEmpty() -> null
+            current in others -> current
+            else -> others.first()
+        }
+    }
+
+    /** The active engine's picture for the Engines mode: [shown], and says so when Boost is on but this engine has none. */
+    @Composable
+    fun activePane(slot: Int): Picture {
+        val picture = shown(slot)
+        return if (boostActive && !hasBoost && picture.boost == null) picture.copy(boost = NO_BOOST_LABEL) else picture
+    }
+
+    /** The picture of [versus] for [slot]; its failure, missing preview or lack of Boost show on its own pane only. */
+    fun otherPicture(slot: Int): Picture {
+        val id = versus ?: return Picture(null, null)
+        otherFailure?.let { return Picture(null, it) }
+        if (boostActive) {
+            if (!otherHasBoost) return ring.picture(ringSlot(id, slot), otherStatuses[slot]).copy(boost = NO_BOOST_LABEL)
+            val status = otherBoostStatuses[slot]
+            if (status is PreviewStatus.Ready) {
+                val boosted = ring.picture(ringSlot(id, boostSlot(slot)), status)
+                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL)
+            }
+        }
+        val normal = ring.picture(ringSlot(id, slot), otherStatuses[slot])
+        return if (boostPaused) normal.copy(boost = BOOST_PAUSED_LABEL) else normal
+    }
+
     /** A boosted picture only once it is ready and loaded; until then the normal one stays, with its usual mark. */
     fun picture(slot: Int): Picture {
         failure?.let { return Picture(null, it) }
@@ -169,6 +215,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     }
 }
 
+internal const val NO_BOOST_LABEL = "No Boost for this engine"
+
 /** How many frames after the current one are read ahead for an engine that is not shown. */
 private const val PREREAD_AHEAD = 2
 
@@ -187,7 +235,8 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         val boost by app.boost.collectAsState()
         val boostOn = boostShown(boost, playback)
         val player = viewer.player
-        val ref = if (mode != ViewMode.COMPARE) null else if (viewer.before) -current else viewer.reference
+        val versus = viewer.versus
+        val ref = if (mode != ViewMode.COMPARE || versus != null) null else if (viewer.before) -current else viewer.reference
         val ahead = (1..6).mapNotNull {
             val n = current + it
             if (n <= viewer.count) n else if (player.loop) (n - 1) % viewer.count + 1 else null
@@ -196,7 +245,9 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             viewer.wanted = p.engine.id
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
-            previews?.setViewer(Viewport(current, ref, ahead))
+            viewer.setUp = p.setUpEngines.map { it.id }
+            viewer.syncEngines()
+            previews?.setViewer(Viewport(current, ref, ahead, versus.takeIf { mode == ViewMode.COMPARE }))
         }
         DisposableEffect(viewer, previews) { onDispose { previews?.setViewer(null) } }
         // The queues belong to the sequence's one preview owner and outlive this viewer: only reading starts here.
@@ -215,18 +266,43 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
                     }
                 }
         }
+        // The second engine of the Engines mode: its statuses, and why it shows nothing when it cannot.
+        val allFailures by (previews?.failures ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap()) }).collectAsState()
+        val allProgress by (previews?.progress ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, EngineProgress>>(emptyMap()) }).collectAsState()
+        LaunchedEffect(viewer, previews, versus, versus?.let { allProgress.containsKey(it) }) {
+            viewer.otherStatuses = emptyMap()
+            viewer.otherBoostStatuses = emptyMap()
+            if (versus == null || previews == null) return@LaunchedEffect
+            val q = previews.queuesOf(versus) ?: return@LaunchedEffect
+            viewer.otherHasBoost = q.boostValues != null
+            coroutineScope {
+                launch { q.boostStatuses.collect { viewer.otherBoostStatuses = it } }
+                q.statuses.collect { viewer.otherStatuses = it }
+            }
+        }
+        SideEffect {
+            val active = previews?.queuesOf(p.engine.id)
+            viewer.hasBoost = active == null || active.boostValues != null
+            viewer.otherFailure = versus?.let { allFailures[it] ?: allProgress[it]?.unavailable }
+        }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
         LaunchedEffect(current) { viewer.settle() }
         // The other set-up engines: their pictures near the current frame are read too, so that a switch has them at once.
         val none = remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, EngineProgress>>(emptyMap()) }
         val progress by (previews?.progress ?: none).collectAsState()
         val others = p.setUpEngines.map { it.id }.filter { it != viewer.engine }
-        LaunchedEffect(current, ref, ahead, viewer.engine, viewer.statuses, viewer.boostStatuses, boostOn, progress, others) {
+        LaunchedEffect(current, ref, ahead, viewer.engine, viewer.statuses, viewer.boostStatuses, boostOn, progress, others, versus, viewer.otherStatuses, viewer.otherBoostStatuses) {
             val window = LinkedHashMap<Int, PreviewStatus?>()
             val mine = viewer.engine
             // Boosted pictures first: the ring keeps the earlier slots when it has to evict.
             if (boostOn) for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, boostSlot(slot))] = viewer.boostStatuses[slot]
-            for (slot in listOfNotNull(current, ref) + ahead) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
+            for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
+            // The second engine's current frame comes right after the active engine's own.
+            if (versus != null) {
+                if (boostOn) window[viewer.ringSlot(versus, boostSlot(current))] = viewer.otherBoostStatuses[current]
+                window[viewer.ringSlot(versus, current)] = viewer.otherStatuses[current]
+            }
+            for (slot in ahead) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
             // Last, so they are the first to go when the ring is full or over its memory limit.
             for (id in others) {
                 val statuses = previews?.queuesOf(id)?.normal?.statuses?.value ?: continue

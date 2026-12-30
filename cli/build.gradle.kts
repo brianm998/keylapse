@@ -94,6 +94,23 @@ tasks.register<Test>("suggestReal") {
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
+// Deliberately outside check: the corpus cases through the real render path, with the engines installed here.
+// The same code as `keylapse corpus run`; JUnit XML goes to cli/build/test-results/corpusTest. Never passes --photoshop, so Photoshop is never started.
+// Narrow it with -Pkeylapse.corpus.size=small|medium|long, -Pkeylapse.corpus.engine=rawtherapee|adobe and -Pkeylapse.corpus.cases=LABEL[:FIRST-LAST],...
+tasks.register<JavaExec>("corpusTest") {
+    group = "verification"
+    description = "Runs the active corpus cases with the installed engines and checks the output."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set(application.mainClass)
+    outputs.upToDateWhen { false }
+    val results = layout.buildDirectory.file("test-results/corpusTest/TEST-corpus.xml").get().asFile
+    val arguments = mutableListOf("corpus", "run", "--junit", results.path)
+    providers.gradleProperty("keylapse.corpus.size").orNull?.let { arguments += listOf("--size", it) }
+    providers.gradleProperty("keylapse.corpus.engine").orNull?.let { arguments += listOf("--engine", it) }
+    providers.gradleProperty("keylapse.corpus.cases").orNull?.let { arguments += it.split(',').filter(String::isNotBlank) }
+    args(arguments)
+}
+
 // Archives carry the native tools. A development install finds the system's, unless -Pkeylapse.bundleTools asks for ours.
 val bundleInstall = providers.gradleProperty("keylapse.bundleTools").map { it != "false" }.getOrElse(false)
 val bundledTools = copySpec {

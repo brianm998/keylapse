@@ -76,7 +76,7 @@ Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg
 | `process` | External process runner: timeout, cancel, logs, stall detection | nothing |
 | `transfer` | Reads a card, copies and verifies photos | `core`, `metadata`, `process` |
 | `project` | Project file, migration, working folder | `core` |
-| `corpus` | Test corpus format: sequences, settings per engine, cases (D16) | `core`, `project` |
+| `corpus` | Test corpus format: sequences, settings per engine, cases (D16); the corpus runner and its output checks | `core`, `project`, `process`, `engine-api`, `video` |
 | `metadata` | ExifTool wrapper | `core`, `process` |
 | `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
 | `engine-rawtherapee` | RawTherapee adapter | `engine-api`, `process` |
@@ -112,7 +112,7 @@ The photo is the centre of the app. The layout follows the general arrangement o
 - **Central view**, one of:
   - **Frame:** a single frame, fitted or zoomed. Playback happens here.
   - **Grid:** a scrolling grid of frames with adjustable thumbnail size, for finding frames and selecting several. A **Fit** button beside the size slider lays out all shown frames as large as possible without scrolling (down to a minimum photo size); it is on by default for Keyframes, off for All frames, and moving the slider turns it off. **[DESIGN]**, covered by offscreen tests, not yet tried by hand.
-  - **Compare:** two frames, or before and after, side by side.
+  - **Compare:** two frames, before and after, or the same frame rendered by two engines, side by side.
   - Views share one interface, so another can be added without changing the panels or the strip.
 - **Thumbnail strip:** the whole sequence along the bottom, with marks for keyframes, exposure steps, frames still rendering and failed frames. Dragging along it scrubs through the sequence. It shows the whole sequence unless the keyframe filter is on (the **All frames | Keyframes** selector at the right end of the playback bar, always in view with the count when on, or View > Show only keyframes with Command/Ctrl+K); the grid and the curves follow the same filter. With the filter on, grid tiles also show temperature and tint with a ◆ for values keyed on that frame (on lines above the frame number when the tile is narrow); with it off, or for an engine without those controls, they show none. **[DESIGN]**, with the behaviour covered by unit tests, not yet tried by hand.
 - **Boost:** a view-only switch (the Boost button on the playback bar, or View > Boost with Command/Ctrl+B) that shows photos with Vibrance and Saturation at the engine's maximum, so colour casts are easy to see while setting temperature and tint. The sliders keep the real values, a "Boost" label marks boosted pictures, playback shows normal pictures, and it never reaches the project file, undo history, curves, deflicker or exports. **[DESIGN]**, with the rendering covered by unit tests with the fake engine, not yet tried by hand.
