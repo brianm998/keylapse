@@ -25,6 +25,7 @@ import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.Prober
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
@@ -121,7 +122,8 @@ class WorkflowTest {
             }
             first.engines.choose(EngineKind.RAWTHERAPEE)
             assertEquals(EngineKind.RAWTHERAPEE.id, first.app.sequence.value!!.project.engine.id)
-            assertEquals(EngineKind.RAWTHERAPEE, first.engines.status.value.option?.engine)
+            // Each switch also starts a refresh of its own; when that one is newer, choose returns before the status is in.
+            withTimeout(30_000) { first.engines.status.first { it.option?.engine == EngineKind.RAWTHERAPEE } }
             first.runEngineCheck()!!.join()
             assertEquals(BitDepth.Verified16, first.engines.refresh().bitDepth)
             editAndBrowse(first, generated)

@@ -76,11 +76,14 @@ internal fun FrameView(viewer: Viewer) {
     }
 }
 
+/** The small mark on a draft picture whose full preview is coming. */
+internal const val DRAFT_LABEL = "draft"
+
 @Composable
 internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: String? = null, overlay: (@Composable () -> Unit)? = null) {
     Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         picture.bitmap?.let { image ->
-            Box(Modifier.aspectRatio(image.width.toFloat() / image.height)
+            Box(Modifier.aspectRatio(picture.aspect ?: (image.width.toFloat() / image.height))
                 .pointerInput(zoom, overlay != null) {
                     if (overlay != null) return@pointerInput
                     detectDragGestures { change, delta ->
@@ -99,6 +102,8 @@ internal fun Preview(picture: Picture, zoom: Zoom, modifier: Modifier, caption: 
         }
         if (caption != null) Box(Modifier.align(Alignment.TopStart).padding(6.dp)
             .background(KeylapseColors.Canvas).padding(5.dp)) { Label(caption, false) }
+        if (picture.draft && picture.bitmap != null) Text(DRAFT_LABEL, color = KeylapseColors.Text, fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(6.dp).background(KeylapseColors.Panel).padding(horizontal = 5.dp, vertical = 2.dp))
         if (picture.boost != null) Text(picture.boost, color = KeylapseColors.Text, fontSize = 13.sp,
             modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(KeylapseColors.Panel).padding(6.dp))
         if (picture.mark != null) Text(picture.mark, color = KeylapseColors.Text, fontSize = 13.sp,

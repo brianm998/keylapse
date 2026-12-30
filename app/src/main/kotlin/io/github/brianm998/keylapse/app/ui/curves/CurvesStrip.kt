@@ -237,14 +237,16 @@ private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: F
 private fun rememberLuminance(queue: PreviewQueue?, area: RelativeArea?, edge: Int): Map<Int, Double> {
     val state = remember(queue, area, edge) { mutableStateOf(emptyMap<Int, Double>()) }
     LaunchedEffect(queue, area, edge) {
-        val known = HashMap<java.nio.file.Path, Double>()
+        val known = HashMap<String, Double>()
         queue?.statuses?.collectLatest { statuses ->
             val next = withContext(Dispatchers.IO) {
                 val out = HashMap<Int, Double>()
                 for ((frame, status) in statuses) {
                     ensureActive()
-                    val file = (status as? PreviewStatus.Ready)?.file ?: continue
-                    out[frame] = known.getOrPut(file) {
+                    val ready = status as? PreviewStatus.Ready ?: continue
+                    val file = ready.file
+                    // A draft is measured like any picture; its full preview (same frame, same settings) is not measured again.
+                    out[frame] = known.getOrPut(ready.picture ?: file.toString()) {
                         try {
                             (measurePreview(file, edge, area) as? Luminance.Value)?.ev ?: Double.NaN
                         } catch (_: java.io.IOException) {

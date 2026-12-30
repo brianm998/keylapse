@@ -58,17 +58,18 @@ class AppState(
     ioContext: CoroutineContext = Dispatchers.IO,
     saveFile: (Path, Project) -> Unit = { file, project -> ProjectFile.save(file, project) },
 ) {
-    private val lock = Any()
+    // Held for every change, so the views are told only after it is released; see [PublishingLock].
+    private val lock = PublishingLock()
     internal val deflicker = DeflickerController(this, scope, lock)
 
-    private val _sequence = MutableStateFlow<OpenSequence?>(null)
-    private val _currentFrame = MutableStateFlow(1)
-    private val _selection = MutableStateFlow(Selection())
+    private val _sequence = lock.flow<OpenSequence?>(null)
+    private val _currentFrame = lock.flow(1)
+    private val _selection = lock.flow(Selection())
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)
-    private val _playback = MutableStateFlow(PlaybackState.STOPPED)
-    private val _history = MutableStateFlow<History?>(null)
-    private val _frameFilter = MutableStateFlow(FrameFilter.ALL)
-    private val _boost = MutableStateFlow(false)
+    private val _playback = lock.flow(PlaybackState.STOPPED)
+    private val _history = lock.flow<History?>(null)
+    private val _frameFilter = lock.flow(FrameFilter.ALL)
+    private val _boost = lock.flow(false)
     private val _boostBlocked = MutableStateFlow<String?>(null)
 
     val sequence: StateFlow<OpenSequence?> = _sequence
@@ -95,11 +96,11 @@ class AppState(
     /** Why Boost cannot be used (the engine lacks a control), or null when it can. */
     val boostBlocked: StateFlow<String?> = _boostBlocked
 
-    private val saver = Autosave(scope, clock, { _sequence.value }, autosaveDelayMillis, ioContext, saveFile)
+    private val saver = Autosave(scope, lock, clock, { _sequence.value }, autosaveDelayMillis, ioContext, saveFile)
     val saveStatus: StateFlow<SaveStatus> get() = saver.status
 
     /** Opens [project], saved at [file]. Anything unsaved in the previous sequence is saved first. */
-    fun open(file: Path, project: Project) = synchronized(lock) {
+    fun open(file: Path, project: Project) = lock.locked {
         saver.flush()
         saver.reset()
         deflicker.reset(project.analysis)
@@ -115,7 +116,7 @@ class AppState(
     }
 
     /** Saves unsaved edits and leaves no sequence open. */
-    fun closeSequence() = synchronized(lock) {
+    fun closeSequence() = lock.locked {
         saver.flush()
         saver.reset()
         deflicker.reset(null)
@@ -130,12 +131,12 @@ class AppState(
     }
 
     /** Saves unsaved edits now and leaves the sequence open. */
-    fun save() = synchronized(lock) { saver.flush() }
+    fun save() = lock.locked { saver.flush() }
 
     /** Saves unsaved edits. Call on closing. */
-    fun close() = synchronized(lock) { deflicker.cancel(); saver.flush() }
+    fun close() = lock.locked { deflicker.cancel(); saver.flush() }
 
-    fun execute(command: EditCommand): EditResult = synchronized(lock) {
+    fun execute(command: EditCommand): EditResult = lock.locked {
         val h = _history.value ?: return EditResult.Rejected("no sequence is open")
         // The open project, not the history's snapshot: a plain engine switch is not a history step.
         val current = _sequence.value!!.project
@@ -166,16 +167,16 @@ class AppState(
     private var gestureFirst = false
 
     /** Until [endGesture], every edit with the same merge key (a slider drag) is one undo step, however long it takes. */
-    fun beginGesture() = synchronized(lock) { gesture = true; gestureFirst = true }
+    fun beginGesture() = lock.locked { gesture = true; gestureFirst = true }
 
-    fun endGesture() = synchronized(lock) { gesture = false; gestureFirst = false }
+    fun endGesture() = lock.locked { gesture = false; gestureFirst = false }
 
-    fun undo() = synchronized(lock) { _history.value?.let { if (it.canUndo) restore(it.undo()) } }
+    fun undo() = lock.locked { _history.value?.let { if (it.canUndo) restore(it.undo()) } }
 
-    fun redo() = synchronized(lock) { _history.value?.let { if (it.canRedo) restore(it.redo()) } }
+    fun redo() = lock.locked { _history.value?.let { if (it.canRedo) restore(it.redo()) } }
 
     /** Jumps to an entry of [History.labels]; 0 is the opened state. */
-    fun jumpToHistory(index: Int) = synchronized(lock) {
+    fun jumpToHistory(index: Int) = lock.locked {
         _history.value?.let { if (index != it.position) restore(it.jumpTo(index)) }
     }
 
@@ -183,7 +184,7 @@ class AppState(
      * Makes [engine] the active one of the open project without a history step: both engines keep what they have,
      * and redo steps stay. Anything running for the old engine (a deflicker run) is stopped. False when nothing changed.
      */
-    fun switchEngine(engine: EngineRef): Boolean = synchronized(lock) {
+    fun switchEngine(engine: EngineRef): Boolean = lock.locked {
         val seq = _sequence.value ?: return false
         if (engine.id == seq.project.engine.id) return false
         val next = seq.project.withEngine(engine)
@@ -206,7 +207,7 @@ class AppState(
      * stopped. Call it regularly (a quarter of a second is enough); the time comes from the injected clock. Playing or
      * scrubbing past a frame restarts the wait. Returns true when a frame was marked reviewed.
      */
-    fun reviewTick(): Boolean = synchronized(lock) {
+    fun reviewTick(): Boolean = lock.locked {
         val since = dwellSince ?: return false
         val seq = _sequence.value ?: return false
         val frame = _currentFrame.value
@@ -218,7 +219,7 @@ class AppState(
      * Marks [frames] of the active engine as reviewed. Reviewing is saved but is not an edit: there is no history step,
      * and it never blocks an export. False when nothing was marked.
      */
-    fun markReviewed(frames: Set<Int>): Boolean = synchronized(lock) {
+    fun markReviewed(frames: Set<Int>): Boolean = lock.locked {
         val seq = _sequence.value ?: return false
         val marks = seq.project.unreviewed
         val next = marks - frames
@@ -235,7 +236,7 @@ class AppState(
      * Remembers the photo format chosen in the Export dialog in the open project. It is a choice, not an edit: there is
      * no history step, and undo and redo leave it as it is. [name] is a photo format name, or null for the default.
      */
-    fun setExportPhotoFormat(name: String?): Boolean = synchronized(lock) {
+    fun setExportPhotoFormat(name: String?): Boolean = lock.locked {
         val seq = _sequence.value ?: return false
         if (seq.project.exportPhotoFormat == name) return false
         _sequence.value = seq.copy(project = seq.project.copy(exportPhotoFormat = name))
@@ -248,7 +249,7 @@ class AppState(
     fun chooseFrame(frame: Int) = selectFrame(frame, extend = false, toggle = false)
 
     /** Shift keeps the last click as anchor, including when a range shrinks or reverses. */
-    fun selectFrame(frame: Int, extend: Boolean, toggle: Boolean) = synchronized(lock) {
+    fun selectFrame(frame: Int, extend: Boolean, toggle: Boolean) = lock.locked {
         val n = clampFrame(frame)
         val old = _selection.value.frames
         val range = minOf(anchor, n)..maxOf(anchor, n)
@@ -267,7 +268,7 @@ class AppState(
     }
 
     /** Moves the current frame (playback, scrubbing) without touching the selection. */
-    fun setCurrentFrame(frame: Int) = synchronized(lock) {
+    fun setCurrentFrame(frame: Int) = lock.locked {
         val n = clampFrame(frame)
         if (_currentFrame.value != n) restartDwell()
         _currentFrame.value = n
@@ -281,18 +282,18 @@ class AppState(
     fun nextKeyframe(): Int? = allKeyframeFrames().firstOrNull { it > _currentFrame.value }
 
     /** Jumps to the nearest keyframe frame before the current one; false when there is none. */
-    fun jumpToPreviousKeyframe(): Boolean = synchronized(lock) { previousKeyframe()?.also { setCurrentFrame(it) } != null }
+    fun jumpToPreviousKeyframe(): Boolean = lock.locked { previousKeyframe()?.also { setCurrentFrame(it) } != null }
 
-    fun jumpToNextKeyframe(): Boolean = synchronized(lock) { nextKeyframe()?.also { setCurrentFrame(it) } != null }
+    fun jumpToNextKeyframe(): Boolean = lock.locked { nextKeyframe()?.also { setCurrentFrame(it) } != null }
 
-    fun setSelection(frames: Set<Int>) = synchronized(lock) {
+    fun setSelection(frames: Set<Int>) = lock.locked {
         val max = _sequence.value?.frameCount ?: 0
         val shown = shownFrames()
         _selection.value = Selection(frames.filter { it in 1..max && (shown == null || it in shown) }.toSet())
     }
 
     /** Changes what the views show. Hidden frames leave the selection; the current frame stays. */
-    fun setFrameFilter(filter: FrameFilter) = synchronized(lock) {
+    fun setFrameFilter(filter: FrameFilter) = lock.locked {
         _frameFilter.value = filter
         pruneSelection()
     }
@@ -313,7 +314,10 @@ class AppState(
     /** Changing the view never changes the current frame or the selection. */
     fun setViewMode(mode: ViewMode) { _viewMode.value = mode }
 
-    fun setBoost(on: Boolean) { _boost.value = on && _boostBlocked.value == null }
+    fun setBoost(on: Boolean) {
+        _boost.value = on && _boostBlocked.value == null
+        lock.publish()
+    }
 
     fun toggleBoost() = setBoost(!_boost.value)
 
@@ -321,10 +325,11 @@ class AppState(
     fun setBoostBlocked(reason: String?) {
         _boostBlocked.value = reason
         if (reason != null) _boost.value = false
+        lock.publish()
     }
 
-    fun setPlayback(state: PlaybackState) = synchronized(lock) {
-        if (_playback.value == state) return@synchronized
+    fun setPlayback(state: PlaybackState) = lock.locked {
+        if (_playback.value == state) return@locked
         _playback.value = state
         restartDwell()
     }
