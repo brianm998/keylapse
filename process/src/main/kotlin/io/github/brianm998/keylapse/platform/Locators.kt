@@ -51,11 +51,13 @@ class WindowsToolLocator(private val home: Path, private val env: Map<String, St
 }
 
 class MacAppDirs(home: Path) : AppDirs {
+    override val configDir: Path = home.resolve(".config").resolve("keylapse")
     override val dataDir: Path = home.resolve("Library").resolve("Application Support").resolve("Keylapse")
     override val cacheDir: Path = home.resolve("Library").resolve("Caches").resolve("Keylapse")
 }
 
 class LinuxAppDirs(home: Path, private val env: Map<String, String>) : AppDirs {
+    override val configDir: Path = home.resolve(".config").resolve("keylapse")
     private fun base(name: String, fallback: Path): Path =
         env[name]?.takeIf { it.isNotBlank() }?.let { Path.of(it) } ?: fallback
 
@@ -64,6 +66,7 @@ class LinuxAppDirs(home: Path, private val env: Map<String, String>) : AppDirs {
 }
 
 class WindowsAppDirs(home: Path, env: Map<String, String>) : AppDirs {
+    override val configDir: Path = home.resolve(".config").resolve("keylapse")
     private val local: Path = env["LOCALAPPDATA"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         ?: home.resolve("AppData").resolve("Local")
     override val dataDir: Path = (env["APPDATA"]?.takeIf { it.isNotBlank() }?.let { Path.of(it) }

@@ -58,7 +58,7 @@ class DeflickerPanelTest {
         val keys = KeyframeLayer(listOf(Keyframes(key, frames.indices.map {
             Keyframe(it + 1, SettingValue.Numeric(if (it % 2 == 0) .2 else -.2))
         })))
-        val original = Project(source.toString(), frames, EngineRef("fake", "1.0"), keyframesByEngine = mapOf("fake" to keys))
+        val original = Project(source.toString(), frames, EngineRef("fake", "1.0"), engines = mapOf("fake" to io.github.brianm998.keylapse.project.EngineRecord(keyframes = keys)))
         val app = AppState(this, saveFile = { _, _ -> })
         app.open(root.resolve("project"), original)
         val controller = app.deflicker

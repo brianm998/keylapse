@@ -61,11 +61,11 @@ class GridLayoutTest {
 
     private fun project(tintSpec: ControlSpec, count: Int = 30) = Project(
         "/photos/seq", (1..count).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1"),
-        keyframesByEngine = mapOf("fake" to KeyframeLayer(listOf(
+        engines = mapOf("fake" to io.github.brianm998.keylapse.project.EngineRecord(keyframes = KeyframeLayer(listOf(
             track(temperature, 2 to 4000.0, 9 to 7000.0),
             track(tintSpec, 5 to if (tintSpec === green) 1.2 else 10.0, 14 to if (tintSpec === green) 0.8 else -5.0),
             track(exposure, 20 to 1.0),
-        ))),
+        )))),
     )
 
     @Test
