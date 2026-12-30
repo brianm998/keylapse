@@ -86,7 +86,7 @@ class CorpusCommandTest {
         listOf(60.0, 62.0, 61.0, 63.0).forEach { history.record(key, it) }
         history.record(TimingKey("${sequence.id}:1-6", "rawtherapee", "5.9", "runner"), 5.0)
         val range = run(true, null, "list", "--times").second
-        assertTrue(range.contains("rawtherapee 5.9: range") && range.contains("4 runs, latest 63 s"), range)
+        assertTrue(range.contains("rawtherapee 5.9: range") && range.contains("4 runs, latest 1 min 3 s"), range)
         assertTrue(range.contains("0 runs, latest none"), "case 6-12 is still a guess: $range")
         assertEquals(listOf("corpus-run-times.json"), root.parent.toFile().list()!!.filter { it.endsWith(".json") })
     }
