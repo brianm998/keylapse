@@ -51,6 +51,10 @@ object FakeDngConverter {
 object FakeExifTool {
     @JvmStatic
     fun main(args: Array<String>) {
+        // Each start is one line in the file named by the property, so tests can count them.
+        System.getProperty("keylapse.fake.starts")?.let {
+            Files.writeString(Path.of(it), args.drop(4).size.toString() + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+        }
         check(args.take(2) == listOf("-b", "-JpgFromRaw") && args[2] == "-w")
         val pattern = args[3]
         for (name in args.drop(4)) {

@@ -32,7 +32,12 @@ class RenderCommand(
 
     private val folder by argument(help = "Folder with the raw files. It is only read, never changed.")
     private val out by option("--out", help = "The .mov file to write. It must not exist and must be outside the source folder.").required()
-    private val format by option("--format", help = "prores-422-hq (default), prores-4444 or hevc (requires 10-bit libx265).").default("prores-422-hq")
+    private val format by option("--format", help = "The VIDEO codec: prores-422-hq (default), prores-4444 or hevc (requires 10-bit libx265). The format of the developed photos is --photo-format.").default("prores-422-hq")
+    private val photoFormat by option(
+        "--photo-format",
+        help = "The format of the developed PHOTOS between the engine and the video: tiff16 (default), tiff8 or jpeg. " +
+            "Default tiff8 when the engine cannot make 16-bit (Adobe DNG Converter without Photoshop). 8-bit formats can show banding in skies. The video codec is --format.",
+    )
     private val width by option("--width", help = "Even output width, e.g. 1920 or 3840. Height follows the aspect ratio.")
     private val frames by option("--frames", help = "Frames to render, such as 1-100 or 5. Default: all.")
     private val fps by option("--fps", help = "Frame rate, such as 24, 23.976 or 30000/1001.").default("24")
@@ -56,7 +61,7 @@ class RenderCommand(
             RenderRequest.parse(
                 folder, out, frames, fps, keyframe, workDir, engine, restart,
                 deflicker = deflicker, window = window, area = area, tolerance = tolerance,
-                format = format, width = width,
+                format = format, width = width, photoFormat = photoFormat,
             )
         } catch (e: InputError) {
             printError("Error: ${e.message}")

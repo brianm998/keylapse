@@ -26,6 +26,9 @@ import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import io.github.brianm998.keylapse.render.preview.Reach
+import io.github.brianm998.keylapse.render.proxy.ProxyBuilder
+import io.github.brianm998.keylapse.render.proxy.ProxyPause
+import io.github.brianm998.keylapse.render.proxy.ProxyStore
 import io.github.brianm998.keylapse.verify.EngineChoice
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineSelection
@@ -39,6 +42,9 @@ import java.nio.file.Path
 
 /** The one preview cache of a sequence: the sum of the two it replaced (the Frame view's 8 GiB and the strip's 4 GiB). */
 internal const val PREVIEW_CACHE_BYTES = 12L * 1024 * 1024 * 1024
+
+/** The most one sequence's proxies may take on disk; the least recently used go first. */
+internal const val PROXY_STORE_BYTES = 12L * 1024 * 1024 * 1024
 
 /** How many frames of one engine have a preview, are waiting for one, or failed; [unavailable] says why it renders nothing. */
 internal data class EngineProgress(val ready: Int, val waiting: Int, val failed: Int, val unavailable: String? = null)
@@ -109,6 +115,9 @@ internal class SequencePreviews(
     /** True while boosted pictures are wanted (Boost on and nothing playing). */
     boost: Flow<Boolean>,
     playing: Flow<Boolean>,
+    /** Builds the raw proxies of the sequence in the background; it follows what the user looks at and gives way to renders, playback and [exporting]. */
+    private val proxies: ProxyBuilder? = null,
+    exporting: Flow<Boolean> = flowOf(false),
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
@@ -122,6 +131,9 @@ internal class SequencePreviews(
     private val viewer = MutableStateFlow<Viewport?>(null)
     private val view = MutableStateFlow(View(null, emptySet()))
     private val busy = MutableStateFlow<Set<String>>(emptySet())
+    /** Engines that have a picture waiting or rendering which the user needs now or soon. */
+    private val userBusy = MutableStateFlow<Set<String>>(emptySet())
+    private var proxyFrames: List<Path>? = null
     private val queues = HashMap<String, EngineQueues>()
     private val cannotOpen = HashMap<String, Pair<EngineRef, String>>()
     private val _active = MutableStateFlow<EngineQueues?>(null)
@@ -144,6 +156,11 @@ internal class SequencePreviews(
     fun queuesOf(id: String): EngineQueues? = synchronized(queues) { queues[id] }
 
     init {
+        if (proxies != null) {
+            scope.launch { playing.collect { proxies.setPaused(ProxyPause.PLAYBACK, it) } }
+            scope.launch { exporting.collect { proxies.setPaused(ProxyPause.EXPORT, it) } }
+            scope.launch { userBusy.collect { proxies.setPaused(ProxyPause.RENDER, it.isNotEmpty()) } }
+        }
         scope.launch {
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
@@ -177,6 +194,12 @@ internal class SequencePreviews(
         val current = inputs.viewer?.current ?: inputs.view.current
         val soon = inputs.viewer?.let { it.ahead.toSet() + listOfNotNull(it.reference?.takeIf { r -> r > 0 }) }.orEmpty()
         val visible = inputs.view.visible
+        proxies?.let { pb ->
+            val folder = Path.of(project.sourceFolder)
+            val sources = project.frames.map { folder.resolve(it.name) }
+            if (sources != proxyFrames) { proxyFrames = sources; pb.setFrames(sources) }
+            pb.setView(current, visible + soon)
+        }
         val beforeFrame = inputs.viewer?.reference?.takeIf { it < 0 }?.let { -it }
         // The active engine goes first, so that its new work is known before the others are let loose.
         val ordered = synchronized(queues) { queues.toMap() }.entries.sortedBy { it.key != activeId }
@@ -222,6 +245,7 @@ internal class SequencePreviews(
     private fun dropProgress(id: String) {
         _progress.update { it - id }
         busy.update { it - id }
+        userBusy.update { it - id }
     }
 
     private fun open(ref: EngineRef) {
@@ -277,6 +301,16 @@ internal class SequencePreviews(
             }.collect { p -> _progress.update { it + (ref.id to p) } }
         }
         cs.launch {
+            // What the user needs: the current frame, the visible ones and the read-ahead; the rest of the sequence may wait.
+            combine(combine(q.all().map { it.statuses }) { it.toList() }, viewer, view) { all, v, w ->
+                val needed = HashSet<Int>()
+                (v?.current ?: w.current)?.let { needed += it }
+                needed += w.visible
+                if (v != null) { needed += v.ahead; v.reference?.let { r -> needed += kotlin.math.abs(r) } }
+                all.any { m -> m.any { (k, st) -> kotlin.math.abs(k) in needed && (st == PreviewStatus.Waiting || st == PreviewStatus.Rendering) } }
+            }.distinctUntilChanged().collect { on -> userBusy.update { if (on) it + ref.id else it - ref.id } }
+        }
+        cs.launch {
             combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> busy.update { if (on) it + ref.id else it - ref.id } }
         }
     }
@@ -308,6 +342,18 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
         val work = WorkingFolder.create(wiring.workBase, Session.workName(source), source)
         removeOldPreviewFiles(work)
         val cache = PreviewCache(work.previews.resolve("cache"), PREVIEW_CACHE_BYTES)
+        val proxies = try {
+            ProxyBuilder(
+                this, wiring.proxyConverter, ProxyStore(work.proxies, PROXY_STORE_BYTES), work.proxies.resolve("scratch"),
+                wiring.proxyReason, wiring.disk,
+            )
+        } catch (e: IOException) {
+            System.err.println("Proxy folder unavailable: ${e.message}")
+            null
+        }
+        proxies?.let { pb ->
+            launch { pb.status.map { it.reason }.distinctUntilChanged().filterNotNull().collect { System.err.println(it) } }
+        }
         val previews = SequencePreviews(
             this, cache, maxOf(project.preview.width, project.preview.height),
             engineFor = { ref ->
@@ -323,12 +369,15 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             projects = app.sequence.filterNotNull().filter { it.file == sequence.file }.map { it.project },
             boost = combine(app.boost, app.playback) { b, pl -> boostShown(b, pl) },
             playing = app.playback.map { it == PlaybackState.PLAYING },
+            proxies = proxies,
+            exporting = app.exporting,
         )
         publish(previews)
         try {
             awaitCancellation()
         } finally {
             previews.close()
+            proxies?.close()
         }
     }
 

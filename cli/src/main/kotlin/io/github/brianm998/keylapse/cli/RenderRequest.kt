@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.FrameRange
 import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.deflicker.DeflickerOptions
 import io.github.brianm998.keylapse.video.ExportSettings
 import io.github.brianm998.keylapse.video.FrameRate
@@ -22,6 +23,8 @@ data class RenderRequest(
     val restart: Boolean = false,
     val deflicker: DeflickerOptions? = null,
     val export: ExportSettings = ExportSettings(),
+    /** `--photo-format`; null means the default for the chosen engine. */
+    val photoFormat: PhotoFormat? = null,
 ) {
     companion object {
         fun parse(
@@ -39,6 +42,7 @@ data class RenderRequest(
             tolerance: String? = null,
             format: String = VideoProfile.PRORES_422_HQ.id,
             width: String? = null,
+            photoFormat: String? = null,
         ): RenderRequest = RenderRequest(
             java.nio.file.Path.of(folder),
             java.nio.file.Path.of(out),
@@ -57,6 +61,7 @@ data class RenderRequest(
                         ?: throw InputError("--width must be a positive even number")
                 },
             ),
+            photoFormat?.let(::parsePhotoFormat),
         )
 
         private fun parseDeflicker(enabled: Boolean, window: String?, area: String?, tolerance: String?): DeflickerOptions? {
@@ -137,3 +142,11 @@ private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 fun parseEngine(text: String): io.github.brianm998.keylapse.verify.EngineKind =
     io.github.brianm998.keylapse.verify.EngineKind.parse(text)
         ?: throw InputError("--engine '$text' is not an engine; use rawtherapee or adobe")
+
+/** The command-line name of a photo format: `tiff16`, `tiff8` or `jpeg`. */
+val PhotoFormat.cliName: String get() = name.lowercase()
+
+/** `--photo-format tiff16|tiff8|jpeg`. */
+fun parsePhotoFormat(text: String): PhotoFormat =
+    PhotoFormat.entries.find { it.cliName == text.trim().lowercase() }
+        ?: throw InputError("--photo-format '$text' is not a photo format; use ${PhotoFormat.entries.joinToString(", ") { it.cliName }}")

@@ -4,12 +4,16 @@ import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue.Numeric
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.platform.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.util.Locale
 import kotlin.io.path.extension
 import kotlin.test.*
@@ -24,14 +28,17 @@ class RawTherapeeEngineTest {
         banner: String = "RawTherapee, version 5.13",
         root: Path = work,
         installed: Boolean = true,
+        program: Path = java,
+        counter: Path? = null,
     ): RawTherapeeEngine {
         val host = Platform.current()
         val locator = object : ToolLocator by host.tools {
             override fun executableNames(tool: Tool) = emptyList<String>()
         }
         val platform = Platform(host.os, locator, host.appDirs, host.cloner, host.diskSpace)
-        val command = listOf(java.toString(), "-cp", System.getProperty("keylapse.test.classpath"), FakeRawTherapee::class.java.name, banner)
-        return RawTherapeeEngine(root, if (installed) java else null, platform, { command }, 2)
+        val count = listOfNotNull(counter?.let { "-Dkeylapse.fake.starts=$it" })
+        val command = listOf(java.toString()) + count + listOf("-cp", System.getProperty("keylapse.test.classpath"), FakeRawTherapee::class.java.name, banner)
+        return RawTherapeeEngine(root, if (installed) program else null, platform, { command }, 2)
     }
 
     private fun jobs(vararg modes: String): List<FrameJob> {
@@ -170,6 +177,30 @@ class RawTherapeeEngineTest {
         assertTrue(results.drop(1).all { it is FrameResult.Failed })
         assertEquals(OpenResult.Ok, engine.canOpen(jobs.first().source))
         assertTrue(engine.canOpen(jobs.last().source) is OpenResult.Unsupported)
+    }
+
+    @Test fun theVersionIsCheckedOncePerProgramFile() = runBlocking {
+        val counter = dir.resolve("version-checks")
+        fun checks() = if (Files.exists(counter)) Files.readAllLines(counter).size else 0
+        val program = Files.copy(java, dir.resolve("rt-program"))
+        assumeTrue(program.toFile().setExecutable(true), "Cannot make the program executable")
+        val engine = engine(program = program, counter = counter)
+        assertIs<FrameResult.Ok>(engine.renderPreviews(jobs("normal"), 100).toList().single())
+        val first = checks()
+        assertTrue(first >= 1)
+        assertIs<FrameResult.Ok>(engine.renderPreviews(jobs("normal"), 100).toList().single())
+        val concurrent = (1..4).map { async(Dispatchers.Default) { engine.renderPreviews(jobs("normal"), 100).toList() } }.awaitAll()
+        concurrent.forEach { assertIs<FrameResult.Ok>(it.single()) }
+        assertEquals(first, checks())
+        // detect() still looks every time.
+        engine.detect()
+        assertTrue(checks() > first)
+        val afterDetect = checks()
+        Files.setLastModifiedTime(program, FileTime.fromMillis(Files.getLastModifiedTime(program).toMillis() + 5000))
+        assertIs<FrameResult.Ok>(engine.renderPreviews(jobs("normal"), 100).toList().single())
+        assertEquals(afterDetect + first, checks())
+        assertIs<FrameResult.Ok>(engine.renderPreviews(jobs("normal"), 100).toList().single())
+        assertEquals(afterDetect + first, checks())
     }
 
     @Test fun refusesWorkUnderSourceBeforeCreatingAnything() = runBlocking {

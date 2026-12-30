@@ -28,7 +28,7 @@ application {
 
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -60,6 +60,17 @@ tasks.register<Test>("slidersReal") {
     outputs.upToDateWhen { false }
     systemProperty("keylapse.real.sliders", layout.buildDirectory.dir("sliders").get().asFile.resolve("sliders.md").path)
     systemProperty("keylapse.real.sliderOutcome", layout.buildDirectory.dir("sliders").get().asFile.resolve("photoshop-outcome.tsv").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: every photo format through RawTherapee and DNG Converter (and Photoshop only with --photoshop).
+// Run it with scripts/real-checks.sh --formats; the report goes to cli/build/formats/photo-formats.md.
+tasks.register<Test>("photoFormatsReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("photo-formats-real") }
+    outputs.upToDateWhen { false }
+    systemProperty("keylapse.real.formats", layout.buildDirectory.dir("formats").get().asFile.resolve("photo-formats.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
