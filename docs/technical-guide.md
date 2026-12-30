@@ -311,6 +311,10 @@ Format **[DESIGN]**, in `render/.../proxy`:
 - Order: the current frame, the visible frames, then the rest by distance from the current frame. One converter process at a time. Playback, an export and a user render (a picture the user needs now or soon) each pause the work and end a converter run in progress; the frames in it are tried again afterwards.
 - Without DNG Converter, on Linux, with an unsupported mosaic, or with too little free disk space, nothing is built and `ProxyBuilder.status` keeps one short reason, which the app writes to its log. A frame that failed is not tried again until its source or the converter changes. Previews then work exactly as without proxies.
 
+### Proxies in Deflicker and Suggest Keyframes [DESIGN, comparison UNTESTED]
+
+`DeflickerRun` and `SuggestRun` take an optional `RunProxies` (`render/.../preview/RunProxies.kt`). One run uses one kind of source: `prepare` builds missing proxies and returns the detail for the whole run (8x, or 4x when 8x is under the preview edge) or null for full raws; a frame served from the full raw, a lost proxy or a failed proxy render ends the attempt and the run starts again on full raws. The queue's frame-by-frame fallback is off in these runs. The app does not pass a provider yet and the command line never does: see docs/results/proxies.md for why.
+
 ### Proxy accuracy check [DESIGN, UNTESTED on real files]
 
 A proxy may stand in for the full raw only where its preview matches the preview from the full raw. Results: `docs/results/proxies.md`.
