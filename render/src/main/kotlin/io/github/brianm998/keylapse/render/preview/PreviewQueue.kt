@@ -83,6 +83,8 @@ class PreviewQueue(
     /** Chooses proxies for previews (see [PreviewInputProvider]). Without it every preview is rendered from the original. */
     private val inputs: PreviewInputProvider? = null,
     detail: PreviewDetail = PreviewDetail.FULL,
+    /** When false a failed render from a proxy is a failed frame; a run that must not mix sources starts again itself. */
+    private val fallbackToOriginal: Boolean = true,
 ) {
     private class Entry(var job: FrameJob, var key: PreviewKey?, var status: PreviewStatus) {
         var lease: PreviewCache.Lease? = null
@@ -526,7 +528,7 @@ class PreviewQueue(
         val key = batch.members[result.index] ?: return
         val outcome: PreviewStatus = when (result) {
             is FrameResult.Failed -> {
-                if (batch.input is PreviewInput.Proxy && retryFromOriginal(batch, result.index, key)) return
+                if (fallbackToOriginal && batch.input is PreviewInput.Proxy && retryFromOriginal(batch, result.index, key)) return
                 PreviewStatus.Failed(result.reason)
             }
             is FrameResult.Ok -> try {

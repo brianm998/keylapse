@@ -11,7 +11,10 @@ import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.metadata.ExifRecord
 import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.render.DiskSpace
+import io.github.brianm998.keylapse.render.JournalChunk
 import io.github.brianm998.keylapse.render.RenderEncoder
+import io.github.brianm998.keylapse.render.RenderFingerprint
+import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.video.*
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
@@ -277,6 +280,22 @@ class RenderCommandTest {
         assertFalse(Files.exists(movie()))
         assertEquals(emptyList(), leftovers())
         assertEquals(before, snapshot())
+    }
+
+    @Test fun finishedChunksAreKeptPerEngineAndOldWorkContinuesWithItsOwnEngine() {
+        val segments = Files.createDirectories(outFolder.resolve("segments"))
+        val src = source.toRealPath()
+        val a = RenderJournal.runDirectory(segments, src, "rawtherapee")
+        val b = RenderJournal.runDirectory(segments, src, "adobe")
+        assertTrue(a != b, "each engine has its own directory")
+
+        // Work the old scheme left, with finished chunks of rawtherapee.
+        val legacy = Files.createDirectories(RenderJournal.legacyRunDirectory(segments, src))
+        val fingerprint = RenderFingerprint("rawtherapee", "1", "s", "f", "e")
+        RenderJournal(fingerprint, 2, 25, null, listOf(JournalChunk(0, 25, 10, "x", null, emptyList()))).write(legacy)
+        assertEquals(legacy, RenderJournal.runDirectory(segments, src, "rawtherapee"))
+        assertEquals(b, RenderJournal.runDirectory(segments, src, "adobe"), "the other engine never touches it")
+        assertTrue(Files.exists(legacy.resolve(RenderJournal.FILE)))
     }
 
     @Test fun refusesOutputAndWorkFolderInsideTheSource() {

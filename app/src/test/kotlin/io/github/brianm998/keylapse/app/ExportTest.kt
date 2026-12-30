@@ -18,6 +18,7 @@ import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineFacts
+import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -247,6 +248,93 @@ class ExportTest {
         assertNull(again.resumeOffer.value)
         again.checkForResume()
         assertNull(again.resumeOffer.value)
+    }
+
+    private val bothEngines = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
+
+    @Test fun defaultNamesHoldTheEngineIdAndFollowAChangeOfEngineUntilEdited() = runBlocking {
+        val r = rig { photos(*names(3)); facts = bothEngines }
+        r.session.importFolder(r.source).join()
+        val c = ExportController(r.scope, r.session, kotlinx.coroutines.Dispatchers.IO, home = r.root.resolve("home"))
+        c.open()
+        val base = r.source.fileName.toString()
+        assertEquals("$base-rawtherapee.mov", c.form.value.fileName)
+        assertEquals("$base-rawtherapee photos", c.form.value.photosName)
+        r.engines.choose(EngineKind.ADOBE)
+        c.open()
+        assertEquals("$base-adobe.mov", c.form.value.fileName)
+        assertEquals("$base-adobe photos", c.form.value.photosName)
+        c.update { it.copy(fileName = "mine.mov") }
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        c.open()
+        assertEquals("mine.mov", c.form.value.fileName)
+        assertEquals("$base-rawtherapee photos", c.form.value.photosName)
+    }
+
+    @Test fun aStoppedExportOfOneEngineSurvivesACompleteExportOfTheOtherAndContinues() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val seen = HashSet<Int>()
+        val (r, c) = opened(30) {
+            facts = bothEngines
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+            onJobs = { jobs -> if (jobs.first().index > 0) synchronized(seen) { seen += jobs.map { it.index } } }
+        }
+        val stopped = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        stopped.join()
+        r.encoder.beforeEncode = {}
+
+        // A complete export with the other engine.
+        assertEquals(io.github.brianm998.keylapse.app.state.SwitchOutcome.Switched, r.engines.choose(EngineKind.ADOBE))
+        val other = controllerFor(r)
+        other.update { it.copy(fileName = "adobe.mov") }
+        other.start()!!.join()
+        assertIs<ExportRun.Finished>(other.run.value)
+
+        // The stopped export is still offered, with its engine named, and is not touched by the other.
+        val again = controllerFor(r)
+        again.checkForResume()
+        val offer = assertNotNull(again.resumeOffers.value.singleOrNull())
+        assertEquals("rawtherapee", offer.engine)
+        assertTrue(offer.text.contains("RawTherapee"))
+        assertEquals(1, offer.chunks)
+
+        // Continuing it needs its engine; with the other one active it refuses and changes nothing.
+        again.resume(offer)!!.join()
+        assertIs<ExportRun.Failed>(again.run.value)
+        again.checkForResume()
+        assertEquals(1, again.resumeOffers.value.size)
+
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        seen.clear()
+        again.checkForResume()
+        again.resume(again.resumeOffers.value.single())!!.join()
+        assertIs<ExportRun.Finished>(again.run.value)
+        assertTrue(seen.none { it <= 25 }, "the finished chunk is not rendered again: $seen")
+    }
+
+    @Test fun discardingOneEnginesStoppedExportLeavesTheOther() = runBlocking {
+        val (r, c) = opened(30) { facts = bothEngines }
+        var calls = 0
+        r.encoder.beforeEncode = { if (++calls % 2 == 0) awaitCancellation() }
+        for (kind in listOf(EngineKind.RAWTHERAPEE, EngineKind.ADOBE)) {
+            r.engines.choose(kind)
+            calls = 0
+            val job = controllerFor(r).also { it.update { f -> f.copy(fileName = "${kind.id}.mov") } }.start()!!
+            until("a chunk") { calls >= 2 }
+            job.cancel()
+            job.join()
+        }
+        val again = controllerFor(r)
+        again.checkForResume()
+        assertEquals(listOf("adobe", "rawtherapee"), again.resumeOffers.value.map { it.engine })
+        again.discardStopped(again.resumeOffers.value.first { it.engine == "adobe" })
+        assertEquals(listOf("rawtherapee"), again.resumeOffers.value.map { it.engine })
+        val third = controllerFor(r)
+        third.checkForResume()
+        assertEquals(listOf("rawtherapee"), third.resumeOffers.value.map { it.engine })
     }
 
     @Test fun missingFramesMakeAnIncompleteResultThatIsNeverSuccess() = runBlocking {
