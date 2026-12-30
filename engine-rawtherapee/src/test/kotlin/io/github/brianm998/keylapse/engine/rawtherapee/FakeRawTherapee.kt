@@ -17,6 +17,12 @@ object FakeRawTherapee {
             check(Path.of(System.getenv(key)).toRealPath().parent == cwd)
         }
         val flags = args.drop(1)
+        // Each version check is one line in the file named by the property, so tests can count them.
+        if (flags.isEmpty() || flags == listOf("-v") || flags == listOf("--version")) {
+            System.getProperty("keylapse.fake.starts")?.let {
+                Files.writeString(Path.of(it), "x\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
+            }
+        }
         if (flags.isEmpty()) {
             println(args.first())
             return
