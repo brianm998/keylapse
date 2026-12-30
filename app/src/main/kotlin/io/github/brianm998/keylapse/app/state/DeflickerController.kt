@@ -11,8 +11,7 @@ import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.render.deflicker.*
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.nio.file.Path
 
 internal data class DeflickerControls(
@@ -25,12 +24,12 @@ internal data class DeflickerControls(
 private fun DeflickerAnalysis.options() = DeflickerOptions(window, area, reference = reference)
 
 /** Draft controls are independent of history. Only complete measurements and Clear edit the project. */
-internal class DeflickerController(private val app: AppState, private val scope: CoroutineScope, private val lock: Any) {
-    private val state = MutableStateFlow(DeflickerControls())
-    val controls = state.asStateFlow()
+internal class DeflickerController(private val app: AppState, private val scope: CoroutineScope, private val lock: PublishingLock) {
+    private val state = lock.flow(DeflickerControls())
+    val controls: StateFlow<DeflickerControls> = state
     private var job: Job? = null
 
-    fun reset(analysis: DeflickerAnalysis?) = synchronized(lock) {
+    fun reset(analysis: DeflickerAnalysis?) = lock.locked {
         job?.cancel()
         job = null
         state.value = DeflickerControls(analysis?.options() ?: DeflickerOptions())
@@ -40,13 +39,13 @@ internal class DeflickerController(private val app: AppState, private val scope:
     fun area(value: RelativeArea?) = change { copy(options = options.copy(reference = value, area = null)) }
     fun edit(value: Boolean) = change { copy(editing = value) }
 
-    private fun change(block: DeflickerControls.() -> DeflickerControls) = synchronized(lock) {
+    private fun change(block: DeflickerControls.() -> DeflickerControls) = lock.locked {
         if (job == null) state.value = state.value.block()
     }
 
-    fun cancel() = synchronized(lock) { job?.cancel() }
+    fun cancel() = lock.locked { job?.cancel() }
 
-    fun start(open: (Project) -> Pair<RawEngine, PreviewCache>): Job? = synchronized(lock) {
+    fun start(open: (Project) -> Pair<RawEngine, PreviewCache>): Job? = lock.locked {
         val sequence = app.sequence.value ?: return null
         if (job != null) return null
         val project = sequence.project
@@ -59,7 +58,7 @@ internal class DeflickerController(private val app: AppState, private val scope:
                 check((engine.detect() as? Detection.Installed)?.version == version) { "Check the project's engine version." }
                 val baseline = project.withDeflicker(DeflickerLayer(), project.analysis).previewJobs(engine.controls(version))
                 DeflickerRun(engine, version, cache).events(baseline, project.deflicker, options).collect { event ->
-                    synchronized(lock) {
+                    lock.locked {
                         ensureActive()
                         check(app.sequence.value === sequence) { "The project changed. Run again." }
                         when (event) {
@@ -71,14 +70,14 @@ internal class DeflickerController(private val app: AppState, private val scope:
             } catch (ex: CancellationException) {
                 throw ex
             } catch (ex: Exception) {
-                synchronized(lock) {
+                lock.locked {
                     if (isActive) state.value = state.value.copy(message = ex.message ?: "Deflicker failed.")
                 }
             }
         }
         job = running
         running.invokeOnCompletion { cause ->
-            synchronized(lock) {
+            lock.locked {
                 if (job === running) {
                     job = null
                     val message = when (cause) {

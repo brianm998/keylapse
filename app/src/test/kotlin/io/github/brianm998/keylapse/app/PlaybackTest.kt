@@ -204,6 +204,73 @@ class PlaybackTest {
         Unit
     }
 
+    private fun jpegAt(file: Path, width: Int, height: Int) {
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until height) for (x in 0 until width) image.setRGB(x, y, 0x30a060 + x * 3)
+        check(ImageIO.write(image, "jpg", file.toFile()))
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun theFullPictureReplacesTheDraftAtTheSameZoomAndPositionAndNeverTheOtherWayRound(@TempDir dir: Path) = runBlocking {
+        // The draft is a pixel different in shape from the full picture.
+        jpegAt(dir.resolve("draft.jpg"), 60, 45)
+        jpegAt(dir.resolve("full.jpg"), 64, 47)
+        val draft = PreviewStatus.Ready(dir.resolve("draft.jpg"), draft = true, fullComing = true, picture = "p")
+        val full = PreviewStatus.Ready(dir.resolve("full.jpg"), picture = "p")
+        val ring = ImageRing()
+        val worker = launch { ring.run(64) }
+        val zoom = Zoom()
+        var picture by mutableStateOf(Picture(null, null))
+        val scene = ImageComposeScene(320, 240, Density(1f)) { Preview(picture, zoom, Modifier.fillMaxSize()) }
+        try {
+            withTimeout(10_000) {
+                ring.request(mapOf(1 to draft))
+                while (ring.peek(1) == null) yield()
+                val first = ring.picture(1, draft)
+                assertTrue(first.draft, "the draft says its full preview is coming")
+                assertNull(first.mark)
+                zoom.set(2f)
+                zoom.pan(Offset(0.2f, 0.1f))
+                picture = first
+                scene.render().close()
+
+                ring.request(mapOf(1 to full))
+                // While the full picture loads, the draft stays, with no "Loading…" between.
+                val between = ring.picture(1, full)
+                if (ring.peek(1)?.width == 60) {
+                    assertNull(between.mark)
+                    assertTrue(between.draft)
+                }
+                while (ring.peek(1)?.width != 64) yield()
+                val swapped = ring.picture(1, full)
+                assertFalse(swapped.draft)
+                assertNull(swapped.mark)
+                assertEquals(64, swapped.bitmap?.width)
+                assertEquals(60f / 45, swapped.aspect, "laid out like the draft, so nothing moves")
+                picture = swapped
+                scene.render().close()
+                assertEquals(2f, zoom.scale)
+                assertEquals(Offset(0.2f, 0.1f), zoom.offset)
+
+                // A draft of the same settings never replaces the full picture.
+                ring.request(mapOf(1 to draft))
+                repeat(20) { yield() }
+                assertEquals(64, ring.peek(1)?.width)
+                val again = ring.picture(1, draft)
+                assertFalse(again.draft)
+                assertNull(again.mark)
+                // Other settings are another picture: its draft is loaded.
+                ring.request(mapOf(1 to draft.copy(picture = "q")))
+                while (ring.peek(1)?.width != 60) yield()
+            }
+        } finally {
+            scene.close()
+            worker.cancelAndJoin()
+        }
+        Unit
+    }
+
     private fun twoEngineProject(dir: Path, count: Int): Project {
         val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
         val record = EngineRecord(
