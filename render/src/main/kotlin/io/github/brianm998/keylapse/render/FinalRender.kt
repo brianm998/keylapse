@@ -26,9 +26,24 @@ class FinalRender(
     /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
     private val format: PhotoFormat = PhotoFormat.TIFF16,
     private val export: ExportSettings = ExportSettings(),
+    /** The folder holding proxy DNGs. A source inside it is refused: finals are rendered from original raws only. */
+    private val proxyFolder: Path? = null,
     /** What is kept: the video, the photos or both. Photos alone use neither the encoder nor the video settings. */
     private val save: SaveMode = SaveMode.VIDEO,
 ) {
+    /** No final, 8-bit ones included, is ever rendered from a proxy. */
+    private fun refuseProxies(plan: ChunkPlan) {
+        val folder = proxyFolder?.toAbsolutePath()?.normalize()
+        for (job in plan.jobs) {
+            require(!job.fromProxy) { "A final cannot be rendered from a proxy: ${job.source}" }
+            if (folder != null) {
+                require(!job.source.toAbsolutePath().normalize().startsWith(folder)) {
+                    "A final cannot be rendered from a proxy: ${job.source}"
+                }
+            }
+        }
+    }
+
     private val sourceFormats = when (format) {
         PhotoFormat.TIFF16 -> SourceFormats.TIFF16
         PhotoFormat.TIFF8 -> SourceFormats.TIFF8
@@ -51,6 +66,7 @@ class FinalRender(
         restart: Boolean = false,
         photosDir: Path? = null,
     ): Flow<RenderEvent> = flow {
+        refuseProxies(plan)
         require(!save.video || output != null) { "Choose where to save the video." }
         require(!save.photos || photosDir != null) { "Choose a new folder for the photos." }
         val parent = if (save.video) output!!.toAbsolutePath().parent.toRealPath() else null

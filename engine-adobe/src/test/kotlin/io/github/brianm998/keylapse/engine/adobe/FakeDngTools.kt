@@ -13,6 +13,9 @@ import kotlin.system.exitProcess
  * `refuse` (the whole run stops before converting anything, as the real program does for an unsupported type).
  * A DNG here is simply the preview JPEG, which [FakeExifTool] extracts.
  */
+const val PREVIEW_ONLY_MARK = "PREVIEWONLY:"
+private val PREVIEW_ONLY = PREVIEW_ONLY_MARK.toByteArray()
+
 object FakeDngConverter {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -36,6 +39,13 @@ object FakeDngConverter {
                 mode == "fail" -> println("*** Error: Failed to convert '${raw.fileName}' ***")
                 mode == "hangalways" || (mode == "hang" && !second) -> Thread.sleep(600_000)
                 mode == "empty" -> Files.write(dng, ByteArray(0))
+                // Like a proxy DNG from the real converter: no JpgFromRaw, the picture only in PreviewImage.
+                mode == "previewonly" -> {
+                    val out2 = java.io.ByteArrayOutputStream()
+                    ImageIO.write(BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB), "jpg", out2)
+                    Files.write(dng, PREVIEW_ONLY + out2.toByteArray())
+                    println("Converted ${raw.fileName}")
+                }
                 mode == "nopreview" -> Files.writeString(dng, "no jpeg here")
                 else -> {
                     val image = BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB)
@@ -55,14 +65,18 @@ object FakeExifTool {
         System.getProperty("keylapse.fake.starts")?.let {
             Files.writeString(Path.of(it), args.drop(4).size.toString() + "\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND)
         }
-        check(args.take(2) == listOf("-b", "-JpgFromRaw") && args[2] == "-w")
+        val tag = args[1]
+        check(args[0] == "-b" && (tag == "-JpgFromRaw" || tag == "-PreviewImage") && args[2] == "-w")
         val pattern = args[3]
         for (name in args.drop(4)) {
             val dng = Path.of(name)
             val bytes = Files.readAllBytes(dng)
-            if (bytes.size < 2 || bytes[0] != 0xFF.toByte()) continue
+            val previewOnly = bytes.size > PREVIEW_ONLY.size && bytes.copyOf(PREVIEW_ONLY.size).contentEquals(PREVIEW_ONLY)
+            // A preview-only DNG has just PreviewImage; every other one has just JpgFromRaw.
+            val picture = if (previewOnly) { if (tag != "-PreviewImage") continue; bytes.copyOfRange(PREVIEW_ONLY.size, bytes.size) } else { if (tag != "-JpgFromRaw") continue; bytes }
+            if (picture.size < 2 || picture[0] != 0xFF.toByte()) continue
             val stem = dng.fileName.toString().substringBeforeLast('.')
-            Files.write(Path.of(pattern.replace("%f", stem)), bytes)
+            Files.write(Path.of(pattern.replace("%f", stem)), picture)
         }
     }
 }

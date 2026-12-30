@@ -67,6 +67,19 @@ class FinalRenderTest {
             .render(ChunkPlan(jobs, 40, 30), FrameRate(24), target)
     }
 
+    @Test fun refusesAProxyAsSourceInEveryFormat() {
+        val proxies = Files.createDirectories(root.resolve("proxies"))
+        val inFolder = FrameJob(proxies.resolve("abc.dng"), 1, emptyMap())
+        val flagged = FrameJob(source.resolve("1.raw"), 1, emptyMap(), fromProxy = true)
+        for (format in PhotoFormat.entries) for (job in listOf(inFolder, flagged)) {
+            val renderer = FinalRender(::engine, encoder, DiskSpace { free }, format = format, proxyFolder = proxies)
+            val events = runBlocking { renderer.render(ChunkPlan(listOf(job), 40, 30), FrameRate(24), output).toList() }
+            val failed = assertIs<RenderEvent.Failed>(events.single())
+            assertTrue("proxy" in failed.reason)
+        }
+        assertTrue(sequences.isEmpty())
+    }
+
     @Test fun stopsWhenTheEngineVersionChangesBetweenChunks() = runBlocking {
         var installed = "1.0"
         val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
