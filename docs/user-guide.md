@@ -141,6 +141,19 @@ Open **File → Settings…** (Cmd+comma on a Mac, Ctrl+comma on Linux and Windo
 
 With Debug behaviours on, Settings shows the **GitHub key**, the **repository** name, the **local corpus folder** and the **GitHub size cap** (200 GB by default). The key is masked when you type it. After it is saved it is never shown again; the window says **Saved** and offers **Replace** and **Remove**. Saving writes `GITHUB_TOKEN=…` to `github.env` through a temporary file only you can read and write (mode 0600; an owner-only access list on Windows). Other lines already in that file stay. The key is never written to the project file, diagnostics or logs.
 
+## Manage the test corpus from the command line
+
+These commands need no engine. The corpus folder is the one-line file `~/.config/keylapse/corpus-folder`, else `test-corpus` in the preferences folder; `--folder` overrides both. GitHub needs the token and repository described above (`KEYLAPSE_CORPUS_TOKEN`, `KEYLAPSE_CORPUS_REPO`); without them the commands that need GitHub say so and the local ones still work. A sequence is named by its ID (four characters are enough) or its label.
+
+- `keylapse corpus list` shows each sequence with size class, resolution, frames, engines, its cases (active or inactive) and where it is stored: local, GitHub or both. `--local` does not ask GitHub.
+- `keylapse corpus add-case <sequence> <from> <to>` adds a shorter case between two keypoints of the sequence.
+- `keylapse corpus deactivate <sequence> [<from> <to>]` switches one case, or all cases, off. The photos and the case stay stored; no way of running the corpus uses an inactive case. `activate` switches it on again.
+- `keylapse corpus remove <sequence> [<from> <to>] [--local|--github] [--yes]` first lists every file it would delete here and on GitHub, says that this cannot be undone, and asks you to type `yes`. Anything else changes nothing (exit code 130). Without a terminal it refuses unless `--yes` is given. Removing a case while another case of the sequence is left only edits the manifest; the photos stay. Removing the last case deletes the photos too. Only files that the manifest names, inside the corpus folder, are deleted; any other file there is kept and listed, and so is its folder. Frames go first and the manifest last, so a removal that was interrupted is finished by running it again.
+- `keylapse corpus fetch [<sequence> [<from> <to>]]` downloads the photos that are missing here (all sequences, one sequence or one case).
+- `keylapse corpus sync` compares the local and GitHub catalogues. A sequence on one side only is sent or received with its photos. A changed manifest (cases, active flags, settings) goes to the side that did not change it since the last sync. If both changed, or the two differ and there is no record of an earlier sync, it reports a conflict, writes nothing and exits with code 3. The record of the last sync is kept in `.sync` in the corpus folder.
+
+Exit codes follow `render`: 0 done, 1 failed, 2 bad input, 3 incomplete (a conflict, or a transfer that stopped; run it again), 130 you refused the confirmation. [TESTED: generated files and a loopback fake of GitHub, JDK 21; not run against the real repository.]
+
 ## Common problems
 
 - **Engine missing** — Check that the command-line program is installed, restart Keylapse and inspect the start screen for missing tools. The command-line tool’s `keylapse doctor` lists paths and versions.

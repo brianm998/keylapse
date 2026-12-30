@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":verify"))
     implementation(project(":video"))
     implementation(project(":render"))
+    implementation(project(":corpus"))
     // Clikt: MIT licence, so compatible with GPL-3.0.
     implementation(libs.clikt)
 
