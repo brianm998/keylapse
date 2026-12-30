@@ -465,7 +465,7 @@ class RenderCommandTest {
 
     @Test fun photosAloneNeedNeitherOutNorFfmpeg() {
         val missing = Wiring(
-            engineFor = wiring().engineFor, encoder = MissingEncoder("ffmpeg and ffprobe were not found"), metadata = wiring().metadata,
+            engineFor = wiring().engineFor, encoder = MissingEncoder("ffmpeg and ffprobe were not found; save only the photos with --save photos"), metadata = wiring().metadata,
             verificationFolder = state.resolve("verification"), defaultWorkBase = state.resolve("cache"), disk = DiskSpace { Long.MAX_VALUE },
         )
         fun run(vararg args: String): Pair<Int, String> {
