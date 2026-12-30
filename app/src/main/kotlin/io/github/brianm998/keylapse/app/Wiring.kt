@@ -106,7 +106,8 @@ internal object ToolHelp {
 
 /** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
 private class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
-    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = adobe.renderEightBitFinals(jobs)
+    // Callers that do not yet pass a format ask for the default; this route always gives 8-bit TIFFs.
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = adobe.renderFinals(jobs, PhotoFormat.TIFF8)
 }
 
 private fun hostOf(os: OperatingSystem) = when (os) {

@@ -5,6 +5,9 @@ import io.github.brianm998.keylapse.engine.AdobeProgram
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.OutputProbe
+import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.engine.ProbeResult
 import io.github.brianm998.keylapse.engine.TiffReader
 import io.github.brianm998.keylapse.engine.TiffWriter
 import io.github.brianm998.keylapse.engine.adobe.AdobeApps
@@ -29,11 +32,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
+import java.awt.image.BufferedImage
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.nio.file.StandardOpenOption.CREATE
+import javax.imageio.ImageIO
 import kotlin.io.path.extension
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -59,7 +64,9 @@ object FakeOsascript {
         val jobs = Files.readAllLines(Path.of("jobs.json"))
         check(jobs.first() == "[" && jobs.last() == "]")
         jobs.drop(1).dropLast(1).forEachIndexed { i, line ->
-            val (raw, out) = line.removeSuffix(",").removeSurrounding("[\"", "\"]").split("\",\"").map { Path.of(URI(it)) }
+            val (rawUri, outUri, format) = line.removeSuffix(",").removeSurrounding("[\"", "\"]").split("\",\"")
+            val raw = Path.of(URI(rawUri))
+            val out = Path.of(URI(outUri))
             val xmp = raw.resolveSibling(raw.fileName.toString().substringBeforeLast('.') + ".xmp")
             check("Exposure2012" in Files.readString(xmp))
             val mode = Files.readString(raw)
@@ -68,8 +75,16 @@ object FakeOsascript {
                 "stall" -> Thread.sleep(60_000)
                 "missing" -> Unit
                 "broken" -> Files.writeString(out, "broken")
-                // Photoshop on macOS writes big-endian TIFFs (rgb48be once FFmpeg reads them).
-                else -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 }, bigEndian = true)
+                // A wrong depth: 16-bit samples whatever was asked for.
+                "shallow" -> TiffWriter.write8(out, 160, 160, 3, IntArray(160 * 160 * 3) { it % 200 })
+                "deep" -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 }, bigEndian = true)
+                else -> when (format) {
+                    // Photoshop on macOS writes big-endian TIFFs (rgb48be once FFmpeg reads them).
+                    "TIFF16" -> TiffWriter.write16(out, 160, 160, 3, IntArray(160 * 160 * 3) { 1000 + it / 3 }, bigEndian = true)
+                    "TIFF8" -> TiffWriter.write8(out, 160, 160, 3, IntArray(160 * 160 * 3) { it % 200 })
+                    "JPEG" -> ImageIO.write(BufferedImage(160, 160, BufferedImage.TYPE_INT_RGB), "jpg", out.toFile())
+                    else -> error("unknown format $format")
+                }
             }
             val lineOut = when (mode) {
                 "silent" -> return@forEachIndexed
@@ -104,6 +119,7 @@ class PhotoshopFinalsTest {
         val script = checkNotNull(javaClass.getResourceAsStream("/render.jsx")).bufferedReader().use { it.readText() }
         assertTrue(followsXmp(script))
         assertFalse(followsXmp(script.replace("var doc =", "o.settings = CameraRAWSettingsType.CAMERA; var doc =")))
+        assertTrue("JPEGSaveOptions" in script && "BitsPerChannelType.EIGHT" in script && "TIFF8|JPEG" in script)
         assertTrue("BitsPerChannelType.SIXTEEN" in script && "ColorSpaceType.SRGB" in script && "embedColorProfile = true" in script)
         assertTrue("existing[app.documents[i].id]" in script && "if (existing[doc.id]) throw" in script)
         assertTrue(Regex("""finally\s*\{\s*doc.close""").containsMatchIn(script))
@@ -123,6 +139,31 @@ class PhotoshopFinalsTest {
         assertEquals("save failed", assertIs<FrameResult.Failed>(results[3]).reason)
         assertEquals(1, Files.readString(dir.resolve("notice")).split("Keylapse").size - 1)
         assertEquals(modes.size.toLong(), Files.list(source).use { it.count() })
+    }
+
+    @Test fun everyFormatIsProducedAndChecked() = runBlocking {
+        val engine = engine()
+        assertEquals(PhotoFormat.entries.toSet(), engine.supportedFormats())
+        for (format in PhotoFormat.entries) {
+            val ok = assertIs<FrameResult.Ok>(engine.renderFinals(listOf(FrameJob(raw("ok$format"), 0, emptyMap())), format).toList().single())
+            assertTrue(ok.file.toString().endsWith("." + format.extension))
+            assertEquals(null, ok.label)
+            val info = assertIs<ProbeResult.Ok>(OutputProbe.probe(ok.file)).info
+            assertEquals(format.imageFormat, info.format)
+            assertEquals(format.bitsPerSample, info.bitsPerSample)
+            assertEquals(160 to 160, info.width to info.height)
+            // A wrong size is rejected for every format.
+            assertIs<FrameResult.Failed>(engine.renderFinals(listOf(FrameJob(raw("wrong"), 1, emptyMap())), format).toList().single())
+        }
+        // 16-bit samples in a file asked to be 8-bit are rejected; a broken JPEG too.
+        for (format in listOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)) {
+            assertIs<FrameResult.Failed>(engine.renderFinals(listOf(FrameJob(raw("deep"), 2, emptyMap())), format).toList().single())
+            assertIs<FrameResult.Failed>(engine.renderFinals(listOf(FrameJob(raw("broken"), 3, emptyMap())), format).toList().single())
+        }
+        // An 8-bit TIFF where 16-bit was asked for is rejected, too.
+        assertIs<FrameResult.Failed>(
+            engine.renderFinals(listOf(FrameJob(raw("shallow"), 4, emptyMap())), PhotoFormat.TIFF16).toList().single(),
+        )
     }
 
     @Test fun photoshopFinalsEncodeToProRes() = runBlocking {
