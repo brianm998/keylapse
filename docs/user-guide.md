@@ -113,7 +113,15 @@ Look for rapid brightness jumps during playback. Compare the luminance curve abo
 
 ## Export and resume
 
-Choose **Export** and try a short range first. At 24 frames per second, 240 photos give ten seconds of video. Pick **Sharing** for a compact HEVC copy, **Editing** for ProRes 422 HQ, or **Highest quality** for a larger ProRes 4444 master. Choose the width, frame rate and a new movie name outside the source folder. Review the size estimate and select **Start export**. The video codec’s bit depth cannot recover shades lost in an 8-bit final frame.
+Choose **Export** and try a short range first. At 24 frames per second, 240 photos give ten seconds of video. Pick **Sharing** for a compact HEVC copy, **Editing** for ProRes 422 HQ, or **Highest quality** for a larger ProRes 4444 master. Choose the width, frame rate and a new movie name outside the source folder. Choose the **Photo format** (explained below). Review the size estimate and select **Start export**. The video codec’s bit depth cannot recover shades lost in an 8-bit final frame.
+
+**Photo format.** Before the video is made, Keylapse develops each photo into a temporary picture file. You choose the kind of file:
+
+- **16-bit TIFF** keeps every shade the raw photo holds. It is the default, and the best choice for skies and other smooth gradients. It needs the most temporary working space.
+- **8-bit TIFF** keeps fewer shades, so it uses about half the space, but gradients such as skies can show banding (visible steps instead of a smooth fade).
+- **JPEG** is the smallest and quickest to write. It is also 8-bit, and it adds a little compression, so use it when disk space matters more than the last bit of quality.
+
+Each choice shows the temporary working space it needs for one chunk of photos. These photos are deleted after the video is made. A choice your engine cannot make is greyed out with the reason, for example "16-bit needs Photoshop"; without Photoshop, Keylapse offers 8-bit TIFF as the default. Keylapse remembers your choice in the project, and an export you stop and continue keeps the format it began with. If you chose 8-bit, Keylapse does not ask you to install Photoshop.
 
 If you need to quit, choose **Stop and quit**. Keylapse keeps finished chunks. Reopen the same project with **File → Open Recent** and select **Continue**. Leave the originals, project, engine and export settings unchanged so saved chunks can be reused. If they no longer match, start a fresh export. An export stopped before **Vibrance** and **Saturation** were added cannot be continued: Keylapse says the settings differ, changes nothing, and offers to start again, so frames made with different settings never end up in one video. Check any missing-frame report before sharing a movie.
 
