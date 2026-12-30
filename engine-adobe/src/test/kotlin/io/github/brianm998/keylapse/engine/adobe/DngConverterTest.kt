@@ -30,6 +30,16 @@ class DngConverterTest {
     private fun converter(batch: Int = 2) =
         DngConverter(main(FakeDngConverter::class.java), main(FakeExifTool::class.java), batchSize = batch, stallTimeout = 2.seconds)
 
+    private val starts get() = dir.resolve("exiftool-starts.txt")
+
+    private fun countingConverter(batch: Int) = DngConverter(
+        main(FakeDngConverter::class.java),
+        listOf(java, "-Dkeylapse.fake.starts=$starts", "-cp", classpath, FakeExifTool::class.java.name),
+        batchSize = batch, stallTimeout = 2.seconds,
+    )
+
+    private fun exifToolStarts() = if (Files.exists(starts)) Files.readAllLines(starts).map { it.toInt() } else emptyList()
+
     private fun frames(vararg modes: String): List<DngFrame> {
         val scratch = Files.createDirectories(dir.resolve("scratch"))
         return modes.mapIndexed { i, mode -> DngFrame(i, Files.writeString(scratch.resolve("frame-$i.ARW"), mode)) }
@@ -50,6 +60,23 @@ class DngConverterTest {
         }
         assertEquals(2, Files.list(dir.resolve("scratch")).use { s -> s.filter { Regex("attempt1-batch\\d\\.log").matches(it.fileName.toString()) }.count() }.toInt())
         assertFalse(Files.list(dir.resolve("scratch/dng")).use { it.findAny().isPresent })
+    }
+
+    @Test fun `a good batch costs one ExifTool start`() {
+        val f = frames("ok", "ok", "ok", "ok")
+        val results = runBlocking { countingConverter(4).render(f, DngOutput.Preview(100), dir.resolve("scratch"), dir.resolve("results")) }
+        results.forEach { assertIs<FrameResult.Ok>(it) }
+        assertEquals(listOf(4), exifToolStarts())
+    }
+
+    @Test fun `a DNG without a JPEG fails alone after one extra call`() {
+        val f = frames("ok", "nopreview", "ok")
+        val results = runBlocking { countingConverter(3).render(f, DngOutput.Preview(100), dir.resolve("scratch"), dir.resolve("results")) }
+        assertIs<FrameResult.Ok>(results[0])
+        val failed = assertIs<FrameResult.Failed>(results[1])
+        assertTrue("No usable preview" in failed.reason, failed.reason)
+        assertIs<FrameResult.Ok>(results[2])
+        assertEquals(listOf(3, 1), exifToolStarts())
     }
 
     @Test fun `an error line fails the frame despite exit code 0, and others still succeed`() {
