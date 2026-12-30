@@ -113,5 +113,8 @@ class CorpusCommandTest {
         assertEquals(EXIT_USAGE, code)
         assertTrue(text.contains("KEYLAPSE_CORPUS_TOKEN"), text)
         assertEquals(EXIT_USAGE, run(true, null, "remove", "seq-24mp-01", "--github").first)
+        val (planCode, planText) = run(true, null, "plan")
+        assertEquals(EXIT_USAGE, planCode)
+        assertTrue(planText.contains("KEYLAPSE_CORPUS_TOKEN"), planText)
     }
 }

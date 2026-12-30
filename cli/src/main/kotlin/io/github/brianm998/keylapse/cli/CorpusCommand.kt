@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import io.github.brianm998.keylapse.corpus.CorpusLocation
 import io.github.brianm998.keylapse.corpus.CorpusManager
+import io.github.brianm998.keylapse.corpus.CorpusPlan
 import io.github.brianm998.keylapse.corpus.CorpusRefused
 import io.github.brianm998.keylapse.corpus.CorpusStore
 import io.github.brianm998.keylapse.corpus.RemovalPlan
@@ -84,6 +85,7 @@ class CorpusCommand(
             FetchSub(wiring, print, printError),
             SyncSub(wiring, print, printError),
             RunSub(wiring, print, printError),
+            PlanSub(wiring, print, printError),
         )
     }
 
@@ -285,6 +287,25 @@ private class SyncSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit)
         report.lines.forEach(print)
         print("Sent ${report.sent}, received ${report.received}, the same ${report.unchanged}, conflicts ${report.conflicts}.")
         return if (report.conflicts > 0) EXIT_INCOMPLETE else EXIT_OK
+    }
+}
+
+private class PlanSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("plan", w, p, e) {
+    override fun help(context: Context) =
+        "List the small active cases on GitHub that fit the free disk space, without downloading any photo."
+
+    override fun helpEpilog(context: Context) = """
+        Prints `case LABEL:FIRST-LAST` for each case that fits and `warning:` for each one left out. Reads only the catalogue.
+        Exit codes: 0 the catalogue was read in full, 3 some sequence could not be read.
+    """.trimIndent()
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        needGithub(setup)
+        val result = CorpusPlan(setup.remote!!, wiring.disk()).plan(setup.root)
+        result.warnings.forEach(print)
+        result.cases.forEach { print("case ${it.selector}") }
+        print("Planned ${result.cases.size} case(s).")
+        return if (result.complete) EXIT_OK else EXIT_INCOMPLETE
     }
 }
 

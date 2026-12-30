@@ -115,6 +115,16 @@ Package `corpus/github`. Uploads a sequence to a private repository and download
 - **JUnit XML**: one `testcase` per case and engine, `classname` the sequence label, `name` such as `case 1-6 [rawtherapee]`, with a time. Messages are the runner's own wording: no paths, no photo names, no metadata.
 - Tests: `CorpusRunnerTest` (pass, missing image, wrong size, 8-bit where 16 was expected, missing engine, no engine, video checks, XML, corpus unchanged) and `CorpusRunCommandTest` (the real render path with a fake engine, Photoshop never used without the flag).
 
+### Corpus on GitHub runners [DESIGN] [UNTESTED]
+
+`.github/workflows/corpus.yml` runs small corpus cases on `ubuntu-24.04` (Linux x86_64) with RawTherapee and FFmpeg from the distribution, as `package.yml` installs RawTherapee. It starts on pushes to `develop` and by hand; macOS and Windows come later. The arithmetic and the plan are tested with generated files and the fake GitHub **[TESTED: fake server, generated files, JDK 21, 2026-12-30]**; a run on a runner with the real corpus is **[UNTESTED]** until item 4 is done and a sequence is uploaded (item 14).
+
+- **Gate**: job `gate` warns (`::warning::`) when `KEYLAPSE_CORPUS_READ_TOKEN` is empty (not set up, or a run from a fork) and the job `corpus` is skipped, not failed. The value is never read there. No `pull_request_target`.
+- **Budget**: `keylapse corpus plan` (`CorpusPlan`, `core/corpus/CaseBudget`) works out, from `sequence.json` and `packs.json` only, the packs that hold the case, the unpacked frames, the developed 16-bit images (6 bytes per pixel, doubled for a video) and a 256 MiB margin, and compares it with the free space of the runner (standard runners have 14 GB [DOCUMENTED: docs.github.com, GitHub-hosted runners, read 2026-12-29]). A case that does not fit, or a sequence of 100 frames or more, is left out with a warning before any download; frames of planned cases count against later ones. Exit code 3 when some sequence could not be read.
+- **Secret**: mapped to `KEYLAPSE_CORPUS_TOKEN` in the plan and fetch steps only; the render step has none.
+- **Logs**: public. Only the case selectors (`seq-24mp-NN:A-B`), counts, statuses, timings and the runner image are printed; lines with a `/` are dropped. No artifact, no cache of corpus data; `contents: read`; actions pinned to SHAs. The photos are deleted in a last step that always runs.
+- **Timing** is recorded under the runner image label (`ImageOS`, `ImageVersion`); the machine type of item 11 had not landed.
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:
