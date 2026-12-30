@@ -134,8 +134,12 @@ class AppState(
         val h = _history.value ?: return EditResult.Rejected("no sequence is open")
         // The open project, not the history's snapshot: a plain engine switch is not a history step.
         val current = _sequence.value!!.project
+        var otherRemoved = false
         val result = try {
-            command.apply(current)
+            command.apply(current).let { applied ->
+                if (applied === current || !command.changesKeyframeFrames()) applied
+                else syncKeyframeFrames(current, applied, command).also { otherRemoved = it.otherEnginesRemoved }.project
+            }
         } catch (e: IllegalArgumentException) {
             return EditResult.Rejected(e.message ?: "invalid edit")
         } catch (e: IllegalStateException) {
@@ -148,7 +152,8 @@ class AppState(
             else -> Long.MAX_VALUE
         }
         if (gesture) gestureFirst = false
-        publish(h.record(command, result, clock.millis(), window, from = current.engine), result)
+        val name = if (otherRemoved) "${command.name} (also in other engines)" else command.name
+        publish(h.record(command, result, clock.millis(), window, from = current.engine, name = name), result)
         EditResult.Applied
     }
 
@@ -180,6 +185,18 @@ class AppState(
         _sequence.value = seq.copy(project = next)
         deflicker.reset(next.analysis)
         pruneSelection()
+        saver.markChanged()
+        true
+    }
+
+    /**
+     * Remembers the photo format chosen in the Export dialog in the open project. It is a choice, not an edit: there is
+     * no history step, and undo and redo leave it as it is. [name] is a photo format name, or null for the default.
+     */
+    fun setExportPhotoFormat(name: String?): Boolean = synchronized(lock) {
+        val seq = _sequence.value ?: return false
+        if (seq.project.exportPhotoFormat == name) return false
+        _sequence.value = seq.copy(project = seq.project.copy(exportPhotoFormat = name))
         saver.markChanged()
         true
     }
@@ -273,7 +290,9 @@ class AppState(
             h.position < old.position -> old.entries[h.position].shownOnUndo
             else -> old.entries.getOrNull(h.position - 1)?.after?.engine ?: h.project.engine
         }
+        val remembered = _sequence.value!!.project.exportPhotoFormat
         val shown = h.project.let { if (it.engine == engine) it else it.copy(engine = engine) }
+            .let { if (it.exportPhotoFormat == remembered) it else it.copy(exportPhotoFormat = remembered) }
         publish(h, shown, resetDeflicker = true)
     }
 

@@ -522,4 +522,153 @@ class AppStateTest {
         runCurrent()
         assertEquals(1, r.saves.size)
     }
+
+    // ---- keyframe frames stay the same in every set-up engine ----
+
+    /** rt has exposure keyframes at 10 (1.0) and 50 (3.0); adobe was re-created from it; rt is active. */
+    private fun twoEngines(scope: TestScope): Rig {
+        val r = Rig(scope)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 50, num(3.0)))
+        r.state.execute(recreate)
+        r.state.switchEngine(EngineRef("rt", "5.9"))
+        return r
+    }
+
+    private fun sameFrames(p: Project) {
+        val sets = p.engines.filter { it.value.isSetUp }.values.map { keyframeFrames(it.keyframes) }
+        assertTrue(sets.distinct().size <= 1, "keyframe frames differ: $sets")
+    }
+
+    private fun adobeExposure(p: Project, frame: Int): Double =
+        ((p.recordOf("adobe").keyframes.byControl["exposure"]!!.valueAt(frame)) as SettingValue.Numeric).value
+
+    /** Runs [edit], checks [check] on the result, then undo restores the old engines and redo the new ones. */
+    private fun Rig.edit(edit: () -> Unit, check: (Project) -> Unit) {
+        val before = project.keyframesByEngine
+        edit()
+        sameFrames(project)
+        check(project)
+        val after = project.keyframesByEngine
+        state.undo()
+        assertEquals(before, project.keyframesByEngine)
+        state.redo()
+        assertEquals(after, project.keyframesByEngine)
+    }
+
+    @Test
+    fun `an added frame appears in the other engine with its old curve value`() = runTest {
+        val r = twoEngines(this)
+        val old = adobeExposure(r.project, 30)
+        r.edit({ r.state.execute(EditCommand.AddKeyframe(exposure, 30, num(-4.0))) }) { p ->
+            assertEquals(listOf(10, 30, 50), frames(p, "adobe")["exposure"])
+            assertEquals(listOf(10, 30, 50), frames(p, "adobe")["tint"])
+            assertEquals(old, adobeExposure(p, 30), 1e-9)
+        }
+    }
+
+    @Test
+    fun `changing a value and keying a second slider on a keyed frame leave the other engine alone`() = runTest {
+        val r = twoEngines(this)
+        val adobeBefore = r.project.recordOf("adobe")
+        r.edit({ r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(2.0))) }) {
+            assertEquals(adobeBefore.keyframes, it.recordOf("adobe").keyframes)
+        }
+        r.edit({ r.state.execute(EditCommand.AddKeyframe(tint, 10, num(2.0))) }) {
+            assertEquals(adobeBefore.keyframes, it.recordOf("adobe").keyframes)
+        }
+    }
+
+    @Test
+    fun `move carries the other engine's keyframes, or adds and removes frames`() = runTest {
+        val r = twoEngines(this)
+        val v = adobeExposure(r.project, 10)
+        r.edit({ r.state.execute(EditCommand.MoveKeyframe("exposure", 10, 20)) }) { p ->
+            assertEquals(listOf(20, 50), frames(p, "adobe")["exposure"])
+            assertEquals(v, adobeExposure(p, 20), 1e-9)
+        }
+        // Frame 50 stays a keyframe frame through tint on rt, so moving exposure away only adds a frame.
+        r.state.execute(EditCommand.AddKeyframe(tint, 50, num(1.0)))
+        r.edit({ r.state.execute(EditCommand.MoveKeyframe("exposure", 50, 60)) }) { p ->
+            assertEquals(listOf(20, 50, 60), frames(p, "adobe")["exposure"])
+        }
+        // The target frame is already keyed on another slider: only the emptied frame goes.
+        r.state.execute(EditCommand.AddKeyframe(tint, 70, num(1.0)))
+        r.edit({ r.state.execute(EditCommand.MoveKeyframe("exposure", 60, 70)) }) { p ->
+            assertEquals(listOf(20, 50, 70), frames(p, "adobe")["exposure"])
+        }
+    }
+
+    @Test
+    fun `delete removes the frame in the other engine and says so`() = runTest {
+        val r = twoEngines(this)
+        r.edit({ r.state.execute(EditCommand.DeleteKeyframe("exposure", 10)) }) { p ->
+            assertEquals(listOf(50), frames(p, "adobe")["exposure"])
+            assertEquals(listOf(50), frames(p, "adobe")["tint"])
+            assertEquals("Delete exposure keyframe at frame 10 (also in other engines)", r.state.history.value!!.entries.last().name)
+        }
+        // A delete that leaves the frame keyed by another slider touches nothing.
+        r.state.execute(EditCommand.AddKeyframe(tint, 50, num(1.0)))
+        val adobe = r.project.recordOf("adobe")
+        r.state.execute(EditCommand.DeleteKeyframe("exposure", 50))
+        assertEquals(adobe.keyframes, r.project.recordOf("adobe").keyframes)
+        // Deleting the last frame leaves no engine set up; undo brings both back.
+        r.state.execute(EditCommand.DeleteKeyframe("tint", 50))
+        assertTrue(r.project.engines.none { it.value.isSetUp })
+        r.state.undo()
+        assertEquals(listOf(50), frames(r.project, "adobe")["exposure"])
+    }
+
+    @Test
+    fun `suggested add and replace keep other engines on the same frames`() = runTest {
+        val r = twoEngines(this)
+        r.edit({
+            r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(30, 50), EditCommand.SuggestMode.ADD))
+        }) { assertEquals(listOf(10, 30, 50), frames(it, "adobe")["exposure"]) }
+        val v = adobeExposure(r.project, 40)
+        r.edit({
+            r.state.execute(EditCommand.ApplySuggestedKeyframes(listOf(exposure), listOf(40, 80), EditCommand.SuggestMode.REPLACE))
+        }) { p ->
+            assertEquals(listOf(40, 80), frames(p, "adobe")["exposure"])
+            assertEquals(v, adobeExposure(p, 40), 1e-9)
+        }
+    }
+
+    @Test
+    fun `one engine set up means nothing extra, and a slider drag stays one step`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        assertEquals(setOf("rt"), r.project.engines.filter { it.value.isSetUp }.keys)
+        val n = r.state.history.value!!.entries.size
+        r.state.beginGesture()
+        for (i in 1..5) r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(i.toDouble())))
+        r.state.endGesture()
+        assertEquals(n + 1, r.state.history.value!!.entries.size)
+    }
+
+    @Test
+    fun `random edits always end with the same keyframe frames in every set-up engine`() = runTest {
+        val r = twoEngines(this)
+        val rnd = java.util.Random(4678)
+        val controls = listOf(exposure, tint, temperature)
+        repeat(400) {
+            val c = controls[rnd.nextInt(3)]
+            val f = 1 + rnd.nextInt(12)
+            val cmd = when (rnd.nextInt(6)) {
+                0, 1 -> EditCommand.AddKeyframe(c, f, num(rnd.nextInt(3) + 1.0).let { if (c.id == "temperature") num(5000.0) else it })
+                2 -> EditCommand.MoveKeyframe(c.id, f, 1 + rnd.nextInt(12))
+                3 -> EditCommand.DeleteKeyframe(c.id, f)
+                4 -> EditCommand.ChangeKeyframe(c.id, f, num(1.0).let { if (c.id == "temperature") num(6000.0) else it })
+                else -> EditCommand.ApplySuggestedKeyframes(
+                    listOf(c), listOf(f, 1 + rnd.nextInt(12)),
+                    if (rnd.nextBoolean()) EditCommand.SuggestMode.ADD else EditCommand.SuggestMode.REPLACE,
+                )
+            }
+            r.state.execute(cmd)
+            r.clock.millis += 10_000
+            sameFrames(r.project)
+            if (rnd.nextInt(10) == 0) { r.state.undo(); sameFrames(r.project) }
+            if (rnd.nextInt(10) == 0) { r.state.redo(); sameFrames(r.project) }
+        }
+    }
 }

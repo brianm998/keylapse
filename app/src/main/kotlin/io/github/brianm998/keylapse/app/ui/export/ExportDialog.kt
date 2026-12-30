@@ -111,6 +111,19 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
         exportRates.forEach { (name, rate) -> Choice(name, form.rate == rate) { controller.update { it.copy(rate = rate) } } }
     }
 
+    Label("Photo format")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        summary.formatChoices.forEach { choice ->
+            val detail = choice.unavailable ?: choice.spaceBytes?.let { "about ${sizeText(it)} temporary working space" }
+            Choice(
+                choice.title, summary.photoFormat == choice.format, enabled = choice.available, detail = detail,
+                modifier = Modifier.weight(1f),
+            ) { controller.choosePhotoFormat(choice.format) }
+        }
+    }
+    Note("The photos are temporary working files and are deleted after the video is made. 8-bit uses less space but can show banding in skies.")
+    summary.formatNotice?.let { Note(it, bright = true) }
+
     Label("Picture width")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Choice("Suits the purpose", form.width == WidthChoice.PresetDefault) { controller.update { it.copy(width = WidthChoice.PresetDefault) } }
@@ -146,11 +159,22 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
     }
 }
 
+/** A choice button. A disabled one cannot be clicked and is dimmed; its [detail] says why or what it costs. */
 @Composable
-internal fun Choice(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Background, RoundedCornerShape(4.dp))
-        .selectable(selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 9.dp, vertical = 4.dp)) {
-        Label(text, dim = !selected)
+internal fun Choice(
+    text: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    detail: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Background, RoundedCornerShape(4.dp))
+            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+        Label(text, dim = !selected || !enabled)
+        detail?.let { Note(it, bright = !enabled) }
     }
 }
 

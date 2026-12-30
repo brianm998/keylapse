@@ -63,6 +63,7 @@ data class History(
         nowMillis: Long,
         mergeWindowMillis: Long,
         from: EngineRef = result.engine,
+        name: String = command.name,
     ): History {
         val key = command.mergeKey
         val last = entries.getOrNull(position - 1)
@@ -71,9 +72,9 @@ data class History(
         val merge = last != null && key != null && last.mergeKey == key && last.after.engine == from &&
             nowMillis - last.timeMillis <= mergeWindowMillis
         return if (merge) {
-            copy(entries = kept.dropLast(1) + HistoryEntry(command.name, result, key, nowMillis, last!!.from))
+            copy(entries = kept.dropLast(1) + HistoryEntry(name, result, key, nowMillis, last!!.from))
         } else {
-            copy(entries = kept + HistoryEntry(command.name, result, key, nowMillis, from), position = position + 1)
+            copy(entries = kept + HistoryEntry(name, result, key, nowMillis, from), position = position + 1)
         }
     }
 }
