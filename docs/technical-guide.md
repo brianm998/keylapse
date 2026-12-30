@@ -245,6 +245,8 @@ exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
 `-mp` parallel; `-p0`/`-p1`/`-p2` no, medium or full-size preview; `-d` output folder; `-o` output name; `-c`/`-u`/`-l` compressed, uncompressed or linear; `-lossy`; `-side <n>`.
 
 - It exits with 0 even when a conversion fails; the failure is only in its output as `*** Error: Failed to convert 'name' ***`.
+- The engine extracts the JPEGs of a whole batch with one ExifTool call (`exiftool -b -JpgFromRaw -w <jpgDir>/%f.jpg dng1 dng2 ...`, split with `batchArguments`; arguments are a list), not one start per frame. Its timeouts grow with the number of DNGs. The exit code is not believed: each JPEG is probed afterwards. A frame whose JPEG is missing after the shared call gets one call of its own before it fails, so one bad DNG cannot fail its neighbours. A DNG is deleted only after its own checks pass. One start took about 0.2 s, and one call for 48 DNGs 2.6 s. **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, 24 MP Sony ILCE-9 ARW; machine busy]**
+- `RawTherapeeEngine` reads the `rawtherapee-cli` version (about 0.12 s) once per engine and program file, keyed by path, size and modified time. A changed file is looked at again, a missing or broken result is never kept, and concurrent renders share one check. `detect()` still checks every time. **[TESTED: RawTherapee 5.13, same machine]**
 - One source it refuses (an unsupported type such as `.xmp`, or a missing file) stops the whole batch before anything is converted: exit code 1 and `*** Error: Not a supported source file: "path" ***` or `Invalid source file`. A corrupt, truncated or empty `.ARW` fails alone and its neighbours convert. The engine drops a refused file and runs the rest again. **[TESTED: 19.1, Apple M5 Ultra, macOS 27.2]**
 - The `GPU3 disabled via cr_config` warning is harmless.
 - It can hang (LRTimelapse's changelog describes ending converter processes after five minutes). Kill it on a stall and retry the unfinished files.
@@ -418,6 +420,10 @@ The check needs a frame with mid-tones. A frame clipped white by the sensor rend
 **8.5 Test files.** The synthetic DNGs worked in RawTherapee, darktable and LibRaw, but DNG Converter, Photoshop and Core Image rejected them, for unknown reasons. Converting a real raw with `-u` and replacing its pixels with a gradient is **[UNTESTED]**.
 
 **8.6 Milestone 2 real runs.** `./scripts/real-checks.sh` (add `--photoshop` when Photoshop may appear on the screen, or `--refused` for the permission check after revoking Automation by hand) runs the real DNG Converter, RawTherapee and Photoshop checks, and writes `docs/results/milestone-2.md`. A label in this guide changes only when that report records a pass, with its versions and machine. Until then the real-run rows stay **[UNTESTED]**.
+
+**8.7 Photo-format real run.** [DESIGN] `./scripts/real-checks.sh --formats` exports the first three raws of the test sequence in `tiff16`, `tiff8` and `jpeg` with RawTherapee and with DNG Converter alone, and writes `docs/results/photo-formats.md` (versions, frame format, bytes per frame, time, video probe; no personal paths). Photoshop is opened only when `--photoshop` is added. It is skipped, and says so, when the sequence or a program is missing. [UNTESTED] until that report exists.
+
+`keylapse render --photo-format tiff16|tiff8|jpeg` chooses the photo format; `--format` is the video codec. The default is `tiff16`, or `tiff8` when the engine cannot make 16-bit. A format the engine cannot make is an input error (exit 2) naming those it can. An 8-bit choice follows `EngineCheckRecord.allows`: the settings check must pass, the bit-depth check need not. The start of a render reports the format and depth, and the snapshot written by `--deflicker` records the real depth.
 
 ## 9. Process handling
 
