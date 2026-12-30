@@ -55,7 +55,7 @@ class CorpusRunCommandTest {
     )
     private val sequence: CorpusSequence = run {
         val src = Files.createDirectory(base.resolve("src"))
-        val files = (1..12).map { i -> src.resolve("IMG_%04d.raw".format(i)).also { it.writeBytes(ByteArray(300) { b -> (i * 5 + b).toByte() }) } }
+        val files = (1..12).map { i -> src.resolve("IMG_%04d.ARW".format(i)).also { it.writeBytes(ByteArray(300) { b -> (i * 5 + b).toByte() }) } }
         val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
         val settings = EngineSettings(
             EngineRef("rawtherapee", "5.9"),
