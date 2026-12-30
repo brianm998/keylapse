@@ -3,10 +3,13 @@ package io.github.brianm998.keylapse.engine.adobe
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -110,6 +113,30 @@ class DngConverterTest {
         assertFalse(ok.bitsVerified)
     }
 
+    @Test fun `the JPEG final is the extracted JPEG, byte for byte`() {
+        val ok = assertIs<FrameResult.Ok>(run("ok", output = DngOutput.JpegFinal)[0])
+        assertEquals("8-bit final", ok.label)
+        assertTrue(ok.file.toString().endsWith(".jpg"))
+        val expected = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB), "jpg", it) }
+        assertTrue(expected.toByteArray().contentEquals(Files.readAllBytes(ok.file)))
+        assertFalse(Files.list(dir.resolve("scratch/jpg")).use { it.findAny().isPresent })
+    }
+
+    @Test fun `without Photoshop the engine makes both 8-bit formats and refuses 16-bit`() = runBlocking {
+        val app = dir.resolve("Adobe DNG Converter.app")
+        Files.writeString(Files.createDirectories(app.resolve("Contents/MacOS")).resolve("Adobe DNG Converter"), "")
+        val install = AdobeInstall(io.github.brianm998.keylapse.engine.AdobeProgram.DNG_CONVERTER, app, "16.0", null, AdobeSource.USER_PATH)
+        val engine = AdobeEngine(install, dir.resolve("work"), converterFactory = { converter() })
+        assertEquals(setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG), engine.supportedFormats())
+        val source = Files.createDirectories(dir.resolve("photos"))
+        val job = FrameJob(Files.writeString(source.resolve("a.ARW"), "ok"), 7, emptyMap())
+        val jpeg = assertIs<FrameResult.Ok>(engine.renderFinals(listOf(job), PhotoFormat.JPEG).toList().single())
+        assertTrue(jpeg.file.toString().endsWith(".jpg"))
+        assertEquals("8-bit final", jpeg.label)
+        val refused = assertIs<FrameResult.Failed>(engine.renderFinals(listOf(job), PhotoFormat.TIFF16).toList().single())
+        assertFalse(refused.retryable)
+    }
+
     @Test fun `the engine never gives 16-bit finals and never reuses previews for 8-bit finals`() = runBlocking {
         val app = dir.resolve("Adobe DNG Converter.app")
         val exe = Files.createDirectories(app.resolve("Contents/MacOS")).resolve("Adobe DNG Converter")
@@ -121,7 +148,7 @@ class DngConverterTest {
         val job = FrameJob(Files.writeString(source.resolve("a.ARW"), "ok"), 7, emptyMap())
         assertIs<FrameResult.Failed>(engine.renderFinals(listOf(job)).toList().single())
         val preview = assertIs<FrameResult.Ok>(engine.renderPreviews(listOf(job), 100).toList().single())
-        val final = assertIs<FrameResult.Ok>(engine.renderEightBitFinals(listOf(job)).toList().single())
+        val final = assertIs<FrameResult.Ok>(engine.renderFinals(listOf(job), PhotoFormat.TIFF8).toList().single())
         assertEquals(7, final.index)
         assertEquals("8-bit final", final.label)
         assertTrue(preview.file != final.file)
