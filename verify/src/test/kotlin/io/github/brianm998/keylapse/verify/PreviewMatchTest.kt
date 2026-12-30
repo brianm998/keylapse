@@ -96,4 +96,20 @@ class PreviewMatchTest {
         val bad = dir.resolve("bad.png").also { java.nio.file.Files.writeString(it, "nope") }
         assertEquals(PreviewVerdict.FAIL, PreviewMatch.compare(final(), bad).verdict)
     }
+
+    @Test fun twoPreviewsOfTheSamePictureMatchAtAnotherSize() {
+        val r = PreviewMatch.comparePreviews(preview(200, 100), preview(100, 50))
+        assertEquals(PreviewVerdict.PASS, r.verdict, r.message)
+        assertEquals(PreviewVerdict.PASS, PreviewMatch.comparePreviews(preview(100, 50), preview(100, 50)).verdict)
+    }
+
+    @Test fun twoPreviewsWithAColourShiftFail() {
+        val r = PreviewMatch.comparePreviews(preview(200, 100), preview(100, 50, doubleArrayOf(1.25, 1.0, 0.8)))
+        assertEquals(PreviewVerdict.FAIL, r.verdict, r.message)
+        assertTrue(r.message.contains("bias"), r.message)
+    }
+
+    @Test fun aPreviewLargerThanItsReferenceFails() {
+        assertEquals(PreviewVerdict.FAIL, PreviewMatch.comparePreviews(preview(100, 50), preview(200, 100)).verdict)
+    }
 }

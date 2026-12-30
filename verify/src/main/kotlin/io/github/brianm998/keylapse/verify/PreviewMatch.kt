@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.verify
 
 import io.github.brianm998.keylapse.engine.ImageFormatException
 import io.github.brianm998.keylapse.engine.TiffReader
+import java.awt.image.BufferedImage
 import java.io.IOException
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -108,6 +109,51 @@ object PreviewMatch {
             return fail("Cannot read the final's samples: ${e.message}")
         }
 
+        return score(image, pw, ph, sums, counts, "Preview matches the final")
+    }
+
+    /**
+     * Checks that [preview] matches [reference], both 8-bit pictures from the same engine (a preview from a proxy
+     * against one from the full raw). The reference is reduced to the preview's size exactly as a final is in
+     * [compare], with the same limits. A reference of the preview's own size is compared pixel by pixel.
+     */
+    fun comparePreviews(reference: Path, preview: Path): PreviewMatchReport {
+        fun read(p: Path): BufferedImage? = try {
+            ImageIO.read(p.toFile())
+        } catch (e: IOException) {
+            null
+        }
+        val image = read(preview) ?: return fail("Cannot read the preview.")
+        val ref = read(reference) ?: return fail("Cannot read the reference preview.")
+        val pw = image.width
+        val ph = image.height
+        val w = ref.width
+        val h = ref.height
+        if (pw > w || ph > h) return fail("The preview (${pw}x$ph) is larger than the reference (${w}x$h).")
+        val offHeight = abs(ph - h.toDouble() * pw / w)
+        val offWidth = abs(pw - w.toDouble() * ph / h)
+        if (offHeight > SIZE_SLACK_PIXELS && offWidth > SIZE_SLACK_PIXELS) {
+            return fail("The preview shape (${pw}x$ph) does not fit the reference (${w}x$h): the shapes differ by more than a pixel.")
+        }
+        if (pw.toLong() * ph > Int.MAX_VALUE / 3) return fail("The preview is too large to compare.")
+        val toLinear = DoubleArray(256) { i ->
+            val v = i / 255.0
+            if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+        }
+        val sums = DoubleArray(pw * ph * 3)
+        val counts = IntArray(pw * ph)
+        for (y in 0 until h) for (x in 0 until w) {
+            val bin = (y.toLong() * ph / h).toInt() * pw + (x.toLong() * pw / w).toInt()
+            val rgb = ref.getRGB(x, y)
+            for (c in 0..2) sums[bin * 3 + c] += toLinear[(rgb shr (16 - 8 * c)) and 255]
+            counts[bin]++
+        }
+        return score(image, pw, ph, sums, counts, "Preview matches the reference preview")
+    }
+
+    private fun score(
+        image: BufferedImage, pw: Int, ph: Int, sums: DoubleArray, counts: IntArray, passText: String,
+    ): PreviewMatchReport {
         val histogram = LongArray(255 * STEPS + 2)
         val signed = DoubleArray(3)
         var absolute = 0.0
@@ -141,7 +187,7 @@ object PreviewMatch {
         val summary = "median %.2f, mean %.2f, 99th percentile %.2f, bias R %+.2f G %+.2f B %+.2f (of 255)"
             .format(median, mean, p99, bias[0], bias[1], bias[2])
         return if (problems.isEmpty()) {
-            PreviewMatchReport(PreviewVerdict.PASS, "Preview matches the final: $summary.", median, mean, p99, bias, pw, ph)
+            PreviewMatchReport(PreviewVerdict.PASS, "$passText: $summary.", median, mean, p99, bias, pw, ph)
         } else {
             PreviewMatchReport(PreviewVerdict.FAIL, problems.joinToString(" ") + " ($summary)", median, mean, p99, bias, pw, ph)
         }

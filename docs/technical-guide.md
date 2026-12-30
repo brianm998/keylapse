@@ -268,7 +268,7 @@ exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
 
 ### Raw proxies [TESTED, one camera]
 
-A **proxy** is a small raw file (DNG) made once from the original raw, 4x or 8x smaller on each side. Later previews can be rendered from it; finals never are. Item 2 of the raw proxies plan builds and stores them; item 3 renders previews from them. The code path exists and is tested, but stays off in the app until the accuracy check (item 4) switches it on.
+A **proxy** is a small raw file (DNG) made once from the original raw, 4x or 8x smaller on each side. Later previews can be rendered from it; finals never are. Item 2 of the raw proxies plan builds and stores them; item 3 renders previews from them. The accuracy check below decides when the app uses them; until it has passed, every preview comes from the full raw.
 
 Evidence **[TESTED: Adobe DNG Converter 19.1, RawTherapee 5.13, Apple M5 Ultra, macOS 27.2, 24-megapixel Sony ILCE-9 compressed ARW, 2026-12-29; the Mac was busy with other work]**:
 
@@ -310,6 +310,18 @@ Format **[DESIGN]**, in `render/.../proxy`:
 - `ProxyBuilder` clones raws into `proxies/scratch` (as the engines do), runs the converter in chunks of at most 12 frames (4 while the current or a visible frame is waiting) through `ProcessRunner` with a stall timeout, reads its `Failed to convert` lines (the exit code is never believed), retries frames it never reported on once each alone, makes the 4x and 8x proxies, reopens and checks each, and deletes the large DNG at once, so scratch holds one chunk (about 64 MB per frame is reserved).
 - Order: the current frame, the visible frames, then the rest by distance from the current frame. One converter process at a time. Playback, an export and a user render (a picture the user needs now or soon) each pause the work and end a converter run in progress; the frames in it are tried again afterwards.
 - Without DNG Converter, on Linux, with an unsupported mosaic, or with too little free disk space, nothing is built and `ProxyBuilder.status` keeps one short reason, which the app writes to its log. A frame that failed is not tried again until its source or the converter changes. Previews then work exactly as without proxies.
+
+### Proxy accuracy check [DESIGN, UNTESTED on real files]
+
+A proxy may stand in for the full raw only where its preview matches the preview from the full raw. Results: `docs/results/proxies.md`.
+
+- `ProxyCheck` (in `verify`) picks one frame of the open sequence that has all its proxies and is neither clipped nor black (mean of the 8-bit channels 8 to 245, under 1 % of pixels at 254 or more; up to 6 evenly spaced frames are tried; none usable means "not checked"). It renders that frame at 640 px from the full raw and from each proxy size: at default settings, then once per exposed control at a third of the way from its default to each end of its range (on the control's step; a side with no room is skipped).
+- `PreviewMatch.comparePreviews` compares the two previews with the same reduction and the same limits as the preview-versus-final check: median difference at most `MAX_MEDIAN_DIFFERENCE` (2.0), every channel bias under `MAX_CHANNEL_BIAS` (1.0). The limits are not loosened. If the default settings fail the median limit on noisy frames, that proxy size stays off for that engine, version and camera, and docs/results/proxies.md says so.
+- The result per proxy size is whether the default passed, the engine keys of the controls that failed (on either side) and the keys that were checked.
+- `ProxyCheckStore` keeps results in `proxy-check.properties` next to the engine verification results (a new file: stored bit-depth results are untouched). The key is engine id, exact engine version, machine id, camera model, converter version and proxy format version; any change finds nothing. A file that cannot be read in full counts as "not checked".
+- In the app (`ProxyAccuracy`, `SequencePreviews`): the check for an engine runs in the background once one frame has all its proxies, only while no render the user needs is waiting and nothing plays or exports, and stops when the user needs the engine again. After "not checked" it is tried again when twice as many frames have proxies. A sequence whose frames do not all have the same known camera model is never checked, so it uses full raws. **Until a result has passed, the queues use full raws.**
+- A frame uses a proxy size when the default passed and every control that differs from its default (in the frame's resolved settings) was checked and passed; a setting the engine does not expose counts as not safe. Otherwise that frame uses the full raw (or the next larger proxy, if that one is allowed). So the previews of one frame can change source when a slider moves. The proxy size asked for is the smallest whose long edge is at least the preview size; `ProxyInputProvider` (in `render`) gives the queue the file and holds it in use.
+- Finals never use proxies; nothing here changes that.
 
 ### Photoshop finals [TESTED]
 
