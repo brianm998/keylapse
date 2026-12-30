@@ -76,7 +76,7 @@ Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg
 | `process` | External process runner: timeout, cancel, logs, stall detection | nothing |
 | `transfer` | Reads a card, copies and verifies photos | `core`, `metadata`, `process` |
 | `project` | Project file, migration, working folder | `core` |
-| `corpus` | Test corpus format: sequences, settings per engine, cases (D16) | `core`, `project` |
+| `corpus` | Test corpus format: sequences, settings per engine, cases (D16); the corpus runner and its output checks | `core`, `project`, `process`, `engine-api`, `video` |
 | `metadata` | ExifTool wrapper | `core`, `process` |
 | `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
 | `engine-rawtherapee` | RawTherapee adapter | `engine-api`, `process` |
