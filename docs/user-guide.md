@@ -133,7 +133,9 @@ Photos added to the folder later are reported but don’t join the saved project
 
 Linux uses XDG_CACHE_HOME and XDG_DATA_HOME when set. Each sequence has one preview storage target of 12 GiB, shared by the Frame view, the filmstrip, the grid and the curves, and a separate 256 MiB for thumbnails. When an engine has keyframes in the sequence, its previews are made too, after the engine in use is done and never during playback. Older previews are removed as space is needed. Files in use may take the cache over its target. Temporary finals and saved video segments need extra space.
 
-To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder. Keylapse can rebuild previews. Keep `segments` for interrupted exports. Your finished movie goes to the destination you chose.
+When Adobe DNG Converter is installed (on macOS; Linux and Windows make none yet), Keylapse also makes small raw copies called proxies in the sequence’s `proxies` folder, in the background and never during playback or an export. They take about 4.3 MB per photo (a 24-megapixel camera): about 6.3 GB for 1,472 photos. Keylapse keeps them under 12 GiB per sequence and removes the least recently used first. Building them needs about 64 MB of free space per photo being converted, in `proxies/scratch`, which is emptied after each batch. Without the converter, or when there is too little free space, no proxies are made and nothing else changes. Keylapse never changes your photo folder for this.
+
+To reclaim space, quit Keylapse and clear only the sequence’s `previews` folder, and its `proxies` folder if you want the proxies gone too. Keylapse can rebuild both. Keep `segments` for interrupted exports. Your finished movie goes to the destination you chose.
 
 ## Settings and Debug behaviours
 

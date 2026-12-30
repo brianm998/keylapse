@@ -73,6 +73,13 @@ class AppState(
     val selection: StateFlow<Selection> = _selection
     val viewMode: StateFlow<ViewMode> = _viewMode
     val playback: StateFlow<PlaybackState> = _playback
+
+    private val _exporting = MutableStateFlow(false)
+
+    /** True while an export is checking or rendering; background work such as proxy building gives way to it. */
+    val exporting: StateFlow<Boolean> = _exporting
+
+    fun setExporting(on: Boolean) { _exporting.value = on }
     val history: StateFlow<History?> = _history
     val frameFilter: StateFlow<FrameFilter> = _frameFilter
 
