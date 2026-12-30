@@ -151,7 +151,7 @@ Open **File → Settings…** (Cmd+comma on a Mac, Ctrl+comma on Linux and Windo
 
 **Debug behaviours** is off until you turn it on, and stays as you leave it after a restart. The first time you turn it on, Keylapse explains that test data can be uploaded to GitHub, that this needs `~/.config/keylapse/github.env`, and that you can enter the key in Settings. You can skip this and work locally. The notice shows once.
 
-With Debug behaviours on, Settings shows the **GitHub key**, the **repository** name, the **local corpus folder** and the **GitHub size cap** (200 GB by default). The key is masked when you type it. After it is saved it is never shown again; the window says **Saved** and offers **Replace** and **Remove**. Saving writes `GITHUB_TOKEN=…` to `github.env` through a temporary file only you can read and write (mode 0600; an owner-only access list on Windows). Other lines already in that file stay. The key is never written to the project file, diagnostics or logs.
+With Debug behaviours on, Settings shows the **GitHub key**, the **repository** name, the **local corpus folder** and the **GitHub size cap** (200 GB by default). The key is masked when you type it. After it is saved it is never shown again; the window says **Saved** and offers **Replace** and **Remove**. Saving writes `KEYLAPSE_CORPUS_TOKEN=…` to `github.env` (an older `GITHUB_TOKEN=…` line is still read when there is no new one) through a temporary file only you can read and write (mode 0600; an owner-only access list on Windows). Other lines already in that file stay. The key is never written to the project file, diagnostics or logs.
 
 ## Common problems
 

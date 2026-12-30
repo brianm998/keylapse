@@ -9,17 +9,19 @@ class GithubConfig(val token: GithubToken, val repository: String) {
 
     companion object {
         const val TOKEN_KEY = "KEYLAPSE_CORPUS_TOKEN"
+        /** What the Settings window wrote before [TOKEN_KEY] was used; read from the file only, after [TOKEN_KEY]. */
+        const val OLD_TOKEN_KEY = "GITHUB_TOKEN"
         const val REPO_KEY = "KEYLAPSE_CORPUS_REPO"
         const val DEFAULT_REPO = "keylapse-corpus"
 
         /**
          * Reads [TOKEN_KEY] and [REPO_KEY] from [env] first, then from [file] (`KEY=value` lines, optional `export`,
-         * optional quotes, `#` comments; other keys are ignored). A missing token gives a message that names the variable.
+         * optional quotes, `#` comments; other keys are ignored, but an older `GITHUB_TOKEN` line in the file is used when there is no [TOKEN_KEY] anywhere). A missing token gives a message that names the variable.
          */
         fun load(env: Map<String, String>, file: Path?): GithubConfig {
             val fromFile = if (file != null && Files.isRegularFile(file)) parse(Files.readAllLines(file)) else emptyMap()
             fun value(key: String) = env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: fromFile[key]
-            val token = value(TOKEN_KEY)
+            val token = value(TOKEN_KEY) ?: fromFile[OLD_TOKEN_KEY]
                 ?: throw GithubRefused("No corpus token: set $TOKEN_KEY in the environment or in ~/.config/keylapse/github.env.")
             return GithubConfig(GithubToken(token), value(REPO_KEY) ?: DEFAULT_REPO)
         }

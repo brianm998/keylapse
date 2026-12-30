@@ -20,7 +20,9 @@ import io.github.brianm998.keylapse.app.ui.shell.*
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.app.state.GithubEnvFile
 import io.github.brianm998.keylapse.app.state.SettingsStore
+import io.github.brianm998.keylapse.app.state.GithubTestDataUpload
 import io.github.brianm998.keylapse.app.state.TestDataController
+import io.github.brianm998.keylapse.app.state.TestDataCopyController
 import io.github.brianm998.keylapse.app.state.TestDataMenu
 import io.github.brianm998.keylapse.app.ui.settings.SettingsWindowContent
 import androidx.compose.ui.input.key.Key
@@ -65,6 +67,21 @@ fun ApplicationScope.KeylapseWindow() {
     val exports = remember { ExportController(scope, session) }
     val settingsStore = remember { SettingsStore(Platform.current().appDirs.dataDir) }
     val testData = remember { TestDataController(session) { settingsStore.load().debugBehaviours } }
+    val testDataCopy = remember {
+        val dirs = Platform.current().appDirs
+        TestDataCopyController(
+            scope, session, testData, settingsStore::load, dirs.dataDir,
+            disk = object : io.github.brianm998.keylapse.platform.DiskSpace {
+                override fun freeBytes(path: java.nio.file.Path): Long? {
+                    var p: java.nio.file.Path? = path.toAbsolutePath()
+                    while (p != null && !java.nio.file.Files.exists(p)) p = p.parent
+                    return p?.let { runCatching { wiring.disk.availableBytes(it) }.getOrNull() }
+                }
+            },
+            cloner = Platform.current().cloner,
+            upload = GithubTestDataUpload(dirs.configDir.resolve("github.env"), { settingsStore.load().repository }),
+        )
+    }
     val suggest = remember { SuggestController(scope, session) }
     val imports = remember { CardImportController(scope, wiring, session = session).also { c -> session.openGuard = c::refusal } }
     LaunchedEffect(Unit) { engines.refresh() }
@@ -86,6 +103,7 @@ fun ApplicationScope.KeylapseWindow() {
         suggest.stopForQuit()
         exports.stopForQuit()
         imports.stopForQuit()
+        testDataCopy.stopForQuit()
         app.close()
         normal.let {
             try {
@@ -98,7 +116,7 @@ fun ApplicationScope.KeylapseWindow() {
         exitApplication()
     }
     // Quitting during an export asks first; the question is in the export overlay.
-    Window(onCloseRequest = { if (exports.requestQuit()) quit() }, state = state, title = "Keylapse") {
+    Window(onCloseRequest = { if (exports.requestQuit() && testDataCopy.requestQuit()) quit() }, state = state, title = "Keylapse") {
         val clipboard = LocalClipboardManager.current
         val folderChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
         val shell = ShellContext(
@@ -109,6 +127,7 @@ fun ApplicationScope.KeylapseWindow() {
             copyToClipboard = { clipboard.setText(AnnotatedString(it)) },
             quit = ::quit,
             suggest = suggest,
+            testData = testDataCopy,
         )
         LaunchedEffect(Unit) {
             window.minimumSize = Dimension(640, 480)
@@ -131,14 +150,14 @@ fun ApplicationScope.KeylapseWindow() {
                 // Shown only with Debug behaviours on; the controller decides, and says why when it is disabled.
                 val testDataMenu = remember(showSettings, app.sequence.collectAsState().value, exports.run.collectAsState().value) { testData.menu() }
                 if (testDataMenu !is TestDataMenu.Hidden) {
-                    Item("Export Test Data…", enabled = testDataMenu is TestDataMenu.Ready, onClick = { testData.prepare() })
+                    Item("Export Test Data…", enabled = testDataMenu is TestDataMenu.Ready, onClick = { testDataCopy.open() })
                     (testDataMenu as? TestDataMenu.Disabled)?.let { Item("(${it.reason})", enabled = false, onClick = {}) }
                 }
                 Item("Import from Card…", onClick = imports::open)
                 Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
                 // Cmd+comma on a Mac, Ctrl+comma elsewhere. Compose has no app-menu hook, so it sits in File [UNTESTED on a Mac].
                 Item("Settings…", shortcut = KeyShortcut(Key.Comma, meta = meta, ctrl = !meta), onClick = { showSettings = true })
-                Item("Quit", onClick = { if (exports.requestQuit()) quit() })
+                Item("Quit", onClick = { if (exports.requestQuit() && testDataCopy.requestQuit()) quit() })
             }
             commands.groupBy { it.menu }.forEach { (name, items) ->
                 Menu(name) {

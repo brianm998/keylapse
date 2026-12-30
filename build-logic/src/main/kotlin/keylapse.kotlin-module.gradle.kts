@@ -62,7 +62,7 @@ val allowed: Map<String, Set<String>> = mapOf(
     ),
     "app" to setOf(
         "core", "process", "project", "metadata", "engine-api",
-        "engine-rawtherapee", "engine-adobe", "verify", "video", "render", "transfer",
+        "engine-rawtherapee", "engine-adobe", "verify", "video", "render", "transfer", "corpus",
     ),
 )
 
