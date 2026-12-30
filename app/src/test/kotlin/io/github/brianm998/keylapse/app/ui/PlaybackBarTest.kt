@@ -138,7 +138,7 @@ class PlaybackBarTest {
             assertEquals(2, both.size, "engine control and frame filter: $both")
             val finished = both[0]
             // Choices sort by name, so the other engine, Adobe, is the unfilled choice to its left.
-            assertTrue(finished.first < 400, "finished $both")
+            assertTrue(finished.last < both[1].first, "engine control is left of the filter: $both")
 
             // Counts follow the queue: unfinished shows a count inside its choice, finished takes it away.
             progress.value = progress.value + ("rawtherapee" to EngineProgress(12, 18, 0))
