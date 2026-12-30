@@ -187,7 +187,9 @@ sealed interface EditCommand {
                     },
                 )
             }
-            return project.withEngine(engine).withKeyframes(KeyframeLayer(made))
+            // Every frame of the new engine is "not reviewed yet" until the user looks at it or edits it.
+            val layer = KeyframeLayer(made)
+            return project.withEngine(engine).withKeyframes(layer).withUnreviewed(keyframeFrames(layer).toSet())
         }
     }
 
@@ -243,8 +245,9 @@ fun syncKeyframeFrames(before: Project, after: Project, command: EditCommand): K
     val gone = old - new
     // An engine that was not set up before is being set up by hand; the others are not changed for it.
     if ((appeared.isEmpty() && gone.isEmpty()) || old.isEmpty()) return KeyframeSync(after, false)
-    val moveFrom = (command as? EditCommand.MoveKeyframe)?.from?.takeIf { it in gone && appeared.size == 1 && gone.size == 1 }
-    val moveTo = (command as? EditCommand.MoveKeyframe)?.to?.takeIf { moveFrom != null && it in appeared }
+    val move = frameMove(command, appeared, gone)
+    val moveFrom = move?.first
+    val moveTo = move?.second
     var removed = false
     var engines = after.engines
     for ((id, record) in before.engines) {
@@ -261,10 +264,44 @@ fun syncKeyframeFrames(before: Project, after: Project, command: EditCommand): K
             Keyframes(track.control, next)
         }.filter { it.frames.isNotEmpty() }
         val layer = KeyframeLayer(tracks)
+        // Marks follow a moved frame and go with a deleted one; a frame added here is new to this engine's user.
+        val frames = keyframeFrames(layer).toSet()
+        val marks = (if (move != null) record.unreviewed.map { if (it == moveFrom) moveTo!! else it }.toSet()
+        else record.unreviewed - gone + appeared).filter { it in frames }.toSet()
         engines = engines + (id to record.copy(
             keyframes = layer,
+            unreviewed = marks,
             analysis = record.analysis?.copy(state = DeflickerState.STALE),
         ))
     }
     return KeyframeSync(after.copy(engines = engines), removed)
+}
+
+/** The frame a [command] moved and where it went, when it moved exactly one frame to a new one; else null. */
+private fun frameMove(command: EditCommand, appeared: Set<Int>, gone: Set<Int>): Pair<Int, Int>? {
+    val move = command as? EditCommand.MoveKeyframe ?: return null
+    return if (move.from in gone && move.to in appeared && appeared.size == 1 && gone.size == 1) move.from to move.to else null
+}
+
+/**
+ * Keeps the active engine's "not reviewed yet" frames right after an edit: they follow a moved frame, go with a
+ * deleted one, and an edited frame is reviewed. Edits that switch engine are not handled here ([EditCommand.RecreateKeyframes]
+ * sets its own marks). The other engines' marks are kept by [syncKeyframeFrames].
+ */
+fun trackReviews(before: Project, after: Project, command: EditCommand): Project {
+    if (before.engine.id != after.engine.id) return after
+    val marks = after.unreviewed
+    if (marks.isEmpty()) return after
+    val old = keyframeFrames(before.keyframes).toSet()
+    val new = keyframeFrames(after.keyframes).toSet()
+    val move = frameMove(command, new - old, old - new)
+    val moved = if (move == null) marks else marks.map { if (it == move.first) move.second else it }.toSet()
+    val edited: Set<Int> = when (command) {
+        is EditCommand.ChangeKeyframe -> setOf(command.frame)
+        is EditCommand.AddKeyframe -> setOf(command.frame)
+        is EditCommand.ApplySuggestedKeyframes -> command.frames.toSet()
+        else -> emptySet()
+    }
+    val next = (moved - edited).filter { it in new }.toSet()
+    return if (next == marks) after else after.withUnreviewed(next)
 }

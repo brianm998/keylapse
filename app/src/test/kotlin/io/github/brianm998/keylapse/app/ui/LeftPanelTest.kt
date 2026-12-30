@@ -17,12 +17,16 @@ import io.github.brianm998.keylapse.app.ui.start.FolderChooser
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.project.EngineRef
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -68,6 +72,23 @@ class LeftPanelTest {
         assertEquals("1/100 s", meta["Shutter"])
         assertEquals("f/2.8", meta["Aperture"])
         assertEquals("200", meta["ISO"])
+    }
+
+    @Test fun theKeyframeListMarksFramesToReviewWithACountAndClearsThemWithTheAction() {
+        val r = opened()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.app.execute(EditCommand.AddKeyframe(exposure, 4, SettingValue.Numeric(-1.0)))
+        // A project that never switched engine shows no marks and no count.
+        assertNull(model(r).reviewSummary)
+        assertEquals(listOf(false, false), model(r).keyframes.map { it.unreviewed })
+        val spec = { id: String -> ControlSpec(id, SharedControl.EXPOSURE, "Exposure", -2.0, 2.0, 0.0, 0.01, InterpolationKind.LINEAR) }
+        r.app.execute(EditCommand.RecreateKeyframes(EngineRef("adobe", "1"), listOf(spec("exposure")), listOf(spec("exposure"))))
+        assertEquals("2 of 2 to review", model(r).reviewSummary)
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(0.5)))
+        assertEquals("1 of 2 to review", model(r).reviewSummary)
+        assertEquals(listOf(false, true), model(r).keyframes.map { it.unreviewed })
+        LeftPanelActions.from(r.session).markAllReviewed()
+        assertNull(model(r).reviewSummary)
     }
 
     @Test fun clickingAKeyframeGoesToItsFrameAndClickingHistoryGoesToThatState() {
