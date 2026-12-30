@@ -136,6 +136,7 @@ private fun EngineGroup(model: LeftPanelModel, actions: LeftPanelActions, toolPr
         }
     }
     engine.problem?.let { Note(it, bright = true, modifier = Modifier.padding(top = 4.dp)) }
+    engine.switchProblem?.let { Note("Not switched: $it", bright = true, modifier = Modifier.padding(top = 4.dp)) }
     Spacer(Modifier.height(6.dp))
     for (row in engine.rows) {
         val pick = Modifier.fillMaxWidth().let { if (row.available && !row.selected) it.clickable { actions.chooseEngine(row.kind) } else it }

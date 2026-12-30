@@ -7,6 +7,8 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.SettingsLayers
 import io.github.brianm998.keylapse.core.resolveAll
 import io.github.brianm998.keylapse.core.valueAt
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.FrameRecord
 import io.github.brianm998.keylapse.project.Project
@@ -242,6 +244,132 @@ class AppStateTest {
             "Change engine to adobe 1",
             r.state.history.value!!.entries[1].name,
         )
+    }
+
+    // Two engines with the same shared controls on different scales, and one engine-specific slider on the old one.
+    private val oldSpecs = listOf(
+        ControlSpec("E", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR),
+        ControlSpec("T", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED),
+        ControlSpec("G", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR),
+        ControlSpec("V", null, "Vibrance", -100.0, 100.0, 0.0, 1.0, InterpolationKind.LINEAR),
+    )
+    private val newSpecs = listOf(
+        ControlSpec("Exposure2012", SharedControl.EXPOSURE, "Exposure", -2.0, 2.0, 0.0, 0.01, InterpolationKind.LINEAR),
+        ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 2000.0, 50000.0, 5500.0, 50.0, InterpolationKind.MIRED),
+        ControlSpec("Tint", SharedControl.TINT, "Tint", -150.0, 150.0, 0.0, 1.0, InterpolationKind.LINEAR),
+    )
+    private val adobe = EngineRef("adobe", "1")
+    private val vibrance = ControlKey("vibrance", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val recreate get() = EditCommand.RecreateKeyframes(adobe, oldSpecs, newSpecs)
+    private fun frames(p: Project, engine: String): Map<String, List<Int>> =
+        p.recordOf(engine).keyframes.byControl.mapValues { (_, k) -> k.frames.map { it.frame } }
+
+    @Test
+    fun `recreate keys the same frames, limits values, takes the default tint and leaves the old engine alone`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(4.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 30, num(-4.0)))
+        r.state.execute(EditCommand.AddKeyframe(ControlKey("temperature", InterpolationKind.MIRED, num(5500.0)), 20, num(55000.0)))
+        r.state.execute(EditCommand.AddKeyframe(vibrance, 50, num(30.0))) // only an engine-specific slider
+        r.state.execute(EditCommand.ChangeBaseValue(ControlKey("temperature", InterpolationKind.MIRED, num(5500.0)), num(6000.0)))
+        val oldKeys = r.project.keyframes
+        assertEquals(EditResult.Applied, r.state.execute(recreate))
+        val p = r.project
+        assertEquals("adobe", p.engine.id)
+        assertEquals(listOf(10, 20, 30, 50), keyframeFrames(p.keyframes))
+        assertEquals(frames(p, "rt").values.flatten().toSet(), frames(p, "adobe").values.flatten().toSet())
+        assertEquals(setOf("exposure", "temperature", "tint"), p.keyframes.byControl.keys)
+        // Exposure: the old curve, limited to the new range (±2); at frame 20 it is the curve's midpoint, 0.
+        assertEquals(2.0, numAt(p, "exposure", 10))
+        assertEquals(0.0, numAt(p, "exposure", 20), 1e-9)
+        assertEquals(-2.0, numAt(p, "exposure", 30))
+        assertEquals(-2.0, numAt(p, "exposure", 50))
+        // Temperature: the old curve (one keyframe at 55000, so flat) limited to 50000.
+        assertEquals(List(4) { 50000.0 }, listOf(10, 20, 30, 50).map { numAt(p, "temperature", it) })
+        // Tint is the new default, never the old value (1.0).
+        assertEquals(List(4) { 0.0 }, listOf(10, 20, 30, 50).map { numAt(p, "tint", it) })
+        assertSame(oldKeys, p.recordOf("rt").keyframes)
+    }
+
+    @Test
+    fun `recreate uses the base value where the old engine has no curve and goes both ways`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 5, num(1.0)))
+        r.state.execute(EditCommand.ChangeBaseValue(ControlKey("temperature", InterpolationKind.MIRED, num(5500.0)), num(6500.0)))
+        r.state.execute(recreate)
+        assertEquals(6500.0, numAt(r.project, "temperature", 5))
+        // The other way: tint takes the target's own default (1.0), not the 40 it had.
+        r.state.execute(EditCommand.ChangeKeyframe("tint", 5, num(40.0)))
+        val back = r.state.execute(EditCommand.RecreateKeyframes(EngineRef("rt", "5.9"), newSpecs, oldSpecs))
+        // rt has keyframes from before; the new set replaces them, made from adobe's.
+        assertEquals(EditResult.Applied, back)
+        assertEquals(1.0, numAt(r.project, "tint", 5))
+        assertEquals(6500.0, numAt(r.project, "temperature", 5))
+    }
+
+    @Test
+    fun `recreate is one undo step, redo restores it and undo shows the old engine`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        val before = r.state.history.value!!.entries.size
+        r.state.execute(recreate)
+        assertEquals(before + 1, r.state.history.value!!.entries.size)
+        assertEquals("Re-create keyframes for adobe", r.state.history.value!!.entries.last().name)
+        val after = r.project
+        r.state.undo()
+        assertEquals("rt", r.project.engine.id)
+        assertEquals(listOf(10), r.keyframeFrames())
+        assertEquals(emptyMap(), frames(r.project, "adobe"))
+        r.state.redo()
+        assertEquals("adobe", r.project.engine.id)
+        assertEquals(after.keyframes.byControl.keys, r.project.keyframes.byControl.keys)
+        assertEquals(listOf(10), keyframeFrames(r.project.keyframes))
+    }
+
+    @Test
+    fun `a plain switch is saved but is no history step and keeps redo`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 20, num(1.0)))
+        r.state.undo()
+        assertTrue(r.state.history.value!!.canRedo)
+        assertTrue(r.state.switchEngine(adobe))
+        assertEquals("adobe", r.project.engine.id)
+        assertEquals(3, r.state.history.value!!.labels.size)
+        assertTrue(r.state.history.value!!.canRedo)
+        assertEquals(false, r.state.switchEngine(adobe))
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("adobe", r.saves.last().engine.id)
+    }
+
+    @Test
+    fun `an edit made on the other engine applies to it, and undoing it shows that engine`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.switchEngine(adobe) // set up elsewhere: the snapshot of the history still says rt
+        r.state.execute(EditCommand.AddKeyframe(exposure, 7, num(0.5)))
+        assertEquals("adobe", r.project.engine.id)
+        assertEquals(listOf(7), r.keyframeFrames())
+        assertEquals(listOf(10), frames(r.project, "rt")["exposure"])
+        r.state.switchEngine(EngineRef("rt", "5.9"))
+        r.state.undo()
+        // The step edited adobe, so adobe is shown, without the keyframe.
+        assertEquals("adobe", r.project.engine.id)
+        assertNull(r.keyframeFrames())
+        assertEquals(listOf(10), frames(r.project, "rt")["exposure"])
+        r.state.redo()
+        assertEquals("adobe", r.project.engine.id)
+        assertEquals(listOf(7), r.keyframeFrames())
+    }
+
+    @Test
+    fun `edits on different engines within the merge window stay two steps`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.ChangeBaseValue(exposure, num(1.0)))
+        r.state.switchEngine(adobe)
+        r.state.execute(EditCommand.ChangeBaseValue(exposure, num(2.0)))
+        assertEquals(2, r.state.history.value!!.entries.size)
     }
 
     private val temperature = ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5000.0))

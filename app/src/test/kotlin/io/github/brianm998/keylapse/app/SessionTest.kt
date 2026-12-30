@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.state.EditResult
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.IssueText
+import io.github.brianm998.keylapse.app.state.SwitchOutcome
 import io.github.brianm998.keylapse.app.state.OpenSequence
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.InterpolationKind
@@ -316,7 +317,8 @@ class SessionTest {
         r.engines.choose(EngineKind.ADOBE)
         assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
         assertEquals(BitDepth.EightBit, r.engines.status.value.bitDepth)
-        assertEquals("Change engine to adobe 1.0", r.app.history.value!!.labels.last())
+        // Nothing to re-create, so it is a plain switch: saved, but not a history step.
+        assertEquals(listOf("Open"), r.app.history.value!!.labels)
     }
 
     private val both = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
@@ -331,10 +333,13 @@ class SessionTest {
         assertEquals(id, statusEngine(id))
     }
 
-    @Test fun undoingAnEngineSwitchMovesTheStatusBack() = runBlocking {
+    @Test fun undoingARecreateMovesTheStatusBack() = runBlocking {
         val r = rig { photos("a.ARW"); facts = both }
         r.session.importFolder(r.source).join()
-        r.engines.choose(EngineKind.ADOBE)
+        r.app.execute(EditCommand.AddKeyframe(ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), 1, SettingValue.Numeric(1.0)))
+        assertIs<SwitchOutcome.Asked>(r.engines.choose(EngineKind.ADOBE))
+        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        r.engines.confirmSwitch()
         r.statusEngine("adobe")
         r.app.undo()
         assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
@@ -342,23 +347,22 @@ class SessionTest {
         r.app.redo()
         assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
         r.assertFollows()
-        r.app.jumpToHistory(0)
+        r.app.jumpToHistory(1)
         assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
         r.assertFollows()
-        r.app.jumpToHistory(1)
+        r.app.jumpToHistory(2)
         r.assertFollows()
     }
 
-    @Test fun reopeningFollowsTheProjectsEngineNotTheLastChoice() = runBlocking {
+    @Test fun reopeningFollowsTheProjectsEngineAsSaved() = runBlocking {
         val r = rig { photos("a.ARW"); facts = both }
         r.session.importFolder(r.source).join()
         r.engines.choose(EngineKind.ADOBE)
-        r.app.undo()
         val file = r.app.sequence.value!!.file
         r.app.save()
         r.app.closeSequence()
         r.session.openProject(file).join()
-        assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
+        assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
         r.assertFollows()
     }
 

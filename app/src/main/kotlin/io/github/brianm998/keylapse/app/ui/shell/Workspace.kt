@@ -28,6 +28,7 @@ import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.SuggestController
 import io.github.brianm998.keylapse.app.thumbs.Tile
 import io.github.brianm998.keylapse.app.ui.suggest.SuggestOverlay
+import io.github.brianm998.keylapse.app.ui.engine.SwitchEngineOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
@@ -159,6 +160,7 @@ fun Workspace(
                 }
             }
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
         }
     }

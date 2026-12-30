@@ -28,6 +28,19 @@ On macOS you can also install [Adobe DNG Converter](https://helpx.adobe.com/came
 
 An 8-bit final frame holds 256 shades per colour channel, which can leave visible bands in skies. A 16-bit frame can hold up to 65,536 shades per channel and gives you more room to adjust colour. The engine must pass the depth and settings checks on this computer for its version to be labelled 16-bit.
 
+
+### Switch engine
+
+A sequence can have keyframes for more than one engine. Click another engine in the **Engine** group on the left to make it the active one. Each engine keeps its own keyframes, base values and deflicker result, so switching never changes what the other engine has.
+
+- If the active engine has no keyframes, or the engine you chose already has keyframes in this sequence, Keylapse switches at once. Nothing is created.
+- If the active engine has keyframes and the chosen engine has none yet, a dialog asks, for example, **Re-create 12 keyframes for Adobe?** Nothing changes until you answer. The same settings can look different in another engine, so go through the keyframes again and adjust them after switching.
+  - **Re-create** switches and puts exposure, temperature and tint keyframes on every frame that has a keyframe on any slider of the current engine, as one step you can undo. Exposure and temperature take the current engine's value at that frame (its curve, or its base value, without deflicker), limited to the new engine's range. Tint takes the new engine's default, because the tint scales differ. Sliders only one engine has get no keyframes.
+  - **Cancel** keeps the current engine and changes nothing.
+- If the chosen engine is not installed or does not work, Keylapse says why in the Engine group and changes nothing.
+
+Re-create is in the history; undoing it returns to the engine you came from, and redo shows the new one. A plain switch is saved with the project but is not a history step and does not remove steps you can redo. Undo and redo show the engine that the step edited. Switching closes Suggest Keyframes, stops a running deflicker, and turns Boost off if the new engine cannot do it.
+
 ## Import and edit
 
 ### Import from a card
