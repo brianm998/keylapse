@@ -12,6 +12,9 @@ import java.nio.file.Path
 import java.time.Clock
 import kotlin.coroutines.CoroutineContext
 
+/** How long a frame must stay the current one, with playback stopped, to count as reviewed. */
+const val REVIEW_DWELL_MILLIS = 1_000L
+
 enum class ViewMode { FRAME, GRID, COMPARE }
 
 enum class PlaybackState { STOPPED, PLAYING }
@@ -108,6 +111,7 @@ class AppState(
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
         _playback.value = PlaybackState.STOPPED
+        restartDwell()
     }
 
     /** Saves unsaved edits and leaves no sequence open. */
@@ -122,6 +126,7 @@ class AppState(
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
         _playback.value = PlaybackState.STOPPED
+        restartDwell()
     }
 
     /** Saves unsaved edits now and leaves the sequence open. */
@@ -139,7 +144,7 @@ class AppState(
             command.apply(current).let { applied ->
                 if (applied === current || !command.changesKeyframeFrames()) applied
                 else syncKeyframeFrames(current, applied, command).also { otherRemoved = it.otherEnginesRemoved }.project
-            }
+            }.let { synced -> if (synced === current) synced else trackReviews(current, synced, command) }
         } catch (e: IllegalArgumentException) {
             return EditResult.Rejected(e.message ?: "invalid edit")
         } catch (e: IllegalStateException) {
@@ -185,9 +190,46 @@ class AppState(
         _sequence.value = seq.copy(project = next)
         deflicker.reset(next.analysis)
         pruneSelection()
+        restartDwell()
         saver.markChanged()
         true
     }
+
+    // ---- reviewing: which keyframe frames of the active engine the user has looked at ----
+
+    private var dwellSince: Long? = null
+
+    private fun restartDwell() { dwellSince = if (_playback.value == PlaybackState.STOPPED) clock.millis() else null }
+
+    /**
+     * Counts the current frame as reviewed once it has been the current frame for [REVIEW_DWELL_MILLIS] with playback
+     * stopped. Call it regularly (a quarter of a second is enough); the time comes from the injected clock. Playing or
+     * scrubbing past a frame restarts the wait. Returns true when a frame was marked reviewed.
+     */
+    fun reviewTick(): Boolean = synchronized(lock) {
+        val since = dwellSince ?: return false
+        val seq = _sequence.value ?: return false
+        val frame = _currentFrame.value
+        if (frame !in seq.project.unreviewed || clock.millis() - since < REVIEW_DWELL_MILLIS) return false
+        markReviewed(setOf(frame))
+    }
+
+    /**
+     * Marks [frames] of the active engine as reviewed. Reviewing is saved but is not an edit: there is no history step,
+     * and it never blocks an export. False when nothing was marked.
+     */
+    fun markReviewed(frames: Set<Int>): Boolean = synchronized(lock) {
+        val seq = _sequence.value ?: return false
+        val marks = seq.project.unreviewed
+        val next = marks - frames
+        if (next == marks) return false
+        _sequence.value = seq.copy(project = seq.project.withUnreviewed(next))
+        saver.markChanged()
+        true
+    }
+
+    /** The Mark all reviewed action: clears the active engine's marks only. */
+    fun markAllReviewed(): Boolean = markReviewed(_sequence.value?.project?.unreviewed.orEmpty())
 
     /**
      * Remembers the photo format chosen in the Export dialog in the open project. It is a choice, not an edit: there is
@@ -219,12 +261,17 @@ class AppState(
             else -> setOf(n)
         }.let { if (shown == null) it else it.filter { f -> f in shown }.toSet() }
         if (!extend) anchor = n
+        if (_currentFrame.value != n) restartDwell()
         _currentFrame.value = n
         _selection.value = Selection(frames)
     }
 
     /** Moves the current frame (playback, scrubbing) without touching the selection. */
-    fun setCurrentFrame(frame: Int) = synchronized(lock) { _currentFrame.value = clampFrame(frame) }
+    fun setCurrentFrame(frame: Int) = synchronized(lock) {
+        val n = clampFrame(frame)
+        if (_currentFrame.value != n) restartDwell()
+        _currentFrame.value = n
+    }
 
     /** Every frame that has a keyframe on any slider of the current engine, ascending. */
     private fun allKeyframeFrames(): List<Int> = _sequence.value?.project?.let { keyframeFrames(it.keyframes) }.orEmpty()
@@ -276,7 +323,11 @@ class AppState(
         if (reason != null) _boost.value = false
     }
 
-    fun setPlayback(state: PlaybackState) { _playback.value = state }
+    fun setPlayback(state: PlaybackState) = synchronized(lock) {
+        if (_playback.value == state) return@synchronized
+        _playback.value = state
+        restartDwell()
+    }
 
     private fun clampFrame(frame: Int): Int = frame.coerceIn(1, maxOf(1, _sequence.value?.frameCount ?: 1))
 
@@ -293,7 +344,23 @@ class AppState(
         val remembered = _sequence.value!!.project.exportPhotoFormat
         val shown = h.project.let { if (it.engine == engine) it else it.copy(engine = engine) }
             .let { if (it.exportPhotoFormat == remembered) it else it.copy(exportPhotoFormat = remembered) }
+            .let { carryReviews(it, _sequence.value!!.project) }
         publish(h, shown, resetDeflicker = true)
+    }
+
+    /**
+     * Reviewing is not an undo step, so a frame the user has reviewed since stays reviewed when undo, redo or a jump
+     * shows a snapshot that still marked it. A restored project that has no record of an engine has no marks for it.
+     */
+    private fun carryReviews(shown: Project, current: Project): Project {
+        val engines = shown.engines.mapValues { (id, record) ->
+            if (record.unreviewed.isEmpty()) record
+            else {
+                val now = current.recordOf(id)
+                record.copy(unreviewed = record.unreviewed - (keyframeFrames(now.keyframes).toSet() - now.unreviewed))
+            }
+        }
+        return if (engines == shown.engines) shown else shown.copy(engines = engines)
     }
 
     /** [resetDeflicker]: the deflicker controls follow the project's analysis, which an undo or a jump can change. */
@@ -302,6 +369,7 @@ class AppState(
         val before = seq.project
         _history.value = h
         _sequence.value = seq.copy(project = shown)
+        if (before.engine.id != shown.engine.id) restartDwell()
         if (before.engine.id != shown.engine.id || (resetDeflicker && shown.analysis != before.analysis)) deflicker.reset(shown.analysis)
         pruneSelection()
         saver.markChanged()

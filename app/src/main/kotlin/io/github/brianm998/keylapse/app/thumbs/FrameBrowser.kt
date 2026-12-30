@@ -54,12 +54,16 @@ internal class FrameBrowser(
     selectionState: State<Selection>,
     keyframeState: State<Set<Int>>,
     shownState: State<ShownFrames>,
+    unreviewedState: State<Set<Int>> = mutableStateOf(emptySet()),
 ) {
     val current by currentState
     /** Boost is on and nothing plays: tiles show boosted pictures where they are ready. */
     val boostActive by boostState
     val selection by selectionState
     val keyframes by keyframeState
+
+    /** Keyframe frames of the active engine that are not reviewed yet; the tile shows ◇ instead of ◆ for them. */
+    val unreviewed by unreviewedState
 
     /** The frames the filmstrip and the grid list. Backed by state, so views follow the filter and the keyframes. */
     val shown by shownState
@@ -144,13 +148,15 @@ internal fun rememberBrowser(
     val selection = app.selection.collectAsState()
     val keys = sequence.project.keyframes
     val keyframes = rememberUpdatedState(remember(keys) { keyframeFrames(keys).toSet() })
+    val marks = sequence.project.unreviewed
+    val unreviewed = rememberUpdatedState(marks)
     val shown = rememberShown(app)
     val boost = app.boost.collectAsState()
     val playback = app.playback.collectAsState()
     val boostActive = rememberUpdatedState(boostShown(boost.value, playback.value))
     val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue, boosted) {
         FrameBrowser(app, sequence, queue, boosted, boostActive, onViewport ?: { c, v -> if (queue != null) queue.setViewport(c, v) },
-            metadata, current, selection, keyframes, shown)
+            metadata, current, selection, keyframes, shown, unreviewed)
     }
     LaunchedEffect(browser) {
         browser.focus.requestFocus()
@@ -211,7 +217,8 @@ internal fun FrameBrowser.Tile(
                 if (stacked) for (line in lines) Row(verticalAlignment = Alignment.CenterVertically) { line() }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Label(frame.toString(), dim = !selected && frame != current)
-                    if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
+                    if (frame in unreviewed) Mark("◇", KeylapseColors.Keyframe)
+                    else if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
                     if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
                     if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
                     caption()
