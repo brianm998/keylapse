@@ -19,6 +19,8 @@ import io.github.brianm998.keylapse.corpus.SequenceRow
 import io.github.brianm998.keylapse.corpus.SideRemoval
 import io.github.brianm998.keylapse.corpus.Stored
 import io.github.brianm998.keylapse.core.corpus.SizeClass
+import io.github.brianm998.keylapse.corpus.timing.RunTimes
+import io.github.brianm998.keylapse.corpus.timing.TimingHistory
 import io.github.brianm998.keylapse.corpus.run.CaseSelector
 import io.github.brianm998.keylapse.corpus.run.CorpusRunner
 import io.github.brianm998.keylapse.corpus.run.JUnitReport
@@ -51,6 +53,8 @@ class CorpusWiring(
     /** A new folder for the outputs of a run. */
     val tempDir: () -> Path = { Files.createTempDirectory("keylapse-corpus-run-") },
     val disk: () -> DiskSpace = { Platform.current().diskSpace },
+    /** The kind of machine run times are kept for: `runner` in CI or a MASON run, else `local`. */
+    val machine: () -> String = { if (isAutomatedRun()) "runner" else "local" },
 )
 
 /** Folder: `--folder`, else the line in `~/.config/keylapse/corpus-folder`, else `test-corpus` in the data folder. GitHub: see [GithubConfig]. */
@@ -145,12 +149,17 @@ private class ListSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit)
     private val localOnly by option("--local", help = "Do not ask GitHub.").flag()
 
     override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        runTimes = if (times) RunTimes(TimingHistory(TimingHistory.besideCorpus(setup.root)), wiring.machine()) else null
         val overview = manager.overview(includeGithub = !localOnly)
         if (overview.rows.isEmpty()) print("The corpus is empty (folder ${setup.root}).")
         for (row in overview.rows) printRow(row)
         overview.githubNote?.let { printError("Note: $it") }
         return EXIT_OK
     }
+
+    private val times by option("--times", help = "Also show each case's expected run time: guess or range, number of runs and the latest time.").flag()
+
+    private var runTimes: RunTimes? = null
 
     private fun printRow(row: SequenceRow) {
         val where = when (row.stored) {
@@ -166,7 +175,12 @@ private class ListSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit)
             "${row.label}  ${row.id.take(12)}  ${row.sizeClass.toString().lowercase()}, ${row.resolution!!.megapixels} MP (${row.width}x${row.height}), " +
                 "${row.frames} frames  engines: ${row.engines.joinToString()}  stored: $where",
         )
-        for (c in row.cases) print("    case ${caseText(c.start, c.end)}  ${if (c.active) "active" else "inactive"}")
+        for (c in row.cases) {
+            print("    case ${caseText(c.start, c.end)}  ${if (c.active) "active" else "inactive"}")
+            val rt = runTimes ?: continue
+            val frames = c.end - c.start + 1
+            for (t in rt.summaries(row.id, c.start, c.end, frames, row.width!!.toDouble() * row.height!! / 1e6)) print("        time: ${t.text()}")
+        }
         row.problem?.let { print("    problem: $it") }
     }
 }
@@ -328,6 +342,7 @@ private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) 
         val renderer = side?.renderer ?: NoRenderer
         val runner = CorpusRunner(
             renderer, { setup.store.sequenceDir(it.id).resolve(CorpusStore.FRAMES) }, side?.inspector, wiring.disk(),
+            timing = RunTimes(TimingHistory(TimingHistory.besideCorpus(setup.root)), wiring.machine()),
         )
         val report = runner.run(active, RunOptions(selectors, engineId, sizeClass, video), root)
         report.warnings.forEach(printError)
