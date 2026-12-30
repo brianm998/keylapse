@@ -481,7 +481,7 @@ class PreviewQueueTest {
         advanceUntilIdle()
         assertFalse(again.ready(1).draft)
         assertEquals(full.file, again.ready(1).file)
-        assertEquals(setOf(0 to true, 2 to true), renders().toSet())
+        assertTrue(renders().isEmpty(), "every picture, draft or full, was cached")
     }
 
     @Test fun `frames without a proxy are rendered in full at once, with no draft`() = runTest {
