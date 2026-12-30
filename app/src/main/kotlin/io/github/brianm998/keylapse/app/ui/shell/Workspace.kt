@@ -40,6 +40,8 @@ import io.github.brianm998.keylapse.app.ui.start.folderDrop
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
+import io.github.brianm998.keylapse.verify.EngineKind
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.awt.Cursor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -136,7 +138,12 @@ fun Workspace(
                         RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer) })
                     }
                 }
-                Playback(viewer, browser)
+                val engineSwitch = if (shell == null || app == null) null else remember(shell, app, previews) {
+                    EngineSwitchModel(app, previews?.progress ?: MutableStateFlow(emptyMap())) { id ->
+                        EngineKind.parse(id)?.let(shell.session.engines::chooseInBackground)
+                    }
+                }
+                Playback(viewer, browser, engineSwitch)
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
                     if (browser != null && app != null) {

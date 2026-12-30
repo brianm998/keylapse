@@ -15,7 +15,8 @@ fun chord(meta: Boolean, key: Key, shift: Boolean = false) =
 /** File > Open Folder…; the File menu is built by hand in Main.kt. */
 fun openFolderShortcut(meta: Boolean) = chord(meta, Key.O)
 
-fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortcut> {
+/** [nextEngine] goes to the next engine that is set up; the caller switches through the engine controller, as the left panel does. */
+fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, toggle: (Area) -> Unit): List<Shortcut> {
     fun chord(key: Key, shift: Boolean = false, alt: Boolean = false) =
         KeyShortcut(key, ctrl = !meta, meta = meta, shift = shift, alt = alt)
     return listOf(
@@ -29,6 +30,7 @@ fun shortcuts(meta: Boolean, app: AppState, toggle: (Area) -> Unit): List<Shortc
         Shortcut("View", "Show only keyframes", chord(Key.K)) {
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
+        Shortcut("View", "Next engine", chord(Key.E)) { nextEngine() },
         Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },
         Shortcut("View", "Toggle right panel", chord(Key.R)) { toggle(Area.RIGHT) },
