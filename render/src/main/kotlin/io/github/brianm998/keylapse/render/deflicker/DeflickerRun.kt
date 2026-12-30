@@ -13,6 +13,10 @@ import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.render.preview.BatchPolicy
 import io.github.brianm998.keylapse.render.preview.PreviewCache
+import io.github.brianm998.keylapse.render.preview.PreviewDetail
+import io.github.brianm998.keylapse.render.preview.ProxyRunFailed
+import io.github.brianm998.keylapse.render.preview.RunInputs
+import io.github.brianm998.keylapse.render.preview.RunProxies
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.core.deflicker.RelativeArea
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +55,8 @@ class DeflickerRun(
     private val version: String,
     private val cache: PreviewCache,
     private val edge: Int = 640,
+    /** Measure from proxies when every frame can have one; null (the command line) always uses full raws. */
+    private val proxies: RunProxies? = null,
 ) {
     private val exposure = engine.controls(version).single { it.shared == SharedControl.EXPOSURE }
 
@@ -65,11 +71,32 @@ class DeflickerRun(
         previous: DeflickerLayer = DeflickerLayer(),
         options: DeflickerOptions = DeflickerOptions(),
         progress: suspend (DeflickerEvent.Pass) -> Unit = {},
-    ): DeflickerResult = withContext(Dispatchers.IO) {
+    ): DeflickerResult {
         require(baseline.isNotEmpty() && baseline.zipWithNext().all { (a, b) -> b.index == a.index + 1 })
-        val queue = PreviewQueue(this, engine, version, cache, edge, maxParallel = 1, batches = BatchPolicy(userBatch = 12))
+        // One run, one kind of source: if proxies fail at any point the whole run starts again on full raws.
+        val detail = proxies?.prepare(baseline, edge)
+        if (proxies != null && detail != null) {
+            try {
+                return attempt(baseline, previous, options, progress, RunInputs(proxies.provider, detail))
+            } catch (_: ProxyRunFailed) {
+            }
+        }
+        return attempt(baseline, previous, options, progress, null)
+    }
+
+    private suspend fun attempt(
+        baseline: List<FrameJob>,
+        previous: DeflickerLayer,
+        options: DeflickerOptions,
+        progress: suspend (DeflickerEvent.Pass) -> Unit,
+        source: RunInputs?,
+    ): DeflickerResult = withContext(Dispatchers.IO) {
+        val queue = PreviewQueue(
+            this, engine, version, cache, edge, maxParallel = 1, batches = BatchPolicy(userBatch = 12),
+            inputs = source, detail = source?.detail ?: PreviewDetail.FULL, fallbackToOriginal = source == null,
+        )
         try {
-            val measure = PreviewMeasure(queue, edge, options)
+            val measure = PreviewMeasure(queue, edge, options, source)
             val frames = baseline.associateBy { it.index }
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()

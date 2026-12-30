@@ -4,6 +4,8 @@ import io.github.brianm998.keylapse.core.suggest.KeyframeReason
 import io.github.brianm998.keylapse.core.suggest.SuggestOptions
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.render.FakeRunProxies
+import io.github.brianm998.keylapse.render.RecordingEngine
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -91,5 +93,41 @@ class SuggestRunTest {
         val after = attempted()
         yield()
         assertEquals(after, attempted())
+    }
+
+    private fun cacheFor(name: String) = PreviewCache(root.resolve(name), 10_000_000)
+
+    @Test fun proxiesAreUsedForEveryMeasuredFrame() = runBlocking {
+        val engine = RecordingEngine(fake)
+        val result = SuggestRun(engine, "1.0", cacheFor("p1"), proxies = FakeRunProxies()).run(jobs)
+        assertTrue(engine.renders.isNotEmpty() && engine.renders.all { it.second })
+        assertEquals(guess, result.keyframes.map { it.frame })
+    }
+
+    @Test fun oneFrameWithoutAProxySendsTheWholeRunToFullRaws() = runBlocking {
+        val engine = RecordingEngine(fake)
+        val result = SuggestRun(engine, "1.0", cacheFor("p1"), proxies = FakeRunProxies(missing = setOf(416))).run(jobs)
+        assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        assertEquals(guess.toSet(), engine.renders.filter { !it.second }.map { it.first }.toSet())
+        assertEquals(guess, result.keyframes.map { it.frame })
+    }
+
+    @Test fun oneFailedProxyRenderRestartsTheRunOnFullRaws() = runBlocking {
+        val engine = RecordingEngine(fake, failProxy = setOf(416))
+        val run = SuggestRun(engine, "1.0", cacheFor("p1"), proxies = FakeRunProxies())
+        val result = run.run(jobs)
+        assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        assertEquals(listOf(true, false), engine.renders.filter { it.first == 416 }.map { it.second })
+        assertEquals(guess, result.keyframes.map { it.frame })
+        assertTrue(result.substitutions.isEmpty())
+        // Later runs on the same object stay on full raws.
+        run.run(jobs, SuggestOptions(maximum = 4))
+        assertTrue(engine.sourcesAreSeparated())
+    }
+
+    @Test fun withoutAProviderEverythingIsFullRaw() = runBlocking {
+        val engine = RecordingEngine(fake)
+        SuggestRun(engine, "1.0", cacheFor("p1")).run(jobs)
+        assertTrue(engine.renders.none { it.second })
     }
 }

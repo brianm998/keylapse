@@ -6,6 +6,8 @@ import io.github.brianm998.keylapse.core.deflicker.Luminance
 import io.github.brianm998.keylapse.core.deflicker.measureLuminance
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import io.github.brianm998.keylapse.render.preview.ProxyRunFailed
+import io.github.brianm998.keylapse.render.preview.RunInputs
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,7 +17,13 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 
 /** Only engine JPEGs from the queue are eligible. Pin a bounded batch until decoded. */
-internal class PreviewMeasure(private val queue: PreviewQueue, private val edge: Int, private val options: DeflickerOptions) {
+internal class PreviewMeasure(
+    private val queue: PreviewQueue,
+    private val edge: Int,
+    private val options: DeflickerOptions,
+    /** Set when previews come from proxies: any frame that was not, or any failed render, ends the attempt. */
+    private val proxies: RunInputs? = null,
+) {
     suspend fun read(jobs: List<FrameJob>, failures: MutableMap<Int, String>): Map<Int, Double> {
         val values = mutableMapOf<Int, Double>()
         for (batch in jobs.chunked(12)) {
@@ -23,11 +31,14 @@ internal class PreviewMeasure(private val queue: PreviewQueue, private val edge:
             queue.setViewport(null, batch.map { it.index }.toSet())
             try {
                 queue.setFrames(batch)
+                proxies?.check()
                 val statuses = queue.statuses.first { all ->
                     all.values.all { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
                 }
+                proxies?.check()
                 for ((index, status) in statuses) {
                     currentCoroutineContext().ensureActive()
+                    if (proxies != null && status is PreviewStatus.Failed) throw ProxyRunFailed("render from a proxy failed: " + status.reason)
                     when (status) {
                         is PreviewStatus.Failed -> failures[index] = status.reason
                         is PreviewStatus.Ready -> try {
@@ -36,6 +47,7 @@ internal class PreviewMeasure(private val queue: PreviewQueue, private val edge:
                                 is Luminance.Insufficient -> failures[index] = "too few usable pixels (" + value.usablePixels + ")"
                             }
                         } catch (e: IOException) {
+                            if (proxies != null) throw ProxyRunFailed("cannot read preview from a proxy: " + e.message)
                             failures[index] = "cannot read preview: " + e.message
                         }
                         else -> error("unfinished preview")
