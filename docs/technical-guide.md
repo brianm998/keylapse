@@ -496,7 +496,7 @@ ok = a.dtype == np.uint16 and min(levels) > 1024 and not padded
 
 The check needs a frame with mid-tones. A frame clipped white by the sensor renders as one flat colour (1 level per channel) and the verdict is INCONCLUSIVE **[TESTED: first 90 or so frames of the owner's FX3 sequence, RawTherapee 5.13]**. `keylapse render` therefore tries the first, middle and last frame of the render in turn and stops only on a FAIL or when all three are inconclusive.
 
-**8.2 Settings apply.** Render one raw at 0 and +1 EV, and at two temperatures. Outputs must differ in the right direction.
+**8.2 Settings apply.** Render one raw at 0 and +1 EV, and at two temperatures. Outputs must differ in the right direction. An engine that makes no 16-bit files (DNG Converter without Photoshop) is checked with 8-bit TIFFs instead: its settings can pass, which allows 8-bit renders, but its bit-depth check fails, so it is never called 16-bit.
 
 **8.3 Preview matches final.** Shrink the final to preview size in the same colour space. Suggested limits: median difference 2 of 255 or less, channel bias under 1.
 

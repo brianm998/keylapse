@@ -30,8 +30,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Writes 2000x100 gradients. [obeys] false makes it ignore both settings. */
-private class GradientEngine(private val dir: Path, private val obeys: Boolean = true, private val flip: Boolean = false, private val previews: Int = 0) : RawEngine {
+private class GradientEngine(private val dir: Path, private val obeys: Boolean = true, private val flip: Boolean = false, private val previews: Int = 0, private val eightBitOnly: Boolean = false) : RawEngine {
     override val id = "gradient"
+    override fun supportedFormats() = if (eightBitOnly) setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG) else setOf(PhotoFormat.TIFF16)
     override suspend fun detect() = Detection.Installed("1", Path.of("x"))
     override fun controls(version: String) = listOf(
         ControlSpec("ev", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR),
@@ -56,6 +57,7 @@ private class GradientEngine(private val dir: Path, private val obeys: Boolean =
         }.toTypedArray())
     }
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = flowOf(*jobs.map { job ->
+        if (format !in supportedFormats()) return@map FrameResult.Failed(job.index, "$format is not offered", false) as FrameResult
         val ev = (job.settings["ev"] as SettingValue.Numeric).value
         val k = (job.settings["k"] as SettingValue.Numeric).value
         val gain = if (!obeys) 1.0 else if (flip) Math.pow(2.0, -ev) else Math.pow(2.0, ev)
@@ -67,8 +69,9 @@ private class GradientEngine(private val dir: Path, private val obeys: Boolean =
             s[(y * w + x) * 3 + c] = ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
         }
         val f = dir.resolve("f${job.index}.tif")
-        TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
-        FrameResult.Ok(job.index, f, true) as FrameResult
+        if (eightBitOnly) TiffWriter.write8(f, w, h, 3, IntArray(s.size) { s[it] / 257 }, rowsPerStrip = 10)
+        else TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
+        FrameResult.Ok(job.index, f, !eightBitOnly) as FrameResult
     }.toTypedArray())
 }
 
@@ -103,6 +106,22 @@ class EngineVerifierTest {
         assertEquals(PreviewVerdict.FAIL, r.previewMatch, r.previewMatchMessage)
         assertTrue(r.passed, "the 16-bit claim does not depend on previews")
         assertEquals(PreviewVerdict.FAIL, store().lookup("gradient", "1")?.previewMatch)
+    }
+
+    @Test fun anEngineWithoutSixteenBitIsCheckedInEightBit() = runBlocking {
+        val r = EngineVerifier(store()).verify(GradientEngine(out("a"), previews = 1, eightBitOnly = true), "1", sample)
+        assertEquals(SettingsVerdict.PASS, r.settings, r.settingsMessage)
+        assertEquals(PreviewVerdict.PASS, r.previewMatch, r.previewMatchMessage)
+        assertEquals(BitDepthVerdict.FAIL, r.bitDepth, "it must never be called 16-bit")
+        assertFalse(store().isVerified16Bit("gradient", "1"))
+        assertTrue(r.allows(PhotoFormat.TIFF8) && r.allows(PhotoFormat.JPEG))
+        assertFalse(r.allows(PhotoFormat.TIFF16))
+    }
+
+    @Test fun anEightBitEngineIgnoringSettingsStillFails() = runBlocking {
+        val r = EngineVerifier(store()).verify(GradientEngine(out("a"), obeys = false, eightBitOnly = true), "1", sample)
+        assertEquals(SettingsVerdict.FAIL, r.settings)
+        assertFalse(r.allows(PhotoFormat.TIFF8))
     }
 
     @Test fun missingPreviewsAreInconclusive() = runBlocking {
