@@ -10,6 +10,9 @@ import io.github.brianm998.keylapse.app.ui.export.sizeText
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.project.RenderEntry
+import io.github.brianm998.keylapse.project.RenderFingerprint
+import io.github.brianm998.keylapse.project.RenderRecordStore
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.render.ChunkPlan
 import io.github.brianm998.keylapse.render.DiskSpace
@@ -447,6 +450,19 @@ class ExportController(
             lockedVersion = installed.version, format = format, export = settings,
         )
 
+        // What this render is of, for the render record: the project as read now, and the frames it covers.
+        val fingerprint = RenderFingerprint.of(project, project.engine.id)
+        fun remember(complete: Boolean) {
+            try {
+                RenderRecordStore(session.renderRecordFile(project)).record(
+                    RenderEntry(project.engine.id, fingerprint, summary.firstFrame, summary.lastFrame, project.frames.size, complete),
+                )
+            } catch (e: IOException) {
+                note("Could not write the render record: ${e.message}")
+            }
+        }
+        withContext(NonCancellable) { remember(false) }
+
         val failed = ArrayList<MissingFrame>()
         var done = 0
         var carried = 0
@@ -479,6 +495,7 @@ class ExportController(
                     } else {
                         note("Wrote ${event.file}")
                         _run.value = ExportRun.Finished(event.file, jobs.size)
+                        withContext(NonCancellable) { remember(failed.isEmpty()) }
                         withContext(NonCancellable) { removeTree(dir); Files.deleteIfExists(requestFile(project)) }
                     }
                 }

@@ -126,6 +126,10 @@ class Session(
         return Path.of(seq.project.sourceFolder).resolve(name).takeIf { Files.isRegularFile(it) }
     }
 
+    /** The file that records how the last final render of [project] ended, in its working folder. */
+    fun renderRecordFile(project: Project): Path =
+        wiring.workBase.toAbsolutePath().resolve(workName(Path.of(project.sourceFolder))).resolve(io.github.brianm998.keylapse.project.RenderRecordStore.FILE_NAME)
+
     /** The folder for the engine's test renders of the open project. */
     fun checkFolder(): Path? = app.sequence.value?.project?.let {
         wiring.workBase.toAbsolutePath().resolve(workName(Path.of(it.sourceFolder))).resolve("finals").resolve("verify")
