@@ -16,6 +16,7 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.CompletableDeferred
@@ -160,7 +161,7 @@ class ExportTest {
         c.start()!!.join()
         val done = assertIs<ExportRun.Finished>(c.run.value)
         assertEquals(30, done.frames)
-        assertTrue(Files.isRegularFile(done.file) && Files.size(done.file) > 0)
+        assertTrue(Files.isRegularFile(done.file!!) && Files.size(done.file!!) > 0)
         assertEquals(r.root.resolve("out").toRealPath().resolve("clip.mov"), done.file)
         assertEquals(before, r.sourceSnapshot())
         // The 16-bit check ran first, and it is now stated.
@@ -415,5 +416,134 @@ class ExportTest {
         c.stayOpen()
         c.cancel()
         job.join()
+    }
+
+    // ---- saving the photos ----
+
+    private fun ExportController.saving(r: TestRig, save: SaveMode, name: String = "shots") =
+        update { it.copy(save = save, photosFolder = r.root.resolve("out").toString(), photosName = name) }
+
+    private fun photoNames(folder: Path) = Files.list(folder).use { s -> s.map { it.fileName.toString() }.sorted().toList() }
+
+    @Test fun photosAloneAreSavedInANewFolderWithNoVideoAndNoVideoChoices() = runBlocking {
+        val (r, c) = opened(30) { encoder.beforeEncode = { error("no video is made when only photos are saved") } }
+        val before = r.sourceSnapshot()
+        c.update { it.copy(folder = "", fileName = "") }
+        c.saving(r, SaveMode.PHOTOS)
+        val s = c.summary.value
+        assertNull(s.size, "no video size")
+        assertTrue(s.canStart, s.problems.toString())
+        val bytes = s.formatChoices.associate { it.format to it.photoBytes!! }
+        assertEquals(bytes.getValue(PhotoFormat.TIFF16), 2 * bytes.getValue(PhotoFormat.TIFF8))
+        assertTrue(bytes.getValue(PhotoFormat.JPEG) < bytes.getValue(PhotoFormat.TIFF8))
+        c.start()!!.join()
+        val done = assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+        assertNull(done.file)
+        val folder = r.root.resolve("out").toRealPath().resolve("shots")
+        assertEquals(folder, done.photos)
+        assertEquals((1..30).map { "shots_%05d.tif".format(it) }, photoNames(folder))
+        assertFalse(Files.exists(folder.resolveSibling("shots.unfinished")))
+        assertEquals(before, r.sourceSnapshot())
+    }
+
+    @Test fun bothSaveTheVideoAndThePhotosInEveryFormat() = runBlocking {
+        for (format in PhotoFormat.entries) {
+            val (r, c) = opened(6)
+            c.saving(r, SaveMode.BOTH, "shots")
+            c.choosePhotoFormat(format)
+            c.start()!!.join()
+            val done = assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+            assertTrue(Files.size(done.file!!) > 0)
+            assertEquals(6, photoNames(done.photos!!).size)
+            assertTrue(photoNames(done.photos!!).all { it.endsWith("." + format.extension) }, "$format")
+        }
+    }
+
+    @Test fun theVideoChoiceKeepsNoPhotos() = runBlocking {
+        val (r, c) = opened(6)
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        assertEquals(listOf("clip.mov"), photoNames(r.root.resolve("out")))
+    }
+
+    @Test fun anExistingOrSourceInsidePhotoFolderIsRefusedBeforeStarting() = runBlocking {
+        val (r, c) = opened(3)
+        val out = r.root.resolve("out")
+        Files.createDirectories(out.resolve("shots"))
+        Files.writeString(out.resolve("shots").resolve("mine.txt"), "mine")
+        c.saving(r, SaveMode.PHOTOS)
+        assertTrue(c.summary.value.problems.any { "already exists" in it }, c.summary.value.problems.toString())
+        assertNull(c.start())
+        assertEquals(listOf("mine.txt"), photoNames(out.resolve("shots")))
+        c.update { it.copy(photosFolder = r.source.toString(), photosName = "new") }
+        assertTrue(c.summary.value.problems.any { "photo folder" in it })
+        val link = r.root.resolve("link")
+        val linked = try { Files.createSymbolicLink(link, r.source); true } catch (_: Exception) { false }
+        if (linked) {
+            c.update { it.copy(photosFolder = link.toString(), photosName = "new") }
+            assertTrue(c.summary.value.problems.any { "photo folder" in it }, "through a link")
+        }
+        c.update { it.copy(photosFolder = "", photosName = "") }
+        assertTrue(c.summary.value.problems.any { "Choose a new folder for the photos" in it })
+        assertEquals(0L, Files.list(r.source).use { s -> s.filter { it.fileName.toString() == "new" }.count() })
+    }
+
+    @Test fun tooLittleSpaceForThePhotosIsSaidBeforeStarting() = runBlocking {
+        val (r, c) = opened(30)
+        c.saving(r, SaveMode.PHOTOS)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        r.freeBytes = 1_000
+        c.recompute()
+        assertTrue(c.summary.value.problems.any { "disk space" in it }, c.summary.value.problems.toString())
+        assertFalse(c.summary.value.canStart)
+    }
+
+    @Test fun aFailedFrameLeavesAnIncompletePhotoSetUnderItsTemporaryName() = runBlocking {
+        val (r, c) = opened(30) { onEngine = { it.inject(7, FakeEngine.Fault.FAIL_ALWAYS) } }
+        c.saving(r, SaveMode.PHOTOS)
+        c.start()!!.join()
+        val result = assertIs<ExportRun.Incomplete>(c.run.value)
+        assertEquals(listOf(7), result.missing.map { it.index })
+        val out = r.root.resolve("out").toRealPath()
+        assertEquals(out.resolve("shots.unfinished"), result.photos)
+        assertEquals(29, photoNames(out.resolve("shots.unfinished")).size)
+        assertFalse("shots_00007.tif" in photoNames(out.resolve("shots.unfinished")))
+        assertFalse(Files.exists(out.resolve("shots")))
+    }
+
+    @Test fun aStoppedExportKeepsTheChoiceAndRedoesAChunkWhosePhotoWentMissing() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        c.saving(r, SaveMode.BOTH)
+        val job = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        job.join()
+        val out = r.root.resolve("out").toRealPath()
+        assertEquals(25, photoNames(out.resolve("shots.unfinished")).size)
+        Files.delete(out.resolve("shots.unfinished").resolve("shots_00010.tif"))
+
+        r.encoder.beforeEncode = {}
+        val again = controllerFor(r)
+        again.checkForResume()
+        val offer = assertNotNull(again.resumeOffer.value)
+        assertEquals(SaveMode.BOTH, offer.form.save)
+        assertEquals("shots", offer.form.photosName)
+        again.resume()!!.join()
+        val done = assertIs<ExportRun.Finished>(again.run.value, again.diagnostics())
+        assertEquals(out.resolve("shots"), done.photos)
+        assertEquals((1..30).map { "shots_%05d.tif".format(it) }, photoNames(out.resolve("shots")))
+        assertTrue(Files.size(done.file!!) > 0)
+    }
+
+    @Test fun theDialogOffersTheSaveChoiceAndDrawsOfflineForEachChoice() = runBlocking {
+        val (r, c) = opened(30)
+        for (save in SaveMode.entries) {
+            c.saving(r, save)
+            OffscreenRenderer.render("export-save-${save.cliName}", 700, 1200) { KeylapseTheme { ExportOverlay(c) } }
+        }
     }
 }

@@ -145,10 +145,24 @@ class FakeGithub(
                 Reply(204)
             }
             rest.startsWith("/contents/") && m == "GET" -> {
-                val bytes = files[rest.removePrefix("/contents/")]
-                if (bytes == null) json(404, """{"message":"Not Found"}""") else {
+                val key = rest.removePrefix("/contents/")
+                val bytes = files[key]
+                val children = files.keys.filter { it.startsWith("$key/") }.map { it.removePrefix("$key/").substringBefore('/') }.distinct()
+                if (bytes == null && children.isNotEmpty()) {
+                    json(200, children.joinToString(",", "[", "]") { """{"name":"$it","type":"dir"}""" })
+                } else if (bytes == null) json(404, """{"message":"Not Found"}""") else {
                     val b64 = Base64.getMimeEncoder(60, "\n".toByteArray()).encodeToString(bytes).replace("\n", "\\n")
                     json(200, """{"sha":"${sha(bytes)}","encoding":"base64","content":"$b64"}""")
+                }
+            }
+            rest.startsWith("/contents/") && m == "DELETE" -> {
+                val key = rest.removePrefix("/contents/")
+                val old = files[key]
+                val sentSha = Regex("\"sha\"\\s*:\\s*\"([^\"]*)\"").find(String(body))?.groupValues?.get(1)
+                when {
+                    old == null -> json(404, """{"message":"Not Found"}""")
+                    sentSha != sha(old) -> json(409, """{"message":"sha does not match"}""")
+                    else -> { files.remove(key); json(200, "{}") }
                 }
             }
             rest.startsWith("/contents/") && m == "PUT" -> {

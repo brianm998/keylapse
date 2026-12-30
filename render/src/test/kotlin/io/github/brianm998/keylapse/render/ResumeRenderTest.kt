@@ -215,4 +215,103 @@ class ResumeRenderTest {
         assertEquals(RenderJournal.Read.Found(j), RenderJournal.parse(j.text()))
         assertIs<RenderJournal.Read.Damaged>(RenderJournal.parse(j.text().replace("plan\t3", "plan\t9")))
     }
+
+    // ---- saving the photos ----
+
+    private val shots = Files.createDirectories(root.resolve("out")).resolve("shots")
+    private val unfinished = shots.resolveSibling("shots.unfinished")
+
+    private fun renderSaving(
+        save: SaveMode,
+        output: Path? = root.resolve("movie.mov"),
+        folder: Path = shots,
+        engines: (Path) -> io.github.brianm998.keylapse.engine.RawEngine = ResumeFixtures.engines(),
+        directory: Path = journal,
+        restart: Boolean = false,
+    ) = FinalRender(engines, HashingEncoder(), save = save)
+        .render(ResumeFixtures.plan(source), rate, output.takeIf { save.video }, directory, restart, folder.takeIf { save.photos })
+
+    private fun interruptSaving(save: SaveMode, chunk: Int) = runBlocking {
+        val engines = ResumeFixtures.engines { if (it == chunk) throw CancellationException("stop") }
+        assertFailsWith<CancellationException> { renderSaving(save, engines = engines).collect { } }
+    }
+
+    /** Frame number to checksum of every photo in a folder. */
+    private fun checksums(folder: Path): Map<String, String> = Files.list(folder).use { s ->
+        s.toList().associate { it.fileName.toString().substringAfter('_') to RenderJournal.sha256(it) }
+    }
+
+    private fun referencePhotos(): Map<String, String> = runBlocking {
+        val other = Files.createDirectories(root.resolve("ref")).resolve("shots")
+        assertIs<RenderEvent.Complete>(renderSaving(SaveMode.PHOTOS, folder = other, directory = root.resolve("reference-work")).last())
+        checksums(other)
+    }
+
+    @Test fun aStoppedPhotoExportContinuesFromItsFinishedChunks() = runBlocking {
+        interruptSaving(SaveMode.PHOTOS, 2)
+        val chunks = (RenderJournal.read(journal) as RenderJournal.Read.Found).journal.chunks
+        assertEquals(listOf(25, 25), chunks.map { it.photos.size })
+        assertEquals((1..50).map { "shots_%05d.tif".format(it) }, Files.list(unfinished).use { s -> s.map { it.fileName.toString() }.sorted().toList() })
+        // A photo of the interrupted chunk that the journal does not know is a leftover and is not kept.
+        Files.writeString(unfinished.resolve("shots_00051.tif"), "partial")
+        val rendered = mutableListOf<Int>()
+        val events = renderSaving(SaveMode.PHOTOS, engines = ResumeFixtures.engines { rendered += it }).toList()
+        assertEquals(RenderEvent.Complete(null, shots), events.last())
+        assertEquals(listOf(0, 1), rendered)
+        assertEquals(1, events.filterIsInstance<RenderEvent.Resumed>().size)
+        assertEquals(referencePhotos(), checksums(shots))
+        assertEquals(76, checksums(shots).size)
+        assertFalse(Files.exists(unfinished))
+        assertFalse(Files.exists(journal.resolve(RenderJournal.FILE)))
+    }
+
+    private fun photoChange(label: String, change: (Path) -> Unit) = runBlocking {
+        interruptSaving(SaveMode.PHOTOS, 3)
+        change(unfinished.resolve("shots_00030.tif")) // in chunk 1
+        val rendered = mutableListOf<Int>()
+        val events = renderSaving(SaveMode.PHOTOS, engines = ResumeFixtures.engines { rendered += it }).toList()
+        assertTrue(events.any { it is RenderEvent.Restarting && "Segment 2" in it.reason }, label)
+        assertEquals(RenderEvent.Complete(null, shots), events.last(), label)
+        assertEquals(listOf(0, 1, 2), rendered, "chunk 1 and the ones after it are made again: $label")
+        assertEquals(referencePhotos(), checksums(shots), label)
+    }
+
+    @Test fun aMissingPhotoMakesItsChunkBeRedone() = photoChange("missing") { Files.delete(it) }
+
+    @Test fun aChangedPhotoMakesItsChunkBeRedone() = photoChange("changed") { Files.writeString(it, "tampered") }
+
+    @Test fun aPhotoOfAnEarlierChunkThatChangedRedoesFromThere() = runBlocking {
+        interruptSaving(SaveMode.BOTH, 2)
+        Files.write(unfinished.resolve("shots_00003.tif"), ByteArray(10))
+        val rendered = mutableListOf<Int>()
+        val events = renderSaving(SaveMode.BOTH, engines = ResumeFixtures.engines { rendered += it }).toList()
+        assertEquals(listOf(0, 1, 2, 3), rendered)
+        val out = root.resolve("movie.mov")
+        assertEquals(RenderEvent.Complete(out, shots), events.last())
+        assertEquals(reference(), Files.readString(out))
+        assertEquals(referencePhotos(), checksums(shots))
+    }
+
+    @Test fun theChoiceAndTheFolderAreWhatAStoppedExportIsCheckedAgainst() = runBlocking {
+        interruptSaving(SaveMode.BOTH, 2)
+        val other = shots.resolveSibling("other")
+        assertTrue("photo folder" in assertIs<RenderEvent.ResumeRefused>(renderSaving(SaveMode.BOTH, folder = other).last()).differences.joinToString())
+        assertIs<RenderEvent.ResumeRefused>(renderSaving(SaveMode.VIDEO).last())
+        assertIs<RenderEvent.ResumeRefused>(renderSaving(SaveMode.PHOTOS).last())
+        assertIs<RenderJournal.Read.Found>(RenderJournal.read(journal))
+        assertEquals(RenderEvent.Complete(root.resolve("movie.mov"), shots), renderSaving(SaveMode.BOTH).last())
+    }
+
+    /** A video-only render is fingerprinted as it always was, so a journal written before photos could be saved still continues. */
+    @Test fun aVideoJournalKeepsItsEarlierFingerprintAndHasNoPhotos() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        val found = (RenderJournal.read(journal) as RenderJournal.Read.Found).journal
+        val target = out.toAbsolutePath().parent.toRealPath().resolve(out.fileName)
+        val earlier = "rate=24/1 bits=16 profile=${io.github.brianm998.keylapse.video.ExportSettings().profile} chunk=25 output=$target"
+        assertEquals(RenderJournal.sha256(earlier.toByteArray()), found.fingerprint.export)
+        assertTrue(found.chunks.all { it.photos.isEmpty() })
+        assertFalse(Files.readString(journal.resolve(RenderJournal.FILE)).contains("photo\t"))
+        assertEquals(RenderEvent.Complete(out), render(out).last())
+    }
 }
