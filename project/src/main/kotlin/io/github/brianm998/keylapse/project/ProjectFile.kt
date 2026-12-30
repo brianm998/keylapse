@@ -40,6 +40,11 @@ data class EngineRecord(
     val keyframes: KeyframeLayer = KeyframeLayer(),
     val deflicker: DeflickerLayer = DeflickerLayer(),
     val analysis: DeflickerAnalysis? = null,
+    /**
+     * Keyframe frames the user has not reviewed yet (after Re-create, or when matching the engines added them).
+     * Only a hint for the interface: it is never part of the undo history and never blocks an export.
+     */
+    val unreviewed: Set<Int> = emptySet(),
 ) {
     val isSetUp: Boolean get() = keyframes.byControl.values.any { it.frames.isNotEmpty() }
 }
@@ -76,6 +81,15 @@ data class Project(
 
     /** The active engine's deflicker analysis. */
     val analysis: DeflickerAnalysis? get() = activeRecord.analysis
+
+    /** The active engine's keyframe frames that are not reviewed yet. */
+    val unreviewed: Set<Int> get() = activeRecord.unreviewed
+
+    /** The unreviewed frames of engine [id]. */
+    fun unreviewedOf(id: String): Set<Int> = recordOf(id).unreviewed
+
+    /** Replaces the active engine's unreviewed frames only. */
+    fun withUnreviewed(frames: Set<Int>): Project = updateActive { it.copy(unreviewed = frames) }
 
     /** Keyframes per engine id, for engines that have a record. */
     val keyframesByEngine: Map<String, KeyframeLayer> get() = engines.mapValues { it.value.keyframes }
@@ -167,7 +181,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 6
+    const val CURRENT_VERSION = 7
 
     internal val json = Json {
         prettyPrint = true
@@ -248,6 +262,8 @@ internal data class EngineRecordDto(
     /** 1-based frame number (as text) to exposure offset. */
     val deflicker: Map<String, Double> = emptyMap(),
     val analysis: AnalysisDto? = null,
+    /** Absent in files before version 7. */
+    val unreviewed: List<Int> = emptyList(),
 )
 
 @Serializable
@@ -330,6 +346,7 @@ internal fun Project.toDto() = ProjectDto(
             },
             deflicker = r.deflicker.offsets.mapKeys { it.key.toString() },
             analysis = r.analysis?.toDto(),
+            unreviewed = r.unreviewed.sorted(),
         )
     },
     preview = PreviewDto(preview.width, preview.height, preview.jpegQuality),
@@ -355,6 +372,7 @@ internal fun ProjectDto.toProject(): Project {
                 ),
                 deflicker = DeflickerLayer(r.deflicker.mapKeys { it.key.toInt() }),
                 analysis = r.analysis?.toAnalysis(),
+                unreviewed = r.unreviewed.toSet(),
             )
         },
         preview = PreviewSettings(preview.width, preview.height, preview.jpegQuality),

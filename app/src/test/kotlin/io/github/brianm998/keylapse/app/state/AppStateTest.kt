@@ -671,4 +671,179 @@ class AppStateTest {
             if (rnd.nextInt(10) == 0) { r.state.redo(); sameFrames(r.project) }
         }
     }
+
+    // ---- frames that are not reviewed yet ----
+
+    private fun unreviewed(r: Rig, engine: String) = r.project.unreviewedOf(engine)
+
+    /** rt keyed at 10 and 50, adobe re-created and active: adobe has both frames marked. */
+    private fun recreated(scope: TestScope): Rig = twoEngines(scope).also { it.state.switchEngine(adobe) }
+
+    @Test
+    fun `a project that never switched engine has no marks`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.MoveKeyframe("exposure", 10, 12))
+        assertEquals(emptySet(), r.project.unreviewed)
+        assertEquals(emptySet(), unreviewed(r, "rt"))
+        r.state.chooseFrame(12)
+        r.clock.millis += 5_000
+        assertEquals(false, r.state.reviewTick())
+    }
+
+    @Test
+    fun `recreate marks every frame of the new engine only`() = runTest {
+        val r = twoEngines(this)
+        assertEquals(setOf(10, 50), unreviewed(r, "adobe"))
+        assertEquals(emptySet(), unreviewed(r, "rt"))
+        assertEquals(emptySet(), r.project.unreviewed) // rt is active
+    }
+
+    @Test
+    fun `staying on a frame for a second with playback stopped reviews it, a quick pass or playback does not`() = runTest {
+        val r = recreated(this)
+        val s = r.state
+        s.chooseFrame(10)
+        r.clock.millis += 999
+        assertEquals(false, s.reviewTick())
+        s.chooseFrame(20) // a quick pass restarts the wait
+        r.clock.millis += 2
+        s.chooseFrame(10)
+        r.clock.millis += 999
+        assertEquals(false, s.reviewTick())
+        assertEquals(setOf(10, 50), r.project.unreviewed)
+        // Scrubbing with the current frame moving counts as a pass too.
+        s.setCurrentFrame(50)
+        r.clock.millis += 500
+        s.setCurrentFrame(10)
+        r.clock.millis += 999
+        assertEquals(false, s.reviewTick())
+        // Playing over a frame never reviews it, however long it takes, and stopping restarts the wait.
+        s.setPlayback(PlaybackState.PLAYING)
+        r.clock.millis += 5_000
+        assertEquals(false, s.reviewTick())
+        s.setPlayback(PlaybackState.STOPPED)
+        r.clock.millis += 999
+        assertEquals(false, s.reviewTick())
+        r.clock.millis += 1
+        assertEquals(true, s.reviewTick())
+        assertEquals(setOf(50), r.project.unreviewed)
+        assertEquals(false, s.reviewTick()) // nothing more to mark on frame 10
+    }
+
+    @Test
+    fun `a frame that was current before an engine switch is not reviewed at once`() = runTest {
+        val r = twoEngines(this)
+        r.state.chooseFrame(10)
+        r.clock.millis += 10_000
+        r.state.switchEngine(adobe)
+        assertEquals(false, r.state.reviewTick())
+        r.clock.millis += 1_000
+        assertEquals(true, r.state.reviewTick())
+    }
+
+    @Test
+    fun `editing a frame reviews it and mark all reviewed clears the rest, with no undo step`() = runTest {
+        val r = recreated(this)
+        val steps = r.state.history.value!!.entries.size
+        r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(0.5)))
+        assertEquals(setOf(50), r.project.unreviewed)
+        assertEquals(steps + 1, r.state.history.value!!.entries.size)
+        assertEquals(true, r.state.markAllReviewed())
+        assertEquals(emptySet(), r.project.unreviewed)
+        assertEquals(false, r.state.markAllReviewed())
+        assertEquals(steps + 1, r.state.history.value!!.entries.size)
+        // Frames the user added on the active engine are never marked.
+        r.state.execute(EditCommand.AddKeyframe(exposure, 30, num(0.1)))
+        assertEquals(emptySet(), r.project.unreviewed)
+    }
+
+    @Test
+    fun `reviewing one engine leaves the other engine's marks alone`() = runTest {
+        val r = recreated(this)
+        r.state.execute(EditCommand.RecreateKeyframes(EngineRef("rt", "5.9"), newSpecs, oldSpecs))
+        assertEquals(setOf(10, 50), unreviewed(r, "rt"))
+        r.state.switchEngine(adobe)
+        assertEquals(setOf(10, 50), unreviewed(r, "adobe"))
+        r.state.markAllReviewed()
+        assertEquals(emptySet(), unreviewed(r, "adobe"))
+        assertEquals(setOf(10, 50), unreviewed(r, "rt"))
+        r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(0.5)))
+        assertEquals(setOf(10, 50), unreviewed(r, "rt"))
+    }
+
+    @Test
+    fun `marks follow a moved frame and go with a deleted one`() = runTest {
+        val r = recreated(this)
+        r.state.markReviewed(setOf(50))
+        // The frame is moved slider by slider; the mark follows once no slider is keyed on the old frame.
+        r.state.execute(EditCommand.MoveKeyframe("exposure", 10, 20))
+        assertEquals(setOf(10), r.project.unreviewed)
+        r.state.execute(EditCommand.MoveKeyframe("temperature", 10, 20))
+        r.state.execute(EditCommand.MoveKeyframe("tint", 10, 20))
+        assertEquals(setOf(20), r.project.unreviewed)
+        r.clock.millis += 5_000
+        for (id in listOf("exposure", "temperature", "tint")) r.state.execute(EditCommand.DeleteKeyframe(id, 20))
+        assertEquals(emptySet(), r.project.unreviewed)
+        assertEquals(emptySet(), unreviewed(r, "rt"))
+        assertEquals(listOf(50), keyframeFrames(r.project.keyframes))
+    }
+
+    @Test
+    fun `moving and deleting on the engine being edited carries the marks of the other one`() = runTest {
+        val r = twoEngines(this) // rt active, adobe marked at 10 and 50
+        r.state.execute(EditCommand.MoveKeyframe("exposure", 10, 20))
+        assertEquals(setOf(20, 50), unreviewed(r, "adobe"))
+        r.state.execute(EditCommand.DeleteKeyframe("exposure", 50))
+        assertEquals(setOf(20), unreviewed(r, "adobe"))
+        assertEquals(emptySet(), unreviewed(r, "rt"))
+    }
+
+    @Test
+    fun `a frame added by matching is marked in the engine that was not edited`() = runTest {
+        val r = twoEngines(this)
+        r.state.switchEngine(adobe)
+        r.state.markAllReviewed()
+        r.state.switchEngine(EngineRef("rt", "5.9"))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 30, num(2.0)))
+        assertEquals(setOf(30), unreviewed(r, "adobe"))
+        assertEquals(emptySet(), unreviewed(r, "rt"))
+        // Changing a value on rt reviews nothing on adobe and marks nothing there.
+        r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(2.5)))
+        assertEquals(setOf(30), unreviewed(r, "adobe"))
+    }
+
+    @Test
+    fun `undoing recreate removes the marks, redo brings them back, and reviewing survives other undos`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.clock.millis += 5_000
+        r.state.execute(recreate)
+        assertEquals(setOf(10), unreviewed(r, "adobe"))
+        r.state.undo()
+        assertEquals(emptySet(), unreviewed(r, "adobe"))
+        r.state.redo()
+        assertEquals(setOf(10), r.project.unreviewed)
+        // Review frame 10, add frame 30 on adobe (rt follows), then undo that edit: 10 stays reviewed.
+        r.state.markAllReviewed()
+        r.clock.millis += 5_000
+        r.state.execute(EditCommand.AddKeyframe(exposure, 30, num(1.0)))
+        r.state.undo()
+        assertEquals(emptySet(), r.project.unreviewed)
+        r.state.redo()
+        assertEquals(emptySet(), r.project.unreviewed)
+    }
+
+    @Test
+    fun `marks are saved and reloaded`() = runTest {
+        val r = recreated(this)
+        r.state.markReviewed(setOf(10))
+        val back = io.github.brianm998.keylapse.project.ProjectFile.decode(
+            io.github.brianm998.keylapse.project.ProjectFile.encode(r.project),
+        )
+        assertEquals(setOf(50), back.unreviewed)
+        assertEquals(emptySet(), back.unreviewedOf("rt"))
+        r.state.save()
+        assertEquals(setOf(50), r.saves.last().unreviewed)
+    }
 }
