@@ -445,7 +445,7 @@ class ExportController(
         writeRequest(requestFile(project), form)
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
-            lockedVersion = installed.version, format = format, export = settings,
+            lockedVersion = installed.version, format = format, export = settings, proxyFolder = work.proxies,
         )
 
         val failed = ArrayList<MissingFrame>()
