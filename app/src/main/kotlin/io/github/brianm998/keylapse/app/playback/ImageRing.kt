@@ -40,6 +40,9 @@ internal class ImageRing(private val limit: Long = 96L * 1024 * 1024) {
         return Picture(entry?.image, mark)
     }
 
+    /** The loaded picture of [slot], whatever file it came from; null when none is loaded. */
+    fun peek(slot: Int): ImageBitmap? = entries[slot]?.image
+
     fun request(window: Map<Int, PreviewStatus?>) {
         // Keep visible pictures, including stale ones, ahead of speculative reads.
         window.keys.reversed().forEach { if (order.remove(it)) order.add(it) }

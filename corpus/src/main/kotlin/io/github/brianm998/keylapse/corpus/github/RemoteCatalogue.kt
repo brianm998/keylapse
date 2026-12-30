@@ -34,20 +34,29 @@ object RemoteCatalogue {
 
     /** Reads packs.json and checks it against [sequence]: names are plain, and the packs cover frames 1..n once, in order. */
     fun decode(text: String, sequence: CorpusSequence): RemotePacks {
+        val packs = decodeLoose(text)
+        if (packs.sequenceId != sequence.id) throw GithubRefused("The catalogue's pack list belongs to another sequence.")
+        var next = 1
+        for (p in packs.packs) {
+            if (p.firstFrame != next || p.lastFrame < p.firstFrame) throw GithubRefused("The catalogue's pack list does not cover the frames in order.")
+            next = p.lastFrame + 1
+        }
+        if (next != sequence.frames.size + 1) throw GithubRefused("The catalogue's pack list does not cover every frame.")
+        return packs
+    }
+
+    /** Reads packs.json and checks the format and the names, without a manifest. Used to finish removing a sequence. */
+    fun decodeLoose(text: String): RemotePacks {
         val packs = try {
             json.decodeFromString(RemotePacks.serializer(), text)
         } catch (e: Exception) {
             throw GithubRefused("The catalogue's pack list is damaged.")
         }
         if (packs.formatVersion != 1) throw GithubRefused("The catalogue's pack list is from another format version (${packs.formatVersion}).")
-        if (packs.sequenceId != sequence.id) throw GithubRefused("The catalogue's pack list belongs to another sequence.")
-        var next = 1
+        if (!isSequenceId(packs.sequenceId)) throw GithubRefused("The catalogue's pack list has an invalid sequence ID.")
         for (p in packs.packs) {
             if (!NAME.matches(p.name) || !NAME.matches(p.release) || p.size <= 0) throw GithubRefused("The catalogue's pack list has an invalid entry.")
-            if (p.firstFrame != next || p.lastFrame < p.firstFrame) throw GithubRefused("The catalogue's pack list does not cover the frames in order.")
-            next = p.lastFrame + 1
         }
-        if (next != sequence.frames.size + 1) throw GithubRefused("The catalogue's pack list does not cover every frame.")
         return packs
     }
 }

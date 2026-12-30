@@ -27,6 +27,12 @@ private data class AssetDto(val id: Long, val name: String, val size: Long, val 
 private data class ContentDto(val sha: String, val content: String? = null, val encoding: String? = null)
 
 @Serializable
+private data class ListedDto(val name: String, val type: String? = null)
+
+@Serializable
+private data class DeleteDto(val message: String, val sha: String)
+
+@Serializable
 private data class PutDto(val message: String, val content: String, val sha: String? = null)
 
 @Serializable
@@ -173,6 +179,89 @@ class GithubCorpus(
             progress("Pack ${i + 1} of ${needed.size} is ready.")
         }
         return FetchResult(out, downloaded, reused)
+    }
+
+    /** The IDs the catalogue has a folder for, including unfinished or half-removed ones. Empty when there is no catalogue yet. */
+    fun remoteIds(): List<String> {
+        val r = client.request("GET", "$repoPath/contents/sequences", accept = setOf(404))
+        if (r.status == 404) return emptyList()
+        val listed = try {
+            json.decodeFromString<List<ListedDto>>(r.body)
+        } catch (e: Exception) {
+            throw GithubRefused("GitHub's answer could not be read.")
+        }
+        return listed.filter { it.type != "file" && RemoteCatalogue.isSequenceId(it.name) }.map { it.name }.sorted()
+    }
+
+    /** The manifest of [id] in the catalogue, or null when there is none (never finished, or being removed). */
+    fun remoteManifest(id: String): CorpusSequence? {
+        if (!RemoteCatalogue.isSequenceId(id)) throw GithubRefused("That is not a sequence ID.")
+        val bytes = getFile(RemoteCatalogue.sequencePath(id))?.second ?: return null
+        val sequence = try {
+            CorpusFile.decode(bytes.toString(Charsets.UTF_8))
+        } catch (e: CorpusFormatException) {
+            throw GithubRefused("The catalogue's manifest is not usable: ${e.message}")
+        }
+        if (sequence.id != id) throw GithubRefused("The catalogue's manifest belongs to another sequence.")
+        return sequence
+    }
+
+    /** Replaces the manifest (settings and cases) of a sequence that is already complete in the catalogue. */
+    fun updateManifest(sequence: CorpusSequence) {
+        if (getFile(RemoteCatalogue.sequencePath(sequence.id)) == null) throw notThere()
+        putFile(RemoteCatalogue.sequencePath(sequence.id), CorpusFile.encode(sequence))
+    }
+
+    /** Names of everything [deleteSequence] would delete: the two catalogue files and the packs listed in packs.json. */
+    fun removalList(id: String): List<String> {
+        if (!RemoteCatalogue.isSequenceId(id)) throw GithubRefused("That is not a sequence ID.")
+        val out = ArrayList<String>()
+        if (getFile(RemoteCatalogue.sequencePath(id)) != null) out += RemoteCatalogue.sequencePath(id)
+        val packs = readPacks(id)
+        if (packs != null) {
+            out += packs.packs.map { "pack ${it.name} (release ${it.release})" }
+            out += RemoteCatalogue.packsPath(id)
+        }
+        return out
+    }
+
+    /**
+     * Deletes a sequence from the repository: the manifest first (so it stops being listed), then the packs named in
+     * packs.json, then packs.json. Only those names are touched. Run again after an interruption: what is gone is skipped.
+     */
+    fun deleteSequence(id: String, progress: (String) -> Unit = {}) {
+        if (!RemoteCatalogue.isSequenceId(id)) throw GithubRefused("That is not a sequence ID.")
+        deleteFile(RemoteCatalogue.sequencePath(id))
+        val packs = readPacks(id)
+        if (packs != null) {
+            val byRelease = packs.packs.groupBy { it.release }
+            for ((tag, list) in byRelease) {
+                val release = client.request("GET", "$repoPath/releases/tags/$tag", accept = setOf(404))
+                if (release.status == 404) continue
+                val assets = listAssets(decode<ReleaseDto>(release.body).id)
+                for (pack in list) {
+                    for (a in assets.filter { it.name == pack.name }) {
+                        client.request("DELETE", "$repoPath/releases/assets/${a.id}", accept = setOf(404))
+                    }
+                    progress("Deleted pack ${pack.name}.")
+                }
+            }
+            deleteFile(RemoteCatalogue.packsPath(id))
+        }
+        progress("The catalogue no longer lists ${id.take(12)}.")
+    }
+
+    private fun readPacks(id: String): RemotePacks? {
+        val bytes = getFile(RemoteCatalogue.packsPath(id))?.second ?: return null
+        return RemoteCatalogue.decodeLoose(bytes.toString(Charsets.UTF_8)).also {
+            if (it.sequenceId != id) throw GithubRefused("The catalogue's pack list belongs to another sequence.")
+        }
+    }
+
+    private fun deleteFile(path: String) {
+        val current = getFile(path) ?: return
+        val body = json.encodeToString(DeleteDto.serializer(), DeleteDto("Corpus catalogue: remove $path", current.first))
+        client.request("DELETE", "$repoPath/contents/$path", body, accept = setOf(404))
     }
 
     private fun shortTag(tag: String) = tag.takeLast(8)

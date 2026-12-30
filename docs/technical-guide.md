@@ -255,7 +255,7 @@ exiftool -b -JpgFromRaw out/r00.dng > r00.jpg
 
 ### Raw proxies [TESTED, one camera]
 
-A **proxy** is a small raw file (DNG) made once from the original raw, 4x or 8x smaller on each side. Later previews can be rendered from it; finals never are. This section is what item 2 of the raw proxies plan builds and stores. Nothing renders from proxies yet.
+A **proxy** is a small raw file (DNG) made once from the original raw, 4x or 8x smaller on each side. Later previews can be rendered from it; finals never are. Item 2 of the raw proxies plan builds and stores them; item 3 renders previews from them. The code path exists and is tested, but stays off in the app until the accuracy check (item 4) switches it on.
 
 Evidence **[TESTED: Adobe DNG Converter 19.1, RawTherapee 5.13, Apple M5 Ultra, macOS 27.2, 24-megapixel Sony ILCE-9 compressed ARW, 2026-12-29; the Mac was busy with other work]**:
 
@@ -265,6 +265,28 @@ Evidence **[TESTED: Adobe DNG Converter 19.1, RawTherapee 5.13, Apple M5 Ultra, 
 - Adobe's `-lossy -side N` DNGs do **not** work: RawTherapee refuses them (JPEG XL), and when they are made uncompressed it opens them with badly wrong colours (linear RGB).
 - `NewRawImageDigest` (tag 51111) **must be removed**. If it stays, DNG Converter still writes a correct-looking DNG but prints `Failed to convert`, which the engine rightly rejects. Without it there were no errors. Keylapse removes tags 50972 and 51111 from the first directory.
 - Other cameras are **[UNTESTED]**. So are cameras whose DNG carries opcode lists (gain maps, bad-pixel lists): the code leaves them as they are, though their coordinates would no longer fit the smaller image **[DESIGN]**.
+
+Engine time for 1920 px previews **[TESTED: same versions and machine, 48 frames]**:
+
+| | Full raw | 4x proxy | 8x proxy |
+|---|---|---|---|
+| Adobe, 48 frames, one process | 9.4 to 9.9 s | 1.0 to 1.2 s | 0.6 to 0.7 s |
+| RawTherapee, 48 frames, 12 processes of 4 | 5.2 to 8.7 s | 1.2 to 1.7 s | 0.8 to 1.2 s |
+| Adobe, one frame | 1.17 s | 0.56 s | 0.58 s |
+| RawTherapee, one frame | 0.66 s | 0.25 s | 0.24 s |
+
+Two findings **[TESTED: same]**:
+
+- An XMP sidecar beside a proxy (`frame.dng` with `frame.xmp`) **is** used by DNG Converter and wins over embedded settings, so the engine's normal staging works for DNGs. The same holds for RawTherapee with `frame.dng.pp3`.
+- From an 8x proxy the converter writes **no `JpgFromRaw`**; the picture is in `PreviewImage` (752 x 498). From a 4x proxy `JpgFromRaw` is there (1504 x 998).
+
+Rendering from proxies **[DESIGN]**:
+
+- `PreviewQueue` makes the choice, not the engines. An optional `PreviewInputProvider` says, for a job and a wanted `PreviewDetail` (full, 4x, 8x), which input to use and opens the file (held in use in `ProxyStore` until the render ends). The queue renders a copy of the job whose `source` is that file and `fromProxy` is true. Without a provider the queue works as before.
+- `PreviewKey` still reads path, size and time from the original and adds the input (factor and proxy format version). The line is written only for proxies, so the key and cached previews of full raws are unchanged, and a picture from a proxy never answers a request for a full one.
+- One engine call never mixes full raws and proxies, or two factors (RawTherapee rejects different output sizes within one call). A missing proxy means the original is used. If a render from a proxy fails, that frame is rendered once from the original and its proxy is not used again in the session.
+- `DngConverter` asks ExifTool for `PreviewImage` when `JpgFromRaw` is absent, only for preview output and only for a frame marked `fromProxy`. A full raw without `JpgFromRaw` still fails, because its `PreviewImage` is a 1024 px picture. The 8-bit final route never uses `PreviewImage`.
+- `FinalRender` takes original sources only: it refuses a job marked `fromProxy` and, when given the proxies folder, any source inside it, in every format.
 
 Format **[DESIGN]**, in `render/.../proxy`:
 
@@ -328,7 +350,7 @@ Formats **[UNTESTED]** (the real Photoshop has not been run for them; they are c
 
 ### DNG source files and licence
 
-Photoshop follows settings embedded in a DNG **[TESTED]**. Whether DNG Converter rebuilds the preview after embedded XMP changes, and whether a sidecar beside a DNG is used, are **[UNTESTED]**. Likely approach: copy the DNG, embed XMP with ExifTool, then render.
+Photoshop follows settings embedded in a DNG **[TESTED]**. A sidecar beside a DNG (`frame.dng` with `frame.xmp`) **is** used by DNG Converter and wins over embedded settings **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, proxy DNGs made from a Sony ILCE-9 ARW, 2026-12-29]**, so the engine's staging needs no embedding for DNGs. Whether it rebuilds the preview after settings embedded in the DNG itself is not needed for that and stays **[UNTESTED]**.
 
 The DNG Converter licence has been read and summarised in [docs/legal/dng-converter.md](legal/dng-converter.md) (`LEGAL-1`). The owner decided **allow** on 2026-12-28. Keylapse never bundles it: the user installs it, we link to Adobe's download page, and we never imply endorsement.
 

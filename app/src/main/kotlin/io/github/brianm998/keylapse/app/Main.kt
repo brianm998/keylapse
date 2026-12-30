@@ -28,6 +28,7 @@ import io.github.brianm998.keylapse.app.ui.settings.SettingsWindowContent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyShortcut
 import io.github.brianm998.keylapse.app.ui.firstrun.*
+import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.launch
 import java.awt.Dimension
@@ -88,7 +89,9 @@ fun ApplicationScope.KeylapseWindow() {
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
     val commands = remember {
-        shortcuts(meta, app) { layout = layout.toggle(it) }
+        shortcuts(meta, app, nextEngine = {
+            nextSetUpEngine(app.sequence.value?.project)?.let { id -> EngineKind.parse(id)?.let { engines.chooseInBackground(it) } }
+        }) { layout = layout.toggle(it) }
     }
     var normal by remember {
         val width = state.size.width.value.toInt()

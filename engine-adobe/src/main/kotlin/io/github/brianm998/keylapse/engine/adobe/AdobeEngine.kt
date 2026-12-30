@@ -146,7 +146,7 @@ class AdobeEngine(
                         try {
                             platform.cloner.clone(job.source.toAbsolutePath(), raw)
                             xmp.write(raw.fileName.toString(), scratch, toXmp(job.settings))
-                            frames += DngFrame(position, raw)
+                            frames += DngFrame(position, raw, job.fromProxy)
                         } catch (e: IOException) {
                             staged[position] = FrameResult.Failed(job.index, e.toString(), true)
                         } catch (e: IllegalArgumentException) {
