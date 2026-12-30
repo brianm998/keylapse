@@ -28,9 +28,9 @@ import kotlin.test.*
 class PlaybackTest {
     private fun project(dir: Path, count: Int) = Project(
         dir.toString(), (1..count).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", "1.0"),
-        base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25))),
-        deflicker = DeflickerLayer(mapOf(1 to 1.0)), preview = PreviewSettings(64, 48),
-    )
+        preview = PreviewSettings(64, 48),
+    ).withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.25))))
+        .withDeflicker(DeflickerLayer(mapOf(1 to 1.0)), null)
 
     @Test
     fun clockSkipsLateAndMissingFramesWithoutMovingSelection() = runBlocking {

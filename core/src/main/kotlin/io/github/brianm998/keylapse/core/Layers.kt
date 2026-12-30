@@ -8,6 +8,9 @@ class BaseLayer(values: Map<String, SettingValue> = emptyMap()) {
     val values: Map<String, SettingValue> = values.toMap()
 
     fun valueOf(control: ControlKey): SettingValue = values[control.id] ?: control.default
+
+    override fun equals(other: Any?) = other is BaseLayer && values == other.values
+    override fun hashCode() = values.hashCode()
 }
 
 /** The user's keyframes, one list per control id. */
@@ -19,6 +22,9 @@ class KeyframeLayer(keyframes: List<Keyframes> = emptyList()) {
         require(ids.size == ids.toSet().size) { "two keyframe lists for one control" }
         byControl = keyframes.associateBy { it.control.id }
     }
+
+    override fun equals(other: Any?) = other is KeyframeLayer && byControl == other.byControl
+    override fun hashCode() = byControl.hashCode()
 }
 
 /** Exposure offset from the holy grail correction. Always zero for now. */
@@ -38,6 +44,9 @@ class DeflickerLayer(offsets: Map<Int, Double> = emptyMap()) {
     }
 
     fun exposureOffset(frame: Int): Double = offsets[frame] ?: 0.0
+
+    override fun equals(other: Any?) = other is DeflickerLayer && offsets == other.offsets
+    override fun hashCode() = offsets.hashCode()
 }
 
 /** The four settings layers. They are only combined by [resolveFrame]. */

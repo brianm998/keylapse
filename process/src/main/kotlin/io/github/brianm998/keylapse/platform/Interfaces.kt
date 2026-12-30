@@ -30,6 +30,10 @@ interface AppDirs {
 
     /** Data that can be rebuilt, such as previews. */
     val cacheDir: Path
+
+    /** User-edited configuration shared with the command line tools: `~/.config/keylapse` on every system. */
+    val configDir: Path
+        get() = Path.of(System.getProperty("user.home"), ".config", "keylapse")
 }
 
 interface DiskSpace {

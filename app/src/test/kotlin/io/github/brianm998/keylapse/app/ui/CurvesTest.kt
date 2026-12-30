@@ -36,9 +36,9 @@ class CurvesTest {
 
     private fun project(count: Int, vararg keys: Pair<Int, Double>) = Project(
         "/photos/seq", (1..count).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1"),
-        keyframesByEngine = mapOf("fake" to KeyframeLayer(
+        engines = mapOf("fake" to io.github.brianm998.keylapse.project.EngineRecord(keyframes = KeyframeLayer(
             listOf(Keyframes(wb, keys.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })),
-        )),
+        ))),
     )
 
     @Test

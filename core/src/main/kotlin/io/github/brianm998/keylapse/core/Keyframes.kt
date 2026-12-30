@@ -32,4 +32,7 @@ class Keyframes(val control: ControlKey, keyframes: List<Keyframe>) {
             }
         }
     }
+
+    override fun equals(other: Any?) = other is Keyframes && control == other.control && frames == other.frames
+    override fun hashCode() = 31 * control.hashCode() + frames.hashCode()
 }

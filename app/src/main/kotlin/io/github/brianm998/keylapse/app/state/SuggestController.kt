@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.app.state
 import io.github.brianm998.keylapse.app.thumbs.previewJobs
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.suggest.KeyframePlanner
 import io.github.brianm998.keylapse.core.suggest.FrameSignature
@@ -288,7 +289,7 @@ class SuggestController(
             if ((engine.detect() as? Detection.Installed)?.version != version) {
                 return Prepared(emptyList(), null, "The installed engine is not the version this project uses ($version). The keyframes are suggested by length alone, so they will not follow changes in brightness or colour.")
             }
-            val base = project.copy(keyframesByEngine = emptyMap(), deflicker = DeflickerLayer())
+            val base = project.withDeflicker(DeflickerLayer(), project.analysis).withKeyframes(KeyframeLayer())
             Prepared(base.previewJobs(engine.controls(version)), SuggestRun(engine, version, cache), null)
         } catch (e: CancellationException) {
             throw e

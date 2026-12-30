@@ -42,8 +42,8 @@ private fun newProject(): Project = Project(
     sourceFolder = "src",
     frames = (1..100).map { FrameRecord("f$it.raw", 1, 1) },
     engine = EngineRef("rt", "5.9"),
-    deflicker = DeflickerLayer(mapOf(3 to 0.25)),
-)
+
+).withDeflicker(DeflickerLayer(mapOf(3 to 0.25)), null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppStateTest {
@@ -218,9 +218,12 @@ class AppStateTest {
         r.state.execute(EditCommand.ChangeKeyframe("exposure", 3, num(2.0)))
         r.state.execute(EditCommand.MoveKeyframe("exposure", 3, 4))
         r.state.execute(EditCommand.ChangeBaseValue(exposure, num(1.0)))
+        assertSame(deflicker, r.project.deflicker)
         r.state.execute(EditCommand.ChangeEngine(EngineRef("adobe", "1")))
         r.state.execute(EditCommand.DeleteKeyframe("exposure", 4)) // rejected: new engine has none
-        assertSame(deflicker, r.project.deflicker)
+        // The new engine has no deflicker result; the old engine's stays with it.
+        assertEquals(emptyMap(), r.project.deflicker.offsets)
+        assertSame(deflicker, r.project.recordOf("rt").deflicker)
     }
 
     @Test

@@ -30,14 +30,14 @@ sealed interface EditCommand {
 
     data class ApplyDeflicker(val layer: DeflickerLayer, val analysis: DeflickerAnalysis) : EditCommand {
         override val name = "Run deflicker"
-        override fun apply(project: Project) = project.copy(deflicker = layer, analysis = analysis)
+        override fun apply(project: Project) = project.withDeflicker(layer, analysis)
     }
 
     data object ClearDeflicker : EditCommand {
         override val name = "Clear deflicker"
         override fun apply(project: Project) =
             if (project.analysis == null && project.deflicker.offsets.isEmpty()) project
-            else project.copy(deflicker = DeflickerLayer(), analysis = null)
+            else project.withDeflicker(DeflickerLayer(), null)
     }
 
     data class AddKeyframe(val control: ControlKey, val frame: Int, val value: SettingValue) : EditCommand {
@@ -93,10 +93,8 @@ sealed interface EditCommand {
             if (control.kind == InterpolationKind.MIRED) {
                 require((value as SettingValue.Numeric).value > 0.0) { "temperature must be positive" }
             }
-            return project.copy(
-                base = BaseLayer(project.base.values + (control.id to value)),
-                analysis = project.analysis?.copy(state = DeflickerState.STALE),
-            )
+            return project.withBase(BaseLayer(project.base.values + (control.id to value)))
+                .withAnalysis(project.analysis?.copy(state = DeflickerState.STALE))
         }
     }
 

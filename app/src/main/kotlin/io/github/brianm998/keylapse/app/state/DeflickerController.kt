@@ -57,7 +57,7 @@ internal class DeflickerController(private val app: AppState, private val scope:
                 val (engine, cache) = open(project)
                 val version = project.engine.version
                 check((engine.detect() as? Detection.Installed)?.version == version) { "Check the project's engine version." }
-                val baseline = project.copy(deflicker = DeflickerLayer()).previewJobs(engine.controls(version))
+                val baseline = project.withDeflicker(DeflickerLayer(), project.analysis).previewJobs(engine.controls(version))
                 DeflickerRun(engine, version, cache).events(baseline, project.deflicker, options).collect { event ->
                     synchronized(lock) {
                         ensureActive()
