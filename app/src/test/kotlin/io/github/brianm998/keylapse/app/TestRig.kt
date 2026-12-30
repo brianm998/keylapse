@@ -117,6 +117,8 @@ class TestRig(
     var onEngine: (FakeEngine) -> Unit = {},
     /** Called with the jobs of every batch of finals. */
     var onJobs: (List<FrameJob>) -> Unit = {},
+    /** Called with the engine id and the jobs of every batch of finals. */
+    var onJobsBy: (String, List<FrameJob>) -> Unit = { _, _ -> },
     /** Called before every batch of previews is rendered; a test can hold the render here. */
     var onPreviews: suspend (List<FrameJob>) -> Unit = {},
     /** Gives the engine an approximation of exposure and white balance, but none of tint. */
@@ -164,6 +166,7 @@ class TestRig(
 
                 override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                     onJobs(jobs)
+                    onJobsBy(option.engine.id, jobs)
                     onFinals(format)
                     return inner.renderFinals(jobs, format)
                 }
