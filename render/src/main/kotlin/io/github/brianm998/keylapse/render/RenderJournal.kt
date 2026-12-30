@@ -172,6 +172,25 @@ data class RenderJournal(
 
         private fun line(vararg fields: String) = fields.joinToString("\t") { URLEncoder.encode(it, StandardCharsets.UTF_8) }
 
+        /** The directory of the old scheme, which depended on the source folder alone. */
+        fun legacyRunDirectory(segments: Path, source: Path): Path =
+            segments.resolve("final-" + sha256(source.toString().toByteArray()).take(16))
+
+        /**
+         * Where the finished chunks of an export of [source] with [engine] are kept. Each engine has its own, so a stopped export
+         * of one engine survives an export with the other. Work the old scheme left (its journal names [engine] and holds finished
+         * chunks) is still used by that engine; for any other engine it is left alone, never deleted or mixed.
+         */
+        fun runDirectory(segments: Path, source: Path, engine: String): Path {
+            val current = segments.resolve("final-" + sha256((source.toString() + "\n" + engine).toByteArray()).take(16))
+            val legacy = legacyRunDirectory(segments, source)
+            return if (legacyEngine(legacy) == engine && read(current) is Read.Absent) legacy else current
+        }
+
+        /** The engine named by a stopped export in an old-scheme directory; null when it holds no finished chunk. */
+        fun legacyEngine(legacy: Path): String? =
+            (read(legacy) as? Read.Found)?.journal?.takeIf { it.chunks.isNotEmpty() }?.fingerprint?.engine
+
         fun sha256(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
         fun sha256(file: Path): String {
