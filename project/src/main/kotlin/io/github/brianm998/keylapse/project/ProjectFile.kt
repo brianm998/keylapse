@@ -56,6 +56,12 @@ data class Project(
     val engines: Map<String, EngineRecord> = emptyMap(),
     val preview: PreviewSettings = PreviewSettings(),
     val export: ExportSettings = ExportSettings(),
+    /**
+     * The photo format last chosen in the Export dialog, as the name of a photo format (TIFF16, TIFF8 or JPEG);
+     * null when none was chosen yet, which means the engine's default. It is a remembered choice, not an edit:
+     * it is never part of the undo history.
+     */
+    val exportPhotoFormat: String? = null,
 ) {
     private val activeRecord: EngineRecord get() = engines[engine.id] ?: EngineRecord()
 
@@ -161,7 +167,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 5
+    const val CURRENT_VERSION = 6
 
     internal val json = Json {
         prettyPrint = true
@@ -280,6 +286,8 @@ internal data class ProjectDto(
     val engines: Map<String, EngineRecordDto>,
     val preview: PreviewDto,
     val export: ExportDto,
+    /** Absent in files before version 6. */
+    val exportPhotoFormat: String? = null,
 )
 
 private fun SettingValue.toDto() = when (this) {
@@ -326,6 +334,7 @@ internal fun Project.toDto() = ProjectDto(
     },
     preview = PreviewDto(preview.width, preview.height, preview.jpegQuality),
     export = ExportDto(export.fps, export.codec, export.bitDepth),
+    exportPhotoFormat = exportPhotoFormat,
 )
 
 internal fun ProjectDto.toProject(): Project {
@@ -350,5 +359,6 @@ internal fun ProjectDto.toProject(): Project {
         },
         preview = PreviewSettings(preview.width, preview.height, preview.jpegQuality),
         export = ExportSettings(export.fps, export.codec, export.bitDepth),
+        exportPhotoFormat = exportPhotoFormat,
     )
 }

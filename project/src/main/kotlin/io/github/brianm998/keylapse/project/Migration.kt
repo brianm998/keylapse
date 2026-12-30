@@ -16,6 +16,8 @@ object Migration {
         // New analysis fields have defaults. Existing rectangles remain in engine pixels.
         3 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(4))) },
         4 to ::v4ToV5,
+        // Version 6 adds the remembered export photo format, which is optional: older files simply have none.
+        5 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(6))) },
     )
 
     /**
