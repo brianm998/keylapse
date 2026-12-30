@@ -12,7 +12,14 @@ import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.FrameRecord
 import io.github.brianm998.keylapse.project.Project
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -21,6 +28,9 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,6 +72,55 @@ class AppStateTest {
         assertEquals(99, app.currentFrame.value)
         app.selectFrame(110, extend = true, toggle = true)
         assertEquals(setOf(6, 8, 99, 100), app.selection.value.frames)
+    }
+
+    /**
+     * Waking a collector calls its dispatcher, and Compose's test dispatcher takes a lock of its own there, which it
+     * also holds while the review timer calls [AppState.reviewTick]. Each case forces that interleaving: one thread
+     * holds the other lock and ticks only once the change has woken a collector, which wants the same lock.
+     */
+    @Test
+    fun `no change wakes a collector while the state is locked`() {
+        fun deadlocks(watched: (AppState) -> Flow<*>, change: (AppState) -> Unit, before: (AppState) -> Unit = {}): Boolean {
+            val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+            val app = AppState(scope, autosaveDelayMillis = 60_000, saveFile = { _, _ -> })
+            app.open(file, newProject())
+            before(app)
+            val other = Any()
+            val otherHeld = CountDownLatch(1)
+            val woken = CountDownLatch(1)
+            scope.launch { watched(app).drop(1).collect { woken.countDown(); synchronized(other) {} } }
+            val timer = thread(isDaemon = true) {
+                synchronized(other) {
+                    otherHeld.countDown()
+                    woken.await(5, TimeUnit.SECONDS)
+                    app.reviewTick()
+                }
+            }
+            val changer = thread(isDaemon = true) { otherHeld.await(); change(app) }
+            changer.join(5_000)
+            timer.join(5_000)
+            val stuck = changer.isAlive || timer.isAlive
+            if (!stuck) {
+                assertEquals(0, woken.count, "the change did not reach the collector")
+                scope.cancel()
+            }
+            return stuck
+        }
+
+        val edit: (AppState) -> Unit = { it.execute(EditCommand.AddKeyframe(exposure, 5, num(1.0))) }
+        val cases = mapOf(
+            "sequence" to { deadlocks({ it.sequence }, edit) },
+            "history" to { deadlocks({ it.history }, edit) },
+            "save status" to { deadlocks({ it.saveStatus }, edit) },
+            "current frame" to { deadlocks({ it.currentFrame }, { it.chooseFrame(2) }) },
+            "selection" to { deadlocks({ it.selection }, { it.setSelection(setOf(2, 3)) }) },
+            "playback" to { deadlocks({ it.playback }, { it.setPlayback(PlaybackState.PLAYING) }) },
+            "frame filter" to { deadlocks({ it.frameFilter }, { it.setFrameFilter(FrameFilter.KEYFRAMES) }) },
+            "boost" to { deadlocks({ it.boost }, { it.closeSequence() }, before = { it.setBoost(true) }) },
+            "deflicker controls" to { deadlocks({ it.deflicker.controls }, { it.deflicker.window(7) }) },
+        )
+        assertEquals(emptyList(), cases.filterValues { it() }.keys.toList(), "changes that deadlocked")
     }
 
     private class Rig(val scope: TestScope) {

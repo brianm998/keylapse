@@ -11,7 +11,11 @@ import io.github.brianm998.keylapse.render.deflicker.decodePreview
 import io.github.brianm998.keylapse.render.preview.BatchPolicy
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
+import io.github.brianm998.keylapse.render.preview.PreviewDetail
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import io.github.brianm998.keylapse.render.preview.ProxyRunFailed
+import io.github.brianm998.keylapse.render.preview.RunInputs
+import io.github.brianm998.keylapse.render.preview.RunProxies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -55,7 +59,13 @@ class SuggestRun(
     private val cache: PreviewCache,
     private val edge: Int = 640,
     private val maxParallel: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 12),
+    /** Measure from proxies when every frame can have one; null (the command line) always uses full raws. */
+    private val proxies: RunProxies? = null,
 ) {
+    /** The detail every signature in [measured] came from, once chosen; null is full raws. It never changes except to full. */
+    private var detail: PreviewDetail? = null
+    private var decided = false
+
     private val measured = HashMap<Int, FrameSignature>()
     private val failed = HashMap<Int, String>()
 
@@ -69,13 +79,39 @@ class SuggestRun(
         /** Camera exposure (EV at ISO 100) per job, NaN where unknown; null when there is no metadata. */
         exposure: DoubleArray? = null,
         progress: suspend (SuggestProgress) -> Unit = {},
-    ): SuggestResult = withContext(Dispatchers.IO) {
+    ): SuggestResult {
         require(jobs.isNotEmpty() && jobs.zipWithNext().all { (a, b) -> b.index == a.index + 1 }) { "jobs must be consecutive" }
+        // One run, one kind of source: the first run decides, and a proxy that fails sends everything to full raws.
+        if (!decided) {
+            detail = proxies?.prepare(jobs, edge)
+            decided = true
+        }
+        val chosen = detail
+        if (proxies != null && chosen != null) {
+            try {
+                return attempt(jobs, options, exposure, progress, RunInputs(proxies.provider, chosen))
+            } catch (_: ProxyRunFailed) {
+                detail = null
+                measured.clear()
+                failed.clear()
+            }
+        }
+        return attempt(jobs, options, exposure, progress, null)
+    }
+
+    private suspend fun attempt(
+        jobs: List<FrameJob>,
+        options: SuggestOptions,
+        exposure: DoubleArray?,
+        progress: suspend (SuggestProgress) -> Unit,
+        source: RunInputs?,
+    ): SuggestResult = withContext(Dispatchers.IO) {
         val offset = jobs.first().index
         val count = jobs.size
         val scopeJob = currentCoroutineContext().job
         val queue = PreviewQueue(
             this, engine, version, cache, edge, maxParallel, BatchPolicy(userBatch = 4),
+            inputs = source, detail = source?.detail ?: PreviewDetail.FULL, fallbackToOriginal = source == null,
         )
         var rendered = 0
         try {
@@ -87,10 +123,12 @@ class SuggestRun(
                     queue.setViewport(null, batch.toSet())
                     try {
                         queue.setFrames(batch.map { jobs[it] })
+                        source?.check()
                         rendered += batch.size
                         val statuses = queue.statuses.first { all ->
                             all.values.all { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
                         }
+                        source?.check()
                         for (pos in batch) {
                             currentCoroutineContext().ensureActive()
                             when (val status = statuses[jobs[pos].index]) {
@@ -98,9 +136,12 @@ class SuggestRun(
                                     val p = decodePreview(status.file, edge)
                                     measured[pos] = FrameSignature.measure(p.samples, p.width, p.height)
                                 } catch (e: IOException) {
+                                    if (source != null) throw ProxyRunFailed("cannot read preview from a proxy: " + e.message)
                                     failed[pos] = "cannot read preview: " + e.message
                                 }
-                                is PreviewStatus.Failed -> failed[pos] = status.reason
+                                is PreviewStatus.Failed ->
+                                    if (source != null) throw ProxyRunFailed("render from a proxy failed: " + status.reason)
+                                    else failed[pos] = status.reason
                                 else -> error("unfinished preview")
                             }
                         }

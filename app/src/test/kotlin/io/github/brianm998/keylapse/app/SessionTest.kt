@@ -319,6 +319,8 @@ class SessionTest {
         assertEquals("rawtherapee", r.app.sequence.value!!.project.engine.id)
         r.engines.choose(EngineKind.ADOBE)
         assertEquals("adobe", r.app.sequence.value!!.project.engine.id)
+        // The switch also starts a refresh of its own; when that one is newer, choose returns before the status is in.
+        r.assertFollows()
         assertEquals(BitDepth.EightBit, r.engines.status.value.bitDepth)
         // Nothing to re-create, so it is a plain switch: saved, but not a history step.
         assertEquals(listOf("Open"), r.app.history.value!!.labels)
