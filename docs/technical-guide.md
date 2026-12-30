@@ -102,6 +102,19 @@ Package `corpus/github`. Uploads a sequence to a private repository and download
 - **Token**: only in the `Authorization` header to the configured API and upload origins. Redirects are followed by hand (at most 5); the file storage a download is redirected to gets no token. Error text is fixed wording: no header, body or token. Nothing is logged. Messages are distinct for an expired token (401), missing rights or an invisible repository (403, 404), a rate limit (429, or 403 with rate-limit headers) and a public repository.
 - Tests: `FakeGithub` (loopback API plus a second port for file storage, scripted cuts, 401, 403, 429, 500), `UploadResumeTest`, `FetchCaseTest`, `GithubClientTest`, `TokenLeakTest`, `PackFormatTest`, `PackPlannerTest`, `GithubConfigTest`.
 
+### Corpus runner [DESIGN]
+
+`keylapse corpus run [CASE...] [--engine rawtherapee|adobe] [--size small|medium|long] [--video] [--photoshop] [--junit FILE] [--out-dir DIR]` and the Gradle task `:cli:corpusTest` (outside `check`; narrow it with `-Pkeylapse.corpus.size`, `.engine` and `.cases`) run the same code: `corpus/run` (`CorpusRunner`, `OutputChecker`, `JUnitReport`) with the CLI's `RenderRunnerCaseRenderer`, which calls the real `RenderRunner` (the code behind `keylapse render`). Tested only with the fake engine and generated files **[TESTED: fake engine, generated files, JDK 21, 2026-12-30]**; a run with the real engines and the real corpus is **[UNTESTED]**.
+
+- **Which runs**: every active case of a complete local sequence, with every engine that has settings for it and is installed here. A missing engine gives a skipped result with its reason. With none left the case is skipped with a `WARNING` line and a `[no engine]` result, never a pass. No corpus on this computer: one skipped result, exit code 0.
+- **Settings**: the whole sequence's keyframes (and a base value no keyframe overrides, as a constant at the first and last frame) are passed to the render path by control name. Recorded deflicker offsets are not applied (the render path measures deflicker itself); the result notes it.
+- **Output**: the photos go to a new folder under a temporary output folder, and with `--video` a `.mov` too. Each frame's image must exist (found by its frame number), open (`OutputProbe`), have the sequence's size and have the right bit depth: 16-bit, or 8-bit only on the explicit 8-bit route or when the engine offers nothing else. The number of images must equal the case's frame count. A video is probed with ffprobe, counting frames, and must match frame count, size, pixel format and colour tags (`ProbeParser.mismatches`). The exit code of the render is one more problem, never the only check.
+- **Adobe**: runs use DNG Converter's 8-bit route (labelled "8-bit final"). `corpusWiring` hides Photoshop from the engine choice unless `--photoshop` is given, so neither the availability check nor the render can start it. `--photoshop` is refused when the environment has `CI` or a name starting with `MASON`.
+- **Version**: an installed engine version that differs from the recorded one is run and noted in the result (`system-out`).
+- **Disk and cleanup**: free space is checked first (frames x size x bytes per pixel, doubled with a video, plus 256 MB); too little skips the case. A pass deletes its output; a failure keeps `render.log`, `problems.txt` and the first image. The corpus is only read, and an output folder inside the corpus folder is refused.
+- **JUnit XML**: one `testcase` per case and engine, `classname` the sequence label, `name` such as `case 1-6 [rawtherapee]`, with a time. Messages are the runner's own wording: no paths, no photo names, no metadata.
+- Tests: `CorpusRunnerTest` (pass, missing image, wrong size, 8-bit where 16 was expected, missing engine, no engine, video checks, XML, corpus unchanged) and `CorpusRunCommandTest` (the real render path with a fake engine, Photoshop never used without the flag).
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:
@@ -297,6 +310,10 @@ Format **[DESIGN]**, in `render/.../proxy`:
 - `ProxyBuilder` clones raws into `proxies/scratch` (as the engines do), runs the converter in chunks of at most 12 frames (4 while the current or a visible frame is waiting) through `ProcessRunner` with a stall timeout, reads its `Failed to convert` lines (the exit code is never believed), retries frames it never reported on once each alone, makes the 4x and 8x proxies, reopens and checks each, and deletes the large DNG at once, so scratch holds one chunk (about 64 MB per frame is reserved).
 - Order: the current frame, the visible frames, then the rest by distance from the current frame. One converter process at a time. Playback, an export and a user render (a picture the user needs now or soon) each pause the work and end a converter run in progress; the frames in it are tried again afterwards.
 - Without DNG Converter, on Linux, with an unsupported mosaic, or with too little free disk space, nothing is built and `ProxyBuilder.status` keeps one short reason, which the app writes to its log. A frame that failed is not tried again until its source or the converter changes. Previews then work exactly as without proxies.
+
+### Proxies in Deflicker and Suggest Keyframes [DESIGN, comparison UNTESTED]
+
+`DeflickerRun` and `SuggestRun` take an optional `RunProxies` (`render/.../preview/RunProxies.kt`). One run uses one kind of source: `prepare` builds missing proxies and returns the detail for the whole run (8x, or 4x when 8x is under the preview edge) or null for full raws; a frame served from the full raw, a lost proxy or a failed proxy render ends the attempt and the run starts again on full raws. The queue's frame-by-frame fallback is off in these runs. The app does not pass a provider yet and the command line never does: see docs/results/proxies.md for why.
 
 ### Proxy accuracy check [DESIGN, UNTESTED on real files]
 

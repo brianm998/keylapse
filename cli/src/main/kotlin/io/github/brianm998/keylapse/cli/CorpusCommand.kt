@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
@@ -17,13 +18,20 @@ import io.github.brianm998.keylapse.corpus.RemovalPlan
 import io.github.brianm998.keylapse.corpus.SequenceRow
 import io.github.brianm998.keylapse.corpus.SideRemoval
 import io.github.brianm998.keylapse.corpus.Stored
+import io.github.brianm998.keylapse.core.corpus.SizeClass
+import io.github.brianm998.keylapse.corpus.run.CaseSelector
+import io.github.brianm998.keylapse.corpus.run.CorpusRunner
+import io.github.brianm998.keylapse.corpus.run.JUnitReport
+import io.github.brianm998.keylapse.corpus.run.RunOptions
 import io.github.brianm998.keylapse.corpus.github.GithubClient
 import io.github.brianm998.keylapse.corpus.github.GithubConfig
 import io.github.brianm998.keylapse.corpus.github.GithubCorpus
 import io.github.brianm998.keylapse.corpus.github.GithubInterrupted
 import io.github.brianm998.keylapse.corpus.github.GithubRefused
 import io.github.brianm998.keylapse.platform.Platform
+import io.github.brianm998.keylapse.platform.DiskSpace
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** The corpus folder, the store in it and GitHub when it is set up. [githubProblem] says why [remote] is null. */
@@ -36,6 +44,13 @@ class CorpusWiring(
     val hasTerminal: () -> Boolean = { System.console() != null },
     /** Asks the question and returns the answer line, or null at the end of input. */
     val ask: (String) -> String? = { q -> print(q); System.out.flush(); readlnOrNull() },
+    /** The engines and the video probe for `corpus run`. The flag says whether Photoshop may be used. */
+    val renderSide: (photoshop: Boolean) -> CorpusRenderSide = ::realCorpusRenderSide,
+    /** True in CI or a MASON run: `--photoshop` is refused there, because Photoshop appears on screen. */
+    val automated: () -> Boolean = { isAutomatedRun() },
+    /** A new folder for the outputs of a run. */
+    val tempDir: () -> Path = { Files.createTempDirectory("keylapse-corpus-run-") },
+    val disk: () -> DiskSpace = { Platform.current().diskSpace },
 )
 
 /** Folder: `--folder`, else the line in `~/.config/keylapse/corpus-folder`, else `test-corpus` in the data folder. GitHub: see [GithubConfig]. */
@@ -53,7 +68,7 @@ fun realCorpusSetup(folder: String?): CorpusSetup {
     }
 }
 
-/** `keylapse corpus ...`: list, add-case, activate, deactivate, remove, fetch and sync. */
+/** `keylapse corpus ...`: list, add-case, activate, deactivate, remove, fetch, sync and run. */
 class CorpusCommand(
     wiring: CorpusWiring = CorpusWiring(),
     print: (String) -> Unit = ::println,
@@ -68,10 +83,11 @@ class CorpusCommand(
             RemoveSub(wiring, print, printError),
             FetchSub(wiring, print, printError),
             SyncSub(wiring, print, printError),
+            RunSub(wiring, print, printError),
         )
     }
 
-    override fun help(context: Context) = "Manage the test corpus: list, add cases, switch cases off, remove, fetch and sync with GitHub."
+    override fun help(context: Context) = "Manage the test corpus: list, add cases, switch cases off, remove, fetch, sync with GitHub and run the cases."
 
     override fun helpEpilog(context: Context) = """
         A sequence is named by its ID (the start of it is enough, at least 4 characters) or by its label.
@@ -269,5 +285,68 @@ private class SyncSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit)
         report.lines.forEach(print)
         print("Sent ${report.sent}, received ${report.received}, the same ${report.unchanged}, conflicts ${report.conflicts}.")
         return if (report.conflicts > 0) EXIT_INCOMPLETE else EXIT_OK
+    }
+}
+
+private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) : CorpusSub("run", w, p, e) {
+    override fun help(context: Context) =
+        "Render the active cases with every installed engine that has settings for them, and check the output: images, and with --video a video."
+
+    override fun helpEpilog(context: Context) = """
+        Output goes to a temporary folder and is deleted after a pass; a failure keeps its log and one image. The corpus is only read.
+        Adobe runs use DNG Converter's 8-bit route. Photoshop appears on screen, so it runs only with --photoshop, never in an automated run.
+        No corpus on this computer: reported as skipped, exit code 0. Exit codes: 0 nothing failed, 1 a case failed, 2 bad input.
+    """.trimIndent()
+
+    private val cases by argument("CASE", help = "A sequence label or ID start, or LABEL:FIRST-LAST for one case. Default: every active case.").multiple()
+    private val engine by option("--engine", help = "Only this engine: rawtherapee or adobe.")
+    private val size by option("--size", help = "Only sequences of this size class: small, medium or long.")
+    private val video by option("--video", help = "Also make a video of each case and check its frame count, size and pixel format.").flag()
+    private val photoshop by option("--photoshop", help = "Let the Adobe engine use Photoshop. It appears on screen. Refused in automated runs.").flag()
+    private val junit by option("--junit", help = "Where to write the JUnit XML. Default: results.xml in the output folder.")
+    private val outDir by option("--out-dir", help = "A folder for the outputs. Default: a new temporary folder.")
+
+    override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
+        val engineId = engine?.let { text -> try { parseEngine(text).id } catch (e: InputError) { throw CorpusRefused(e.message.orEmpty()) } }
+        val sizeClass = size?.let { text -> SizeClass.entries.firstOrNull { it.name.equals(text, ignoreCase = true) } ?: throw CorpusRefused("--size '$text' is not a size class; use small, medium or long") }
+        if (photoshop && wiring.automated()) throw CorpusRefused("--photoshop is refused in an automated run: Photoshop appears on screen. Run it by hand.")
+        val selectors = try {
+            cases.map(CaseSelector::parse)
+        } catch (e: IllegalArgumentException) {
+            throw CorpusRefused(e.message.orEmpty())
+        }
+        val root = outDir?.let { Path.of(it).toAbsolutePath() } ?: wiring.tempDir().toAbsolutePath()
+        val corpusRoot = setup.root.toAbsolutePath().normalize()
+        if (root.normalize().startsWith(corpusRoot)) throw CorpusRefused("The output folder is inside the corpus folder. The corpus is only read; choose another folder.")
+        Files.createDirectories(root)
+        val active = manager.runnable()
+        val side = if (active.isEmpty()) null else try {
+            wiring.renderSide(photoshop)
+        } catch (e: WiringException) {
+            throw CorpusRefused(e.message.orEmpty())
+        }
+        val renderer = side?.renderer ?: NoRenderer
+        val runner = CorpusRunner(
+            renderer, { setup.store.sequenceDir(it.id).resolve(CorpusStore.FRAMES) }, side?.inspector, wiring.disk(),
+        )
+        val report = runner.run(active, RunOptions(selectors, engineId, sizeClass, video), root)
+        report.warnings.forEach(printError)
+        val file = junit?.let { Path.of(it) } ?: root.resolve("results.xml")
+        JUnitReport.write(file, report)
+        for (r in report.results) {
+            val tag = r.status.name.lowercase()
+            print("$tag  ${r.suite} ${r.name}" + (r.message?.let { ": $it" } ?: "") + r.notes.joinToString("") { "  [note: $it]" })
+        }
+        print("Passed ${report.passed}, failed ${report.failed}, skipped ${report.skipped}. Results: $file")
+        for (k in report.keptFolders) print("Kept for inspection: $k")
+        // Nothing to look at in a folder this command made itself: remove it, but only when the results went elsewhere.
+        if (junit != null && outDir == null && report.keptFolders.isEmpty()) root.toFile().deleteRecursively()
+        return if (report.failed > 0) EXIT_FAILED else EXIT_OK
+    }
+
+    /** Used only when there is no case, so nothing is asked of it. */
+    private object NoRenderer : io.github.brianm998.keylapse.corpus.run.CaseRenderer {
+        override fun availability(engineId: String) = io.github.brianm998.keylapse.corpus.run.EngineAvailability.Missing("no renderer")
+        override fun render(job: io.github.brianm998.keylapse.corpus.run.RenderJob) = error("nothing to render")
     }
 }
