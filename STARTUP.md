@@ -28,7 +28,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 Not planned:
 
 - A raw decoder or developer of our own.
-- Matching one engine's look to another, or converting edits between engines. Copying shared values (exposure, temperature, tint) as a starting point (D16) is not matching.
+- Matching one engine's look to another, or converting edits between engines. Copying shared values (exposure, temperature, tint) as a starting point (D17) is not matching.
 - Intel Macs, or macOS older than 14.
 - Importing from a card never moves, erases or ejects anything, does not convert to DNG, and makes no second backup copy.
 
@@ -76,6 +76,7 @@ Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg
 | `process` | External process runner: timeout, cancel, logs, stall detection | nothing |
 | `transfer` | Reads a card, copies and verifies photos | `core`, `metadata`, `process` |
 | `project` | Project file, migration, working folder | `core` |
+| `corpus` | Test corpus format: sequences, settings per engine, cases (D16) | `core`, `project` |
 | `metadata` | ExifTool wrapper | `core`, `process` |
 | `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
 | `engine-rawtherapee` | RawTherapee adapter | `engine-api`, `process` |
@@ -172,7 +173,8 @@ The files stay out of the repository. Tests find them through the `KEYLAPSE_TEST
 | D13 | Platforms | macOS, Linux and Windows, including the command line |
 | D14 | Interface style | Close to Adobe Lightroom's layout: a switchable central view, a thumbnail strip at the bottom, and controls on the left and right. It must not look like LRTimelapse |
 | D15 | Import from card | Copy only. The card is a source folder and is never written to. Import may create files only in the destination the user chose, and never replaces a file there. Every copy is checked against the original by checksum. Files are renamed by default to `YYYYMMDD-HHMMSS_<original name>`, on the camera's own clock. Once imported, the destination is an ordinary source folder and the usual rule applies to it |
-| D16 | Several engines per sequence | Each engine has its own settings, keyframes (on the same frames), version, base values and deflicker result. Shared values (exposure, temperature, tint) are copied from one engine to another only as a starting point, never kept in step. Nothing tries to make two engines look alike. Edits, deflicker runs and stale marking touch the active engine only |
+| D16 | Test corpus | Extends D12. Real raws live only in the local corpus on the owner's machine and in a private repository, never in the public one. The public repository holds only the format, code and generated test files. Each sequence is stored once under a neutral label (`seq-24mp-01`) and an ID from its content; a test case is a frame range of a sequence, rendered with the settings of the whole sequence |
+| D17 | Several engines per sequence | Each engine has its own settings, keyframes (on the same frames), version, base values and deflicker result. Shared values (exposure, temperature, tint) are copied from one engine to another only as a starting point, never kept in step. Nothing tries to make two engines look alike. Edits, deflicker runs and stale marking touch the active engine only |
 
 Design choices that follow from these, approved with this specification:
 

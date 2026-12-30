@@ -69,12 +69,25 @@ sealed interface FrameResult {
 ### Project file and working folder [DESIGN]
 
 - Versioned JSON with `kotlinx.serialization`: source folder, frame list with size and modified time, the active engine, one record per engine id (version, base values, keyframes, deflicker offsets and analysis), preview and export settings. Save atomically.
-- Each engine has its own record (D16 in `STARTUP.md`). `Project.base`, `keyframes`, `deflicker` and `analysis` read the active engine's record; `setUpEngines` lists engines with keyframes and `viewedThrough(id)` shows the project through another set-up engine without changing the active one. Edits, deflicker runs and stale marking touch the active engine only. Switching engine starts an empty record or brings back the engine's own, including its deflicker result, not marked stale.
+- Each engine has its own record (D17 in `STARTUP.md`). `Project.base`, `keyframes`, `deflicker` and `analysis` read the active engine's record; `setUpEngines` lists engines with keyframes and `viewedThrough(id)` shows the project through another set-up engine without changing the active one. Edits, deflicker runs and stale marking touch the active engine only. Switching engine starts an empty record or brings back the engine's own, including its deflicker result, not marked stale.
 - A stored version that differs from the installed one after switching back shows the version notice; an unknown version (from migration) takes the installed one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
 - Implemented in the `project` module: `ProjectFile` (schema version 5, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 5; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base), `WorkingFolder` (settings, previews, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
+
+### Test corpus format [DESIGN]
+
+Module `corpus` (depends on `core` and `project`); the rules are pure logic in `core` (`core/corpus`). Nothing here is tested against real raws yet. Real raws stay in the local corpus and a private repository (D16).
+
+- **Sequence** (versioned JSON, `formatVersion` 1; a newer or missing version is refused): `id`, neutral `label` such as `seq-24mp-01` (resolution class in the label must match the picture size; no place, date or owner), `width`, `height`, frames (name, size, SHA-256), settings per engine, cases.
+- **ID**: SHA-256 over the ordered frame hashes, each followed by a newline. File names, folders and dates are not part of it, so the same photos give the same ID from any folder. A changed byte or a different order gives another ID. A stored ID that does not match the hashes is refused.
+- **Settings per engine**: engine ID and version, base values, keyframes, deflicker offsets, export settings. The types are the project file's.
+- **Keypoints**: frames that have a keyframe. A valid sequence has at least 2 frames and a keypoint at its first and its last frame, for every engine.
+- **Case**: start keypoint, end keypoint, active or inactive. Start is not after end. The whole sequence (first to last frame) is the default case.
+- **Rendering a case**: with the layers of the WHOLE sequence over the frame range. Keyframes are never cut or renumbered, because interpolation depends on the neighbouring keyframes. A case resolves to the same per-frame settings as the whole sequence does for those frames.
+- **Classes**: size from the frame count (small below 100, about 20; medium 100 to 499, about 200; long 500 and more, 1000 to 2000); resolution from the picture size (12 MP below 18 MP, 24 MP below 33 MP, else 42 MP). The thresholds are chosen here.
+- Hashing only reads the photos. Files are saved atomically, as the project file is.
 
 ## 3. RawTherapee
 
