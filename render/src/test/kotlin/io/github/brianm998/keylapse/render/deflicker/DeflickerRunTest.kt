@@ -4,6 +4,8 @@ import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.render.FakeRunProxies
+import io.github.brianm998.keylapse.render.RecordingEngine
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
@@ -128,5 +130,55 @@ class DeflickerRunTest {
         job.cancelAndJoin()
         assertTrue(published === previous)
         assertEquals(mapOf(2 to 0.13, 40 to 0.4), previous.offsets)
+    }
+
+    private fun cacheFor(name: String) = PreviewCache(root.resolve(name), 10_000_000)
+
+    private fun flat() = jobs.map { it.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (it.index % 7 == 0) 0.2 else 0.0))) }
+
+    @Test fun proxiesAreUsedForEveryFrameOfARun() = runBlocking {
+        val engine = RecordingEngine(fake)
+        val proxies = FakeRunProxies()
+        val result = DeflickerRun(engine, "1.0", cacheFor("p1"), 96, proxies).run(flat())
+        assertEquals(1, proxies.prepared)
+        assertTrue(engine.renders.isNotEmpty() && engine.renders.all { it.second })
+        assertEquals(DeflickerRun(fake, "1.0", cacheFor("p2"), 96).run(flat()).analysis, result.analysis)
+    }
+
+    @Test fun noProxiesWhenPrepareSaysNoOrNoProviderIsGiven() = runBlocking {
+        val engine = RecordingEngine(fake)
+        DeflickerRun(engine, "1.0", cacheFor("p1"), 96, FakeRunProxies(detail = null)).run(flat())
+        assertTrue(engine.renders.isNotEmpty() && engine.renders.none { it.second })
+        val plain = RecordingEngine(fake)
+        DeflickerRun(plain, "1.0", cacheFor("p2"), 96).run(flat())
+        assertTrue(plain.renders.none { it.second })
+    }
+
+    @Test fun oneFrameWithoutAProxySendsTheWholeRunToFullRaws() = runBlocking {
+        val engine = RecordingEngine(fake)
+        val result = DeflickerRun(engine, "1.0", cacheFor("p1"), 96, FakeRunProxies(missing = setOf(17))).run(flat())
+        assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        // Every frame was rendered from the full raw after the restart.
+        assertEquals(jobs.map { it.index }.toSet(), engine.renders.filter { !it.second }.map { it.first }.toSet())
+        assertEquals(DeflickerRun(fake, "1.0", cacheFor("p2"), 96).run(flat()).analysis, result.analysis)
+    }
+
+    @Test fun oneFailedProxyRenderRestartsTheRunOnFullRaws() = runBlocking {
+        val engine = RecordingEngine(fake, failProxy = setOf(9))
+        val result = DeflickerRun(engine, "1.0", cacheFor("p1"), 96, FakeRunProxies()).run(flat())
+        assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        assertEquals(listOf(true, false), engine.renders.filter { it.first == 9 }.map { it.second }.take(2))
+        assertEquals(jobs.map { it.index }.toSet(), engine.renders.filter { !it.second }.map { it.first }.toSet())
+        assertTrue(result.skipped.isEmpty())
+        assertEquals(DeflickerRun(fake, "1.0", cacheFor("p2"), 96).run(flat()).analysis, result.analysis)
+    }
+
+    @Test fun aRunLeavesKeyframesAndSourceFilesAlone() = runBlocking {
+        val sourcesBefore = jobs.map { Files.size(it.source) to Files.getLastModifiedTime(it.source) }
+        val settingsBefore = jobs.map { it.settings.toMap() }
+        DeflickerRun(RecordingEngine(fake), "1.0", cacheFor("p1"), 96, FakeRunProxies()).run(jobs)
+        assertEquals(sourcesBefore, jobs.map { Files.size(it.source) to Files.getLastModifiedTime(it.source) })
+        assertEquals(settingsBefore, jobs.map { it.settings })
+        assertEquals(points, keys.byControl.getValue("exposure").frames)
     }
 }

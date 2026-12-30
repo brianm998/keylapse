@@ -28,3 +28,24 @@ here; proxies then stay off for that case and the limit stays as it is.
 ## Tested without real files [TESTED]
 
 `ProxyCheckTest` and `PreviewMatchTest` with a fake engine: matching proxies pass; a colour shift fails the default; one failing control sends only frames that use it to the full raw; no proxies, a black or clipped frame and a stopped engine give "not checked"; the stored result survives a restart and is not found after a change of engine, version, machine, camera, converter or proxy format; an unreadable file counts as not checked.
+
+## Deflicker and Suggest Keyframes on proxies (task 4720)
+
+**Result: proxies are off for both features, for both engines.** [UNTESTED] The comparison the owner's condition needs
+(deflicker and Suggest Keyframes on 8x proxies against full raws, judged on full-raw previews, frame ranges of Milestone 4)
+has not been run. It needs proxies built for those frames and a passed accuracy check for the engine, and the accuracy
+check itself has no real-tools result yet (table above). The pipeline session could not run either. The app therefore
+passes no proxy source to `DeflickerRun` or `SuggestRun`, and the command line never does.
+
+What is in place [TESTED with a fake engine]: `DeflickerRun` and `SuggestRun` take an optional `RunProxies`.
+
+- It asks for 8x, or 4x when the 8x proxy would be smaller than the run's preview edge (640 px), and builds missing proxies before the run starts.
+- A run uses one kind of source. If any frame cannot have its proxy, or the accuracy check does not allow it, every frame uses the full raw.
+- If a proxy is missing or its render fails during the run, the run starts again on full raws (the queue does not fall back frame by frame for these runs). A `SuggestRun` then stays on full raws.
+- Fake-engine tests: no run mixes sources; one frame without a proxy, or one failed proxy render, sends the whole run to full raws; a run changes neither the keyframes nor the source files.
+
+To finish: implement `RunProxies` in the app (build missing proxies on demand, `ProxyAccuracy.Gate.allows`), then run
+`RealDeflickerTest` and `RealSuggestTest` with and without it for both engines. Enable it per engine and feature only where
+the layer from proxies, measured on full-raw previews, ends below 0.01 EV wherever the full-raw run does and at most
+0.002 EV worse elsewhere, and Suggest Keyframes gives the same frames (or each difference is explained). Record the times
+with versions and machine here. Baseline times (full raws, Milestone 4): deflicker frames 1 to 100, 288 s RawTherapee, 270 s Adobe.
