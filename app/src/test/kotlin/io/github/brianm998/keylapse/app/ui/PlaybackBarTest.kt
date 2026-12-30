@@ -152,8 +152,8 @@ class PlaybackBarTest {
             click(finished.first - 30)
             assertEquals("adobe", app.sequence.value?.project?.engine?.id)
             assertEquals(history, app.history.value?.entries?.size)
-            settle()
-            assertTrue(filled(scene, 900)[0].first < finished.first, "${filled(scene, 900)} vs $finished: the filled choice moved to Adobe")
+            repeat(30) { if (filled(scene, 900).let { it.size < 2 || it[0].first >= finished.first }) settle() }
+            assertTrue(filled(scene, 900).let { it.size == 2 && it[0].first < finished.first }, "${filled(scene, 900)} vs $finished: the filled choice moved to Adobe")
 
             // And the control goes away when only one engine is set up again.
             app.open(file, twoEngines(second = false))
