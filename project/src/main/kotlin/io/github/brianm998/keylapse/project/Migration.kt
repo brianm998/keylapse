@@ -18,6 +18,8 @@ object Migration {
         4 to ::v4ToV5,
         // Version 6 adds the remembered export photo format, which is optional: older files simply have none.
         5 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(6))) },
+        // Version 7 adds the frames of each engine that are not reviewed yet; older files have none.
+        6 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(7))) },
     )
 
     /**

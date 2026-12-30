@@ -46,6 +46,7 @@ import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.awt.Cursor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -111,6 +112,8 @@ fun Workspace(
             if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
         }
         val stripState = rememberLazyListState()
+        // A frame that has stayed the current one with playback stopped counts as reviewed (see AppState.reviewTick).
+        if (app != null) LaunchedEffect(app) { while (true) { delay(250); app.reviewTick() } }
         val viewer = shell?.let { rememberViewer(it.session, mode, previews) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->

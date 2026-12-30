@@ -13,7 +13,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToLong
 
-data class KeyframeRow(val frame: Int, val controls: String, val isCurrent: Boolean)
+data class KeyframeRow(val frame: Int, val controls: String, val isCurrent: Boolean, val unreviewed: Boolean = false)
 
 data class HistoryRow(val index: Int, val label: String, val isCurrent: Boolean, val isUndone: Boolean)
 
@@ -31,7 +31,12 @@ data class LeftPanelModel(
     /** Metadata of the current frame. */
     val metadata: List<Pair<String, String>>,
     val hasSequence: Boolean,
+    /** How many of the active engine's keyframe frames are not reviewed yet. */
+    val unreviewedCount: Int = 0,
 ) {
+    /** "9 of 12 to review", or null when nothing is left to review (a project that never switched engine). */
+    val reviewSummary: String? get() = if (unreviewedCount > 0) "$unreviewedCount of ${keyframes.size} to review" else null
+
     companion object {
         private const val NONE = "—"
         private val TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withZone(ZoneOffset.UTC)
@@ -53,7 +58,7 @@ data class LeftPanelModel(
                 .flatMap { kf -> kf.frames.map { it.frame to kf.control.id } }
                 .groupBy({ it.first }, { it.second })
                 .toSortedMap()
-                .map { (frame, controls) -> KeyframeRow(frame, controls.sorted().joinToString(", "), frame == currentFrame) }
+                .map { (frame, controls) -> KeyframeRow(frame, controls.sorted().joinToString(", "), frame == currentFrame, frame in project.unreviewed) }
             val rows = history?.let { h ->
                 h.labels.mapIndexed { i, label -> HistoryRow(i, label, i == h.position, i > h.position) }
             }.orEmpty()
@@ -67,6 +72,7 @@ data class LeftPanelModel(
                 history = rows,
                 metadata = metadataRows(project.frames.getOrNull(currentFrame - 1)?.name, current),
                 hasSequence = true,
+                unreviewedCount = keyframes.count { it.unreviewed },
             )
         }
 
