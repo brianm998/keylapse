@@ -8,6 +8,7 @@ import io.github.brianm998.keylapse.app.ui.export.lengthText
 import io.github.brianm998.keylapse.app.ui.export.rateText
 import io.github.brianm998.keylapse.app.ui.export.sizeText
 import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.render.ChunkPlan
@@ -410,6 +411,8 @@ class ExportController(
         val summary = summarize(project, form, status)
         if (summary.problems.isNotEmpty()) return fail(summary.problems.joinToString(" "))
         val option = checkNotNull(status.option)
+        // The user's own choice of format comes later; today the engine decides.
+        val format = if (option.isEightBitFinal) PhotoFormat.TIFF8 else PhotoFormat.TIFF16
         val installed = checkNotNull(status.installed)
         val target = checkNotNull(summary.destination)
         val source = Path.of(project.sourceFolder).toRealPath()
@@ -425,7 +428,7 @@ class ExportController(
                 withContext(NonCancellable) { removeTree(verifyFolder) }
             }
             engines.refresh()
-            if (!record.passed) {
+            if (!record.allows(format)) {
                 return fail("${installed.id} ${installed.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
             }
         }
@@ -441,7 +444,7 @@ class ExportController(
         writeRequest(requestFile(project), form)
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
-            lockedVersion = installed.version, finalBits = if (option.isEightBitFinal) 8 else 16, export = settings,
+            lockedVersion = installed.version, format = format, export = settings,
         )
 
         val failed = ArrayList<MissingFrame>()

@@ -1,14 +1,25 @@
 package io.github.brianm998.keylapse.app.state
 
+import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 
-/** One step: the command's name and the project as it is after the step. */
+/**
+ * One step: the command's name and the project as it is after the step. [from] is the engine that was active when
+ * the step began (null: the same one as in [after]). Undo and redo show the engine the step edited, see [shownOnUndo].
+ */
 data class HistoryEntry(
     val name: String,
     val after: Project,
     val mergeKey: String?,
     val timeMillis: Long,
-)
+    val from: EngineRef? = null,
+) {
+    /** The step changed the active engine (a re-created set of keyframes or a new version). */
+    val switched: Boolean get() = from != null && from != after.engine
+
+    /** The engine shown after undoing this step: the one that was active before it, or else the one it edited. */
+    val shownOnUndo: EngineRef get() = if (switched) from!! else after.engine
+}
 
 /**
  * The undo history. [position] is the number of entries applied: 0 is the project as opened,
@@ -46,15 +57,23 @@ data class History(
      * the same merge key and is no older than [mergeWindowMillis], it is replaced instead, so a
      * slider drag is one step.
      */
-    fun record(command: EditCommand, result: Project, nowMillis: Long, mergeWindowMillis: Long): History {
+    fun record(
+        command: EditCommand,
+        result: Project,
+        nowMillis: Long,
+        mergeWindowMillis: Long,
+        from: EngineRef = result.engine,
+    ): History {
         val key = command.mergeKey
         val last = entries.getOrNull(position - 1)
         val kept = entries.subList(0, position)
-        val entry = HistoryEntry(command.name, result, key, nowMillis)
-        return if (last != null && key != null && last.mergeKey == key && nowMillis - last.timeMillis <= mergeWindowMillis) {
-            copy(entries = kept.dropLast(1) + entry, position = position)
+        // A plain switch of engine between two edits is not a step, but it must not merge them.
+        val merge = last != null && key != null && last.mergeKey == key && last.after.engine == from &&
+            nowMillis - last.timeMillis <= mergeWindowMillis
+        return if (merge) {
+            copy(entries = kept.dropLast(1) + HistoryEntry(command.name, result, key, nowMillis, last!!.from))
         } else {
-            copy(entries = kept + entry, position = position + 1)
+            copy(entries = kept + HistoryEntry(command.name, result, key, nowMillis, from), position = position + 1)
         }
     }
 }

@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Encodes numbered 16-bit TIFFs into one video segment. FFmpeg reads the files itself, so no
+ * Encodes numbered TIFFs or JPEGs into one video segment. FFmpeg reads the files itself, so no
  * frame passes through an 8-bit image class.
  */
 class SegmentEncoder(
@@ -31,18 +31,17 @@ class SegmentEncoder(
         log: JobLog,
         overwrite: Boolean = false,
         /**
-         * Source pixel formats accepted in addition to the profile's own (the 16-bit rgb48le and
-         * rgb48be). Pass [SourceFormats.EIGHT_BIT] only when the engine declares that its finals are
-         * 8-bit (the DNG Converter route without Photoshop). Otherwise 8-bit is refused.
+         * The only source pixel formats accepted: those of the chosen photo format ([SourceFormats]).
+         * Anything else is refused, so a frame in the wrong format is never encoded.
          */
-        extraSourceFormats: Set<String> = emptySet(),
+        sourceFormats: Set<String> = SourceFormats.TIFF16,
     ): VideoOutcome {
         if (width <= 0 || height <= 0) return VideoOutcome.Failed("Size must be positive")
         if (profile == VideoProfile.PRORES_422_HQ && width % 2 != 0) return VideoOutcome.Failed("Width must be even for 4:2:2")
         images.all.firstOrNull { !Files.isRegularFile(it) }?.let { return VideoOutcome.Failed("Missing image $it") }
         val source = prober.probe(images.first, countFrames = false, log)
             ?: return VideoOutcome.Failed("Could not probe ${images.first}")
-        val accepted = profile.acceptedSourceFormats + extraSourceFormats
+        val accepted = sourceFormats
         if (source.pixelFormat !in accepted) {
             return VideoOutcome.Failed(
                 "Refused: ${images.first.fileName} is ${source.pixelFormat ?: "unknown"}, not ${accepted.joinToString(" or ")}",
@@ -55,8 +54,14 @@ class SegmentEncoder(
     }
 }
 
-/** Source pixel format sets a caller may declare for [SegmentEncoder.encode]. */
+/** The source pixel formats that belong to each photo format, for [SegmentEncoder.encode]. */
 object SourceFormats {
-    /** 8-bit RGB TIFFs, as written by an engine that declares 8-bit finals. */
-    val EIGHT_BIT: Set<String> = setOf("rgb24")
+    /** 16-bit RGB TIFFs, either byte order. */
+    val TIFF16: Set<String> = setOf("rgb48le", "rgb48be")
+
+    /** 8-bit RGB TIFFs. */
+    val TIFF8: Set<String> = setOf("rgb24")
+
+    /** JPEGs, as FFmpeg reports them: full-range YUV 4:4:4, 4:2:2 or 4:2:0. */
+    val JPEG: Set<String> = setOf("yuvj444p", "yuvj422p", "yuvj420p")
 }

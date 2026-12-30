@@ -4,8 +4,10 @@ import androidx.compose.runtime.*
 import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import io.github.brianm998.keylapse.app.live.*
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ApproximatePreview
@@ -133,7 +135,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
 }
 
 @Composable
-internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
+internal fun rememberViewer(session: Session, mode: ViewMode, previews: SequencePreviews?): Viewer? {
     val app = session.app
     val sequence by app.sequence.collectAsState()
     val seq = sequence ?: return null
@@ -151,29 +153,26 @@ internal fun rememberViewer(session: Session, mode: ViewMode): Viewer? {
             val n = current + it
             if (n <= viewer.count) n else if (player.loop) (n - 1) % viewer.count + 1 else null
         }
-        val projects = remember { MutableStateFlow(p) }
-        val viewport = remember { MutableStateFlow(Viewport(current, ref, ahead)) }
-        val boosting = remember { MutableStateFlow(false) }
         SideEffect {
-            boosting.value = boostOn
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
-            projects.value = p
-            viewport.value = Viewport(current, ref, ahead)
+            previews?.setViewer(Viewport(current, ref, ahead))
         }
-        LaunchedEffect(viewer) {
-            try {
-                withContext(Dispatchers.IO) {
-                    watchPreviews(projects, viewport, session.wiring::desktopPreviews, { approximation, specs ->
-                        viewer.approximation = approximation
-                        viewer.controls = specs
-                    }, boosting, { viewer.boostStatuses = it }) { viewer.statuses = it; viewer.settle() }
+        DisposableEffect(viewer, previews) { onDispose { previews?.setViewer(null) } }
+        // The queues belong to the sequence's one preview owner and outlive this viewer: only reading starts here.
+        LaunchedEffect(viewer, previews) {
+            if (previews == null) return@LaunchedEffect
+            combine(previews.active, previews.failures) { queues, failures -> queues?.takeIf { it.ref == p.engine } to failures[p.engine.id] }
+                .collectLatest { (queues, failure) ->
+                    viewer.failure = if (queues == null) failure else null
+                    if (queues == null) return@collectLatest
+                    viewer.approximation = queues.approximation
+                    viewer.controls = queues.controls
+                    coroutineScope {
+                        launch { queues.boostStatuses.collect { viewer.boostStatuses = it } }
+                        queues.statuses.collect { viewer.statuses = it; viewer.settle() }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                viewer.failure = e.message ?: "Cannot open previews"
-            }
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
         LaunchedEffect(current) { viewer.settle() }

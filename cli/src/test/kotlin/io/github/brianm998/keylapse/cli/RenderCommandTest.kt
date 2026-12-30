@@ -93,7 +93,7 @@ class RenderCommandTest {
             )
         }
 
-        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>) = done(target, images.count, expected)
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>) = done(target, images.count, expected)
         override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) =
             done(target, segments.sumOf { it.frames }, expected).also { joined = expected }
     }

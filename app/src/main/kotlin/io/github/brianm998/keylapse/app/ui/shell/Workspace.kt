@@ -28,6 +28,7 @@ import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.SuggestController
 import io.github.brianm998.keylapse.app.thumbs.Tile
 import io.github.brianm998.keylapse.app.ui.suggest.SuggestOverlay
+import io.github.brianm998.keylapse.app.ui.engine.SwitchEngineOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
@@ -92,9 +93,10 @@ fun Workspace(
     KeylapseTheme {
         val sequence = app?.sequence?.collectAsState()?.value
         val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
-        val queues = shell?.session?.let { rememberPreviews(it, sequence) }
+        val previews = shell?.session?.let { rememberPreviews(it, sequence) }
+        val queues = previews?.active?.collectAsState()?.value
         val queue = queues?.normal
-        val browser = app?.let { rememberBrowser(it, queue, metadata, queues?.boosted, queues?.let { q -> q::setViewport }) }
+        val browser = app?.let { rememberBrowser(it, queue, metadata, queues?.boosted, previews?.let { p -> p::setView }) }
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
             .onKeyEvent(browser::navigate).focusable()
         val status = shell?.session?.engines?.status?.collectAsState()?.value
@@ -103,7 +105,7 @@ fun Workspace(
             if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
         }
         val stripState = rememberLazyListState()
-        val viewer = shell?.let { rememberViewer(it.session, mode) }
+        val viewer = shell?.let { rememberViewer(it.session, mode, previews) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
@@ -159,6 +161,7 @@ fun Workspace(
                 }
             }
             shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
         }
     }

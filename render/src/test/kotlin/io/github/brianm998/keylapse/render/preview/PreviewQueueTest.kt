@@ -101,6 +101,38 @@ class PreviewQueueTest {
         assertTrue(q.ready())
     }
 
+    @Test fun `frames needed soon come after the current frame and before visible ones`() = runTest {
+        val g = CompletableDeferred<Unit>().also { gate = it }
+        val q = queue(policy = BatchPolicy(1, 3))
+        q.setViewport(5, setOf(1, 2), setOf(6, 7))
+        q.setFrames(jobs(10))
+        runCurrent()
+        g.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(listOf(5), listOf(6), listOf(7), listOf(2), listOf(1)), calls.take(5))
+    }
+
+    @Test fun `reach limits what starts and NONE cancels running work until it is lifted`() = runTest {
+        val g = CompletableDeferred<Unit>().also { gate = it }
+        val q = queue(policy = BatchPolicy(1, 3))
+        q.setViewport(0, setOf(1))
+        q.setFrames(jobs(6))
+        runCurrent()
+        assertEquals(listOf(listOf(0)), calls)
+        q.setReach(Reach.NONE)
+        runCurrent()
+        assertEquals(PreviewStatus.Waiting, q.statuses.value[0], "the running batch was cancelled and its frame waits")
+        g.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1, calls.size, "nothing starts while NONE")
+        q.setReach(Reach.NEEDED)
+        advanceUntilIdle()
+        assertEquals(setOf(0, 1), q.statuses.value.filterValues { it is PreviewStatus.Ready }.keys, "only the needed frames render")
+        q.setReach(Reach.ALL)
+        advanceUntilIdle()
+        assertTrue(q.ready())
+    }
+
     @Test fun `batches are small for visible frames and larger in the background`() = runTest {
         val q = queue(policy = BatchPolicy(2, 12))
         q.setViewport(0, setOf(0, 1, 2))

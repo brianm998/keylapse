@@ -11,7 +11,7 @@ import java.nio.file.attribute.FileTime
 
 /** An encoder whose "video" lists the hash of every frame, so two renders compare frame by frame. */
 class HashingEncoder : RenderEncoder {
-    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>): VideoOutcome =
+    override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome =
         done(target, images.all.joinToString("") { RenderJournal.sha256(it) + "\n" }, images.count)
 
     override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome =

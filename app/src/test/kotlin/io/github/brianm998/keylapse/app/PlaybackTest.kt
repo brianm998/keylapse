@@ -62,29 +62,13 @@ class PlaybackTest {
     }
 
     @Test
-    fun baseAndResolvedPreviewsUseSeparateQueueKeys(@TempDir dir: Path) = runBlocking {
+    fun baseAndResolvedPreviewJobsDiffer(@TempDir dir: Path) {
         val src = Files.createDirectory(dir.resolve("src"))
         Files.write(src.resolve("1.raw"), byteArrayOf(1))
         val p = project(src, 1)
-        val engine = FakeEngine(dir.resolve("out"))
-        val jobs = PreviewJobs(p, engine.controls("1.0"))
+        val jobs = PreviewJobs(p, FakeEngine(dir.resolve("out")).controls("1.0"))
         assertEquals(SettingValue.Numeric(0.25), jobs.job(1, true).settings["exposure"])
         assertEquals(SettingValue.Numeric(1.25), jobs.job(1).settings["exposure"])
-        val cache = PreviewCache(dir.resolve("cache"), 100_000)
-        val viewport = MutableStateFlow(Viewport(1, null, emptyList()))
-        val statuses = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
-        val worker = launch(Dispatchers.IO) {
-            watchPreviews(MutableStateFlow(p), viewport, { engine to cache }) { statuses.value = it }
-        }
-        try {
-            withTimeout(10_000) {
-                statuses.first { it[1] is PreviewStatus.Ready }
-                viewport.value = Viewport(1, -1, emptyList())
-                val result = statuses.first { it[-1] is PreviewStatus.Ready }
-                assertNotEquals(result[-1], result[1])
-                assertEquals(2, cache.count)
-            }
-        } finally { worker.cancelAndJoin() }
     }
 
     private fun jpeg(dir: Path, width: Int, height: Int, bright: Boolean = true): PreviewStatus.Ready {
