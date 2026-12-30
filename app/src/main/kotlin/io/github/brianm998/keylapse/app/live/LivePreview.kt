@@ -50,6 +50,16 @@ internal class LivePreview(
     private var generation = 0L
     private var pending: Job? = null
 
+    /**
+     * True once a real picture of this drag (rendered from the frame's proxy, see [DragRenders]) has arrived through
+     * [setRendered]. From then on the shown picture is always marked approximate, never waiting, and it is built
+     * from the newest such picture. Under Boost that picture is already boosted, so no boost is applied to it again.
+     */
+    var rendered = false
+        private set
+
+    private fun boostNow(): BoostModel? = if (rendered) null else boost
+
     /** A real render arrived from outside (cache or queue) for [settings]. */
     fun setReal(picture: Argb, settings: Map<String, SettingValue>) {
         cancelPending()
@@ -59,6 +69,18 @@ internal class LivePreview(
         state.value = LiveFrame(picture, LiveMark.REAL)
     }
 
+    /**
+     * A real picture made during the drag arrived, rendered from [settings]; [now] are the settings of the slider.
+     * It becomes the base of every estimate that follows, and is shown at once (estimated to [now] where it can be).
+     */
+    fun setRendered(picture: Argb, settings: Map<String, SettingValue>, now: Map<String, SettingValue>) {
+        cancelPending()
+        real = picture
+        realSettings = settings
+        rendered = true
+        drag(now)
+    }
+
     /** The slider moved: show an approximation of [settings] at once. */
     fun drag(settings: Map<String, SettingValue>) {
         cancelPending()
@@ -66,9 +88,13 @@ internal class LivePreview(
         val base = real ?: return
         val changed = (settings.keys + realSettings.keys).filter { settings[it] != realSettings[it] }
         if (changed.isEmpty()) {
-            state.value = LiveFrame(base, LiveMark.REAL)
+            // A picture from the proxy is never the real thing, even for the settings it was made from.
+            state.value = LiveFrame(base, if (rendered) LiveMark.APPROXIMATE else LiveMark.REAL)
         } else if (approximation != null && changed.all(approximation::approximates)) {
-            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings), boost), LiveMark.APPROXIMATE)
+            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings), boostNow()), LiveMark.APPROXIMATE)
+        } else if (rendered) {
+            // Waiting only lasts until the first real picture of the drag: after it, the newest one stays.
+            state.value = LiveFrame(base, LiveMark.APPROXIMATE)
         } else {
             // A control without an approximation: still boosted, with no gains, so the boost stays on screen.
             val shown = if (boost != null) apply(base, UNIT_GAINS, boost) else base
