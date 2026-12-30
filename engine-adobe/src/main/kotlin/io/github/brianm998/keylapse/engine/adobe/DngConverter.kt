@@ -24,6 +24,7 @@ import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** One staged raw copy for the converter. [raw] is a file in the working folder, never the user's file. */
 data class DngFrame(val index: Int, val raw: Path)
@@ -133,12 +134,19 @@ class DngConverter(
         if (rejected != null) {
             return BatchRun(batch.associateWith { FrameResult.Failed(it.index, "Could not start DNG Converter: $rejected", false) }, false)
         }
+        val ready = batch.filter { frame ->
+            val dng = dngOf(frame, dngDir)
+            frame.raw.fileName.toString() !in errors && Files.isRegularFile(dng, NOFOLLOW_LINKS) && Files.size(dng) > 0L
+        }
+        // One ExifTool start for the whole batch; a frame without a JPEG afterwards gets a call of its own in finish.
+        val jpgDir = Files.createDirectories(work.resolve("jpg"))
+        extractJpegs(ready.map { dngOf(it, dngDir) }, jpgDir, work, "$name-exiftool")
         for (frame in batch) {
             val dng = dngOf(frame, dngDir)
             val raw = frame.raw.fileName.toString()
             out[frame] = when {
                 raw in errors -> FrameResult.Failed(frame.index, "DNG Converter reported: Failed to convert '$raw'", false)
-                !Files.isRegularFile(dng, NOFOLLOW_LINKS) || Files.size(dng) == 0L ->
+                frame !in ready ->
                     FrameResult.Failed(frame.index, "No DNG for $raw" + if (result.ending != Ending.EXITED) " (${result.ending})" else "", true)
                 else -> finish(frame, dng, output, work, resultDir, name)
             }
@@ -146,18 +154,40 @@ class DngConverter(
         return BatchRun(out, result.ending == Ending.STALLED)
     }
 
+    private fun jpgOf(dng: Path, jpgDir: Path) = jpgDir.resolve(dng.fileName.toString().substringBeforeLast('.') + ".jpg")
+
+    /**
+     * Runs ExifTool over [dngs], as few starts as the command length and count allow. The result is not
+     * believed: callers look for each JPEG. Returns whether every call finished.
+     */
+    private suspend fun extractJpegs(dngs: List<Path>, jpgDir: Path, work: Path, logName: String): Boolean {
+        if (dngs.isEmpty()) return true
+        for (dng in dngs) Files.deleteIfExists(jpgOf(dng, jpgDir))
+        val fixed = exiftool + listOf("-b", "-JpgFromRaw", "-w", jpgDir.resolve("%f.jpg").toString())
+        var finished = true
+        for ((number, group) in batchArguments(dngs, { it.toString() }, fixed).withIndex()) {
+            val spec = ProcessSpec(
+                fixed + group.map { it.toString() }, work,
+                totalTimeout = 2.minutes + 10.seconds * group.size, stallTimeout = 1.minutes + 10.seconds * group.size,
+            )
+            val suffix = if (dngs.size == 1 && group.size == 1) "" else "-$number"
+            val run = JobLog(work.resolve("$logName$suffix.log")).use { log -> runner.run(spec, log) { Verdict.Accepted } }
+            if (!run.accepted) finished = false
+        }
+        return finished
+    }
+
     /** Extracts the full-size JPEG, checks it, makes the output, then deletes the DNG (only after the checks). */
     private suspend fun finish(frame: DngFrame, dng: Path, output: DngOutput, work: Path, resultDir: Path, name: String): FrameResult {
         fun failed(reason: String, retryable: Boolean = false) = FrameResult.Failed(frame.index, reason, retryable)
         val jpgDir = Files.createDirectories(work.resolve("jpg"))
-        val jpg = jpgDir.resolve(dng.fileName.toString().substringBeforeLast('.') + ".jpg")
-        Files.deleteIfExists(jpg)
-        val spec = ProcessSpec(
-            exiftool + listOf("-b", "-JpgFromRaw", "-w", jpgDir.resolve("%f.jpg").toString(), dng.toString()),
-            work, totalTimeout = 2.minutes, stallTimeout = 1.minutes,
-        )
-        val run = JobLog(work.resolve("$name-exiftool-${frame.index}.log")).use { log -> runner.run(spec, log) { Verdict.Accepted } }
-        if (!run.accepted) return failed("ExifTool did not finish for ${dng.fileName}: ${run.ending}", true)
+        val jpg = jpgOf(dng, jpgDir)
+        if (!Files.isRegularFile(jpg, NOFOLLOW_LINKS)) {
+            // The shared call left nothing for this frame: try it alone, so one bad DNG cannot fail its neighbours.
+            if (!extractJpegs(listOf(dng), jpgDir, work, "$name-exiftool-${frame.index}")) {
+                return failed("ExifTool did not finish for ${dng.fileName}", true)
+            }
+        }
         try {
             val info = when (val probe = OutputProbe.probe(jpg)) {
                 is ProbeResult.Invalid -> return failed("No usable preview in ${dng.fileName}: ${probe.reason}")

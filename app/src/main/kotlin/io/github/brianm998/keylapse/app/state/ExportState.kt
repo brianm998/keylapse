@@ -157,6 +157,7 @@ class ExportController(
     val isRunning: Boolean get() = _run.value.let { it is ExportRun.Checking || it is ExportRun.Running }
 
     init {
+        scope.launch { _run.collect { app.setExporting(isRunning) } }
         scope.launch { engines.status.collect { recompute() } }
     }
 
