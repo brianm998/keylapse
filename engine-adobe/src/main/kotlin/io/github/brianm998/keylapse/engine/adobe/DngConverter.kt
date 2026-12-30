@@ -18,6 +18,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
@@ -38,6 +39,9 @@ sealed interface DngOutput {
 
     /** A full-size 8-bit RGB TIFF, labelled [DngConverter.EIGHT_BIT_LABEL]. */
     data object EightBitFinal : DngOutput
+
+    /** The converter's own full-size JPEG, moved into place unchanged and labelled [DngConverter.EIGHT_BIT_LABEL]. */
+    data object JpegFinal : DngOutput
 }
 
 /**
@@ -165,12 +169,14 @@ class DngConverter(
             val target = when (output) {
                 is DngOutput.Preview -> resultDir.resolve("frame-${frame.index}.jpg").also { writeJpeg(shrink(image, output.longEdge), it) }
                 DngOutput.EightBitFinal -> resultDir.resolve("frame-${frame.index}.tif").also { writeTiff(image, it) }
+                // Never decoded and compressed again: the extracted file itself is the final.
+                DngOutput.JpegFinal -> resultDir.resolve("frame-${frame.index}.jpg").also { Files.move(jpg, it, StandardCopyOption.REPLACE_EXISTING) }
             }
             val check = OutputProbe.probe(target)
             if (check is ProbeResult.Invalid) return failed("Output failed its check: ${check.reason}")
             Files.deleteIfExists(dng)
             Files.deleteIfExists(jpg)
-            return FrameResult.Ok(frame.index, target, bitsVerified = false, label = if (output == DngOutput.EightBitFinal) EIGHT_BIT_LABEL else null)
+            return FrameResult.Ok(frame.index, target, bitsVerified = false, label = if (output is DngOutput.Preview) null else EIGHT_BIT_LABEL)
         } catch (e: IOException) {
             return failed(e.toString(), true)
         }
