@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import io.github.brianm998.keylapse.app.thumbs.EngineProgress
+import io.github.brianm998.keylapse.app.thumbs.DragSession
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -62,6 +63,10 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     var approximation: ApproximatePreview? = null
     var controls: List<ControlSpec> = emptyList()
 
+    /** The preview owner, set by [rememberViewer]; its queues render the drag's real pictures. Null without one. */
+    var previews: SequencePreviews? = null
+    private var session: DragSession? = null
+    private var startSettings: Map<String, SettingValue> = emptyMap()
     private var dragging = false
     private var decoded = false
     private var generation = 0
@@ -90,6 +95,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
 
     fun beginDrag() {
         val project = app.sequence.value?.project ?: return
+        session?.close()
+        session = null
         val frame = app.currentFrame.value
         // In Boost the estimate starts from the normal picture and boosts it itself; the real boosted
         // render arrives from the queue when the slider rests.
@@ -104,12 +111,20 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         latest = settings
         val file = (statuses[frame] as? PreviewStatus.Ready)?.file
         startFile = file
+        startSettings = settings
         // Without a real picture there is nothing to approximate from; the queue's picture stays.
         if (file == null) return
+        // Real pictures from the 8x proxy while dragging, where the frame has one for these settings; else as without proxies.
+        session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
+            if (mine != generation) return@beginDrag
+            preview.setRendered(picture, made, latest)
+            decoded = true
+        }
         scope.launch {
             val real = withContext(Dispatchers.Default) { LiveImages.decode(file) }
             if (mine != generation) return@launch
-            preview.setReal(real, settings)
+            // A real picture of the drag that is already here is newer than the one the drag began with.
+            if (!preview.rendered) preview.setReal(real, settings)
             decoded = true
             preview.drag(latest)
         }
@@ -121,13 +136,17 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         if (!dragging) return
         latest = PreviewJobs(project, controls).job(dragFrame).settings
         if (decoded) preview.drag(latest)
+        session?.request(project)
     }
 
     fun endDrag() {
         if (!dragging) return
         dragging = false
+        // The final settings go to the queues once, now; the last picture stays until the queue's one is ready.
+        session?.close()
+        session = null
         // An approximation stays until the queue's picture for the new settings is ready.
-        if (live?.frame?.value?.mark == LiveMark.REAL || !decoded) finish() else settle()
+        if (live?.frame?.value?.mark == LiveMark.REAL || !decoded || latest == startSettings) finish() else settle()
     }
 
     /** Called when the queue's statuses or the current frame change. */
@@ -140,6 +159,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     }
 
     private fun finish() {
+        session?.close()
+        session = null
         generation++
         live?.release()
         dragging = false
@@ -243,6 +264,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         }
         SideEffect {
             viewer.wanted = p.engine.id
+            viewer.previews = previews
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
             viewer.setUp = p.setUpEngines.map { it.id }
