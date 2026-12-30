@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import io.github.brianm998.keylapse.app.thumbs.EngineProgress
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -41,6 +42,11 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     /** The frame the live picture belongs to while a drag runs or waits for its real render; 0 otherwise. */
     var dragFrame by mutableIntStateOf(0)
         private set
+    /** The engine the engine's [statuses] belong to; "" until one is known. Its pictures sit in their own ring slots. */
+    var engine by mutableStateOf("")
+        private set
+    /** The engine the user chose. Differs from [engine] only for the moment between choosing and the queues arriving. */
+    var wanted by mutableStateOf("")
     var approximation: ApproximatePreview? = null
     var controls: List<ControlSpec> = emptyList()
 
@@ -49,6 +55,26 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     private var generation = 0
     private var latest: Map<String, SettingValue> = emptyMap()
     private var startFile: Path? = null
+    private var previous: String? = null
+    private val ringIndexes = LinkedHashMap<String, Int>()
+
+    /** The ring index of [id]'s pictures; "" is 0, so a viewer that never meets an engine keeps plain slots. */
+    private fun ringIndex(id: String): Int = if (id.isEmpty()) 0 else ringIndexes.getOrPut(id) { ringIndexes.size + 1 }
+
+    fun ringSlot(id: String, slot: Int) = engineSlot(ringIndex(id), slot)
+
+    /**
+     * Statuses from now on belong to engine [id]. Nothing else is reset: frame, zoom, reference and playback stay, and
+     * the pictures of the engine left stay in the ring, to be shown (marked) until the new ones are loaded.
+     */
+    fun beginEngine(id: String) {
+        if (id == engine) return
+        if (engine.isNotEmpty()) previous = engine
+        engine = id
+        statuses = emptyMap()
+        boostStatuses = emptyMap()
+        if (dragFrame != 0) finish()
+    }
 
     fun beginDrag() {
         val project = app.sequence.value?.project ?: return
@@ -122,17 +148,29 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     /** A boosted picture only once it is ready and loaded; until then the normal one stays, with its usual mark. */
     fun picture(slot: Int): Picture {
         failure?.let { return Picture(null, it) }
-        if (boostActive) {
+        val own = engine == wanted
+        if (own && boostActive) {
             val status = boostStatuses[slot]
             if (status is PreviewStatus.Ready) {
-                val boosted = ring.picture(boostSlot(slot), status)
+                val boosted = ring.picture(ringSlot(engine, boostSlot(slot)), status)
                 if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL)
             }
         }
-        val normal = ring.picture(slot, statuses[slot])
-        return if (boostPaused) normal.copy(boost = BOOST_PAUSED_LABEL) else normal
+        val normal = if (own) ring.picture(ringSlot(engine, slot), statuses[slot]) else Picture(null, "Loading…")
+        if (normal.bitmap != null || statuses[slot] is PreviewStatus.Failed || (own && normal.mark?.startsWith("Cannot read") == true)) {
+            return if (boostPaused) normal.copy(boost = BOOST_PAUSED_LABEL) else normal
+        }
+        // Until the chosen engine's picture is loaded, the last one of another engine stays, and says whose it is.
+        val from = (listOfNotNull(engine.takeIf { it != wanted }, previous) + ringIndexes.keys.toList()).firstOrNull {
+            it != wanted && ring.peek(ringSlot(it, slot)) != null
+        } ?: return normal
+        val stale = ring.peek(ringSlot(from, slot))
+        return Picture(stale, "Showing ${engineLabel(from)} until ${engineLabel(wanted)} is ready")
     }
 }
+
+/** How many frames after the current one are read ahead for an engine that is not shown. */
+private const val PREREAD_AHEAD = 2
 
 @Composable
 internal fun rememberViewer(session: Session, mode: ViewMode, previews: SequencePreviews?): Viewer? {
@@ -141,7 +179,8 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
     val seq = sequence ?: return null
     val p = seq.project
     if (p.frames.isEmpty()) return null
-    return key(app, seq.file, p.sourceFolder, p.frames, p.engine, p.preview) {
+    // Not keyed on the engine: switching engines keeps the viewer, with its frame, zoom, reference and player.
+    return key(app, seq.file, p.sourceFolder, p.frames, p.preview) {
         val viewer = rememberCoroutineScope().let { scope -> remember { Viewer(app, seq.frameCount, scope) } }
         val current by app.currentFrame.collectAsState()
         val playback by app.playback.collectAsState()
@@ -154,18 +193,20 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             if (n <= viewer.count) n else if (player.loop) (n - 1) % viewer.count + 1 else null
         }
         SideEffect {
+            viewer.wanted = p.engine.id
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
             previews?.setViewer(Viewport(current, ref, ahead))
         }
         DisposableEffect(viewer, previews) { onDispose { previews?.setViewer(null) } }
         // The queues belong to the sequence's one preview owner and outlive this viewer: only reading starts here.
-        LaunchedEffect(viewer, previews) {
+        LaunchedEffect(viewer, previews, p.engine) {
             if (previews == null) return@LaunchedEffect
             combine(previews.active, previews.failures) { queues, failures -> queues?.takeIf { it.ref == p.engine } to failures[p.engine.id] }
                 .collectLatest { (queues, failure) ->
                     viewer.failure = if (queues == null) failure else null
                     if (queues == null) return@collectLatest
+                    viewer.beginEngine(p.engine.id)
                     viewer.approximation = queues.approximation
                     viewer.controls = queues.controls
                     coroutineScope {
@@ -176,11 +217,21 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
         LaunchedEffect(current) { viewer.settle() }
-        LaunchedEffect(current, ref, ahead, viewer.statuses, viewer.boostStatuses, boostOn) {
+        // The other set-up engines: their pictures near the current frame are read too, so that a switch has them at once.
+        val none = remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, EngineProgress>>(emptyMap()) }
+        val progress by (previews?.progress ?: none).collectAsState()
+        val others = p.setUpEngines.map { it.id }.filter { it != viewer.engine }
+        LaunchedEffect(current, ref, ahead, viewer.engine, viewer.statuses, viewer.boostStatuses, boostOn, progress, others) {
             val window = LinkedHashMap<Int, PreviewStatus?>()
+            val mine = viewer.engine
             // Boosted pictures first: the ring keeps the earlier slots when it has to evict.
-            if (boostOn) for (slot in listOfNotNull(current, ref)) window[boostSlot(slot)] = viewer.boostStatuses[slot]
-            for (slot in listOfNotNull(current, ref) + ahead) window[slot] = viewer.statuses[slot]
+            if (boostOn) for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, boostSlot(slot))] = viewer.boostStatuses[slot]
+            for (slot in listOfNotNull(current, ref) + ahead) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
+            // Last, so they are the first to go when the ring is full or over its memory limit.
+            for (id in others) {
+                val statuses = previews?.queuesOf(id)?.normal?.statuses?.value ?: continue
+                for (slot in ahead.take(PREREAD_AHEAD).let { listOf(current) + it }) window.putIfAbsent(viewer.ringSlot(id, slot), statuses[slot])
+            }
             viewer.ring.request(window)
         }
         LaunchedEffect(playback, mode) {
