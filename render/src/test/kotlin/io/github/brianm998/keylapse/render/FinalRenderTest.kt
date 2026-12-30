@@ -167,7 +167,7 @@ class FinalRenderTest {
     @Test fun aFrameInTheWrongFormatIsRetriedThenReportedAndNeverEncoded() = runBlocking {
         val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
         val formats = mutableListOf<PhotoFormat>()
-        val encoded = mutableListOf<List<Path>>()
+        val encoded = mutableListOf<Path>()
         val wrong = { dir: Path ->
             val inner = engine(dir)
             object : RawEngine by inner {
@@ -182,7 +182,7 @@ class FinalRenderTest {
         }
         val recording = object : RenderEncoder by encoder {
             override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
-                encoded += images.all
+                encoded.addAll(images.all)
                 return encoder.encode(images, expected, target, sourceFormats)
             }
         }
@@ -195,8 +195,8 @@ class FinalRenderTest {
             assertEquals(listOf(2), events.filterIsInstance<RenderEvent.Skipped>().map { it.frame.index }, "$format")
             assertIs<RenderEvent.Incomplete>(events.last())
             assertTrue(formats.all { it == format }, "the engine is asked for $format, also on the retry: $formats")
-            assertEquals(2, encoded.single().size)
-            assertTrue(encoded.single().all { it.fileName.toString().endsWith("." + format.extension) })
+            assertEquals(2, encoded.size, "$encoded")
+            assertTrue(encoded.all { it.fileName.toString().endsWith("." + format.extension) })
         }
     }
 
