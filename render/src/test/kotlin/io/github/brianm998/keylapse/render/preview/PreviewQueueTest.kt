@@ -48,6 +48,84 @@ class PreviewQueueTest {
 
     private fun PreviewQueue.ready() = statuses.value.values.all { it is PreviewStatus.Ready }
 
+    /** Proxies for the frames in [have] at the factor given; every other frame has none. */
+    private inner class Proxies(val factors: Map<Int, Int>) : PreviewInputProvider {
+        val opened = mutableListOf<Int>()
+        val open = mutableSetOf<Int>()
+        override fun inputFor(job: FrameJob, detail: PreviewDetail): PreviewInput =
+            factors[job.index]?.takeIf { detail != PreviewDetail.FULL }?.let { PreviewInput.Proxy(it) } ?: PreviewInput.Full
+        override fun open(job: FrameJob, input: PreviewInput): PreviewSource? {
+            if (input !is PreviewInput.Proxy) return null
+            opened.add(job.index)
+            open.add(job.index)
+            return PreviewSource(root.resolve("proxy-${job.index}.dng"), input) { open.remove(job.index) }
+        }
+    }
+
+    private val seen = mutableListOf<List<FrameJob>>()
+    private var failProxies = false
+    private val proxyEngine = object : RawEngine by fake {
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+            seen.add(jobs)
+            if (failProxies && jobs.any { it.fromProxy }) return flowOf(*jobs.map { FrameResult.Failed(it.index, "bad proxy", true) }.toTypedArray())
+            return fake.renderPreviews(jobs, longEdge)
+        }
+    }
+
+    private fun TestScope.proxyQueue(p: Proxies?, detail: PreviewDetail = PreviewDetail.EIGHTH, parallel: Int = 1) =
+        PreviewQueue(scopeFor(testScheduler), proxyEngine, "1.0", cache, 32, parallel, BatchPolicy(4, 4), p, detail)
+
+    @Test fun `a proxy is used when there is one and the original when there is none, never mixed in a call`() = runTest {
+        val p = Proxies(mapOf(0 to 8, 1 to 8, 3 to 8, 4 to 4))
+        val q = proxyQueue(p)
+        q.setFrames(jobs(5))
+        advanceUntilIdle()
+        assertTrue(q.ready())
+        for (call in seen) assertEquals(1, call.map { it.fromProxy }.toSet().size, "a call mixes proxies and originals")
+        val byIndex = seen.flatten().associateBy { it.index }
+        assertEquals(setOf(0, 1, 3, 4), byIndex.filterValues { it.fromProxy }.keys)
+        assertEquals(root.resolve("proxy-0.dng"), byIndex.getValue(0).source)
+        assertEquals(photos.resolve("IMG_002.raw"), byIndex.getValue(2).source)
+        // 8x and 4x proxies are different inputs: never together.
+        assertTrue(seen.none { c -> c.any { it.index == 4 } && c.any { it.index != 4 } })
+        assertTrue(p.open.isEmpty(), "proxies are released when the render ends")
+    }
+
+    @Test fun `a proxy picture never answers a full request`() = runTest {
+        val q = proxyQueue(Proxies(mapOf(0 to 8)))
+        q.setFrames(jobs(1))
+        advanceUntilIdle()
+        assertTrue(seen.single().single().fromProxy)
+        q.setDetail(PreviewDetail.FULL)
+        advanceUntilIdle()
+        assertEquals(2, seen.size)
+        assertFalse(seen.last().single().fromProxy)
+    }
+
+    @Test fun `a failed proxy render is repeated once from the original and the proxy is not used again`() = runTest {
+        failProxies = true
+        val p = Proxies(mapOf(0 to 8, 1 to 8))
+        val q = proxyQueue(p)
+        q.setFrames(jobs(2))
+        advanceUntilIdle()
+        assertTrue(q.ready())
+        assertEquals(listOf(true, true, false, false), seen.flatten().map { it.fromProxy })
+        val opened = p.opened.size
+        q.setFrames(jobs(2, mapOf(0 to 1.0)))
+        advanceUntilIdle()
+        assertTrue(q.ready())
+        assertFalse(seen.last().single().fromProxy)
+        assertEquals(opened, p.opened.size)
+    }
+
+    @Test fun `without a provider the queue renders from the originals`() = runTest {
+        val q = proxyQueue(null)
+        q.setFrames(jobs(3))
+        advanceUntilIdle()
+        assertTrue(q.ready())
+        assertTrue(seen.flatten().none { it.fromProxy })
+    }
+
     @Test fun `unchanged keys are never rendered again, even after a restart`() = runTest {
         val c = cache
         val q = queue(c)

@@ -68,15 +68,22 @@ class PreviewQueue(
     private val previewSize: Int,
     private val maxParallel: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 12),
     private val batches: BatchPolicy = BatchPolicy(),
+    /** Chooses proxies for previews (see [PreviewInputProvider]). Without it every preview is rendered from the original. */
+    private val inputs: PreviewInputProvider? = null,
+    detail: PreviewDetail = PreviewDetail.FULL,
 ) {
-    private class Entry(val job: FrameJob, val key: PreviewKey?, var status: PreviewStatus) {
+    private class Entry(val job: FrameJob, var key: PreviewKey?, var status: PreviewStatus) {
         var lease: PreviewCache.Lease? = null
 
         /** The batch rendering this frame. A frame can leave and return while its old batch is still stopping. */
         var owner: Batch? = null
     }
 
-    private class Batch(val members: Map<Int, PreviewKey>) { lateinit var job: Job }
+    /** All members of a batch have the same [input] ([PreviewInput.Full] or one proxy kind): one engine call never mixes them. */
+    private class Batch(val members: Map<Int, PreviewKey>, val input: PreviewInput) {
+        lateinit var job: Job
+        val sources = HashMap<Int, PreviewSource>()
+    }
 
     private val lock = Any()
     private val entries = HashMap<Int, Entry>()
@@ -86,6 +93,11 @@ class PreviewQueue(
     private var soon: Set<Int> = emptySet()
     private var held = false
     private var reach = Reach.ALL
+    private var detail = detail
+    private var frames: List<FrameJob> = emptyList()
+
+    /** Originals whose proxy failed to render: the proxy is not used again for them in this session. */
+    private val badProxies = HashSet<String>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val state = MutableStateFlow<Map<Int, PreviewStatus>>(emptyMap())
 
@@ -112,19 +124,24 @@ class PreviewQueue(
     /** Replaces the frames. Unchanged frames keep their status; changed ones go back to waiting. */
     fun setFrames(jobs: List<FrameJob>) {
         synchronized(lock) {
+            frames = jobs
             val old = HashMap(entries)
             entries.clear()
             for (job in jobs) {
                 val prior = old.remove(job.index)
                 val key = try {
-                    PreviewKey.of(job, engine.id, engineVersion, previewSize)
+                    PreviewKey.of(job, engine.id, engineVersion, previewSize, inputFor(job))
                 } catch (e: java.io.IOException) {
                     prior?.lease?.close()
                     entries[job.index] = Entry(job, null, PreviewStatus.Failed("source unavailable: ${e.message}"))
                     continue
                 }
-                if (prior != null && prior.key == key) {
-                    entries[job.index] = Entry(job, key, prior.status).also { it.lease = prior.lease; it.owner = prior.owner }
+                // A ready picture from the original is as good as one from a proxy: it stays when a proxy appears.
+                val keepFull = prior != null && prior.status is PreviewStatus.Ready && prior.key?.input == PreviewInput.Full &&
+                    prior.key == key.copy(input = PreviewInput.Full)
+                if (prior != null && (prior.key == key || keepFull)) {
+                    val kept = if (keepFull) prior!!.key else key
+                    entries[job.index] = Entry(job, kept, prior.status).also { it.lease = prior.lease; it.owner = prior.owner }
                     continue
                 }
                 prior?.lease?.close()
@@ -134,6 +151,23 @@ class PreviewQueue(
             old.values.forEach { it.lease?.close() }
             changed()
         }
+    }
+
+    private fun originalOf(job: FrameJob) = job.source.toAbsolutePath().normalize().toString()
+
+    private fun inputFor(job: FrameJob): PreviewInput {
+        val provider = inputs ?: return PreviewInput.Full
+        if (originalOf(job) in badProxies) return PreviewInput.Full
+        return provider.inputFor(job, detail)
+    }
+
+    /** Wants another level of detail; every frame is keyed again, so pictures of another detail are not shown. */
+    fun setDetail(detail: PreviewDetail) {
+        synchronized(lock) {
+            if (this.detail == detail) return
+            this.detail = detail
+        }
+        setFrames(synchronized(lock) { frames })
     }
 
     /**
@@ -210,22 +244,67 @@ class PreviewQueue(
         if (running.size >= maxParallel) return null
         val c = current
         val limit = if (held) minOf(0, reach.maxRank) else reach.maxRank
-        val waiting = entries.entries
-            .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null && rank(it.key) <= limit }
-            .sortedWith(compareBy({ rank(it.key) }, { if (c == null) it.key else abs(it.key - c) }, { it.key }))
-        if (waiting.isEmpty()) return null
-        val user = rank(waiting.first().key) < 3
-        val take = waiting.filter { (rank(it.key) < 3) == user }.take(if (user) batches.userBatch else batches.backgroundBatch)
-        val members = take.associate { it.key to it.value.key!! }
-        val batch = Batch(members)
-        for (i in members.keys) entries.getValue(i).apply { status = PreviewStatus.Rendering; owner = batch }
-        running.add(batch)
-        state.value = entries.mapValues { it.value.status }
-        return batch
+        while (true) {
+            val waiting = entries.entries
+                .filter { it.value.status == PreviewStatus.Waiting && it.value.key != null && rank(it.key) <= limit }
+                .sortedWith(compareBy({ rank(it.key) }, { if (c == null) it.key else abs(it.key - c) }, { it.key }))
+            if (waiting.isEmpty()) return null
+            val user = rank(waiting.first().key) < 3
+            val take = waiting.filter { (rank(it.key) < 3) == user }.take(if (user) batches.userBatch else batches.backgroundBatch)
+            // A proxy may have appeared or gone since the key was made: look again, and key the frame by what is used.
+            val members = LinkedHashMap<Int, PreviewKey>()
+            val sources = HashMap<Int, PreviewSource>()
+            var kind: PreviewInput? = null
+            var progressed = false
+            for ((i, e) in take) {
+                val wanted = inputFor(e.job)
+                val source = if (wanted is PreviewInput.Proxy) inputs?.open(e.job, wanted) else null
+                val input = source?.input ?: PreviewInput.Full
+                val key = e.key!!
+                if (key.input != input) {
+                    val rekeyed = try {
+                        PreviewKey.of(e.job, engine.id, engineVersion, previewSize, input)
+                    } catch (ex: java.io.IOException) {
+                        source?.close()
+                        e.status = PreviewStatus.Failed("source unavailable: ${ex.message}")
+                        progressed = true
+                        continue
+                    }
+                    e.key = rekeyed
+                    val hit = cache.lookup(rekeyed)
+                    if (hit != null) {
+                        source?.close()
+                        e.status = PreviewStatus.Ready(hit)
+                        progressed = true
+                        continue
+                    }
+                }
+                if (kind != null && kind != input) { source?.close(); continue }
+                kind = input
+                members[i] = e.key!!
+                if (source != null) sources[i] = source
+            }
+            if (members.isEmpty()) {
+                if (!progressed) return null
+                state.value = entries.mapValues { it.value.status }
+                continue
+            }
+            val batch = Batch(members, kind!!)
+            batch.sources.putAll(sources)
+            for (i in members.keys) entries.getValue(i).apply { status = PreviewStatus.Rendering; owner = batch }
+            running.add(batch)
+            state.value = entries.mapValues { it.value.status }
+            return batch
+        }
     }
 
     private fun prepareBatch(batch: Batch) {
-        val jobs = batch.members.keys.sorted().map { entries.getValue(it).job }
+        // Rendering from a proxy: the same job pointing at the proxy file. The index and settings stay the frame's own.
+        val jobs = batch.members.keys.sorted().map { i ->
+            val job = entries.getValue(i).job
+            val source = batch.sources[i]
+            if (source == null) job else job.copy(source = source.file, fromProxy = true)
+        }
         batch.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val seen = HashSet<Int>()
@@ -243,6 +322,7 @@ class PreviewQueue(
             }
         }
         batch.job.invokeOnCompletion {
+            batch.sources.values.forEach { it.close() }
             synchronized(lock) {
                 running.remove(batch)
                 // Frames of a cancelled batch that are still its own go back to waiting. One that a newer
@@ -256,10 +336,34 @@ class PreviewQueue(
         }
     }
 
+    /**
+     * A render from a proxy failed: render that frame once more from the original, and use no proxy for it again
+     * in this session. Returns false when the frame is no longer the batch's to decide.
+     */
+    private fun retryFromOriginal(batch: Batch, index: Int, key: PreviewKey): Boolean = synchronized(lock) {
+        val e = entries[index] ?: return false
+        if (e.key != key || e.owner !== batch || e.status is PreviewStatus.Ready) return false
+        badProxies.add(originalOf(e.job))
+        val full = try {
+            PreviewKey.of(e.job, engine.id, engineVersion, previewSize, PreviewInput.Full)
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        e.key = full
+        e.owner = null
+        val hit = cache.lookup(full)
+        e.status = if (hit != null) PreviewStatus.Ready(hit) else PreviewStatus.Waiting
+        changed()
+        true
+    }
+
     private fun apply(batch: Batch, result: FrameResult) {
         val key = batch.members[result.index] ?: return
         val outcome: PreviewStatus = when (result) {
-            is FrameResult.Failed -> PreviewStatus.Failed(result.reason)
+            is FrameResult.Failed -> {
+                if (batch.input is PreviewInput.Proxy && retryFromOriginal(batch, result.index, key)) return
+                PreviewStatus.Failed(result.reason)
+            }
             is FrameResult.Ok -> try {
                 PreviewStatus.Ready(cache.put(key, result.file))
             } catch (e: java.io.IOException) {

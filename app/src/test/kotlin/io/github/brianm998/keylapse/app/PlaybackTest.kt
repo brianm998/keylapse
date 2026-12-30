@@ -11,6 +11,8 @@ import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.app.ui.frame.*
 import io.github.brianm998.keylapse.app.ui.compare.CompareView
+import io.github.brianm998.keylapse.app.ui.shell.*
+import androidx.compose.ui.graphics.asSkiaBitmap
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.project.*
@@ -200,5 +202,121 @@ class PlaybackTest {
             worker.cancelAndJoin()
         }
         Unit
+    }
+
+    private fun twoEngineProject(dir: Path, count: Int): Project {
+        val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        val record = EngineRecord(
+            version = "1", keyframes = KeyframeLayer(listOf(Keyframes(key, listOf(Keyframe(1, SettingValue.Numeric(1.0)))))),
+        )
+        return Project(
+            dir.toString(), (1..count).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("adobe", "1"),
+            preview = PreviewSettings(64, 48), engines = mapOf("adobe" to record, "rawtherapee" to record),
+        )
+    }
+
+    private fun red(picture: Picture) = picture.bitmap!!.asSkiaBitmap().getColor(2, 2) ushr 16 and 255
+
+    @Test
+    fun switchingEngineWhilePlayingKeepsPlayingAndLaterFramesComeFromTheChosenEngine(@TempDir dir: Path) = runBlocking {
+        val app = AppState(this)
+        app.open(dir.resolve("test"), twoEngineProject(dir, 10))
+        val adobe = Files.createDirectory(dir.resolve("a")).let { jpeg(it, 64, 48, bright = true) }
+        val other = Files.createDirectory(dir.resolve("r")).let { jpeg(it, 64, 48, bright = false) }
+        val viewer = Viewer(app, 10)
+        viewer.wanted = "adobe"
+        viewer.beginEngine("adobe")
+        viewer.statuses = (1..10).associateWith { adobe }
+        val worker = launch { viewer.ring.run(64) }
+        suspend fun load(engine: String, statuses: Map<Int, PreviewStatus>, frames: IntRange) {
+            viewer.ring.request(frames.associate { viewer.ringSlot(engine, it) to statuses[it] })
+            withTimeout(10_000) { while (frames.any { viewer.ring.peek(viewer.ringSlot(engine, it)) == null }) yield() }
+        }
+        try {
+            load("adobe", viewer.statuses, 1..8)
+            assertNull(viewer.picture(5).mark)
+            assertTrue(red(viewer.picture(5)) > 0x80)
+            val player = viewer.player
+            player.rate(30)
+            player.loop = true
+            app.chooseFrame(2)
+            player.play()
+            player.tick(0) { true }
+            player.tick(100_000_000) { true }
+            assertEquals(5, app.currentFrame.value)
+            viewer.zoom.set(2f)
+            val steps = app.history.value?.entries?.size
+
+            // Switch: through the same path as the left panel, which makes no history step.
+            assertTrue(app.switchEngine(EngineRef("rawtherapee", "1")))
+            assertEquals(steps, app.history.value?.entries?.size)
+            viewer.wanted = "rawtherapee"
+            viewer.beginEngine("rawtherapee")
+            viewer.statuses = (1..10).associateWith { other }
+            assertEquals(PlaybackState.PLAYING, app.playback.value)
+            assertEquals(30, player.fps)
+            assertTrue(player.loop)
+            assertEquals(5, app.currentFrame.value)
+            assertEquals(2f, viewer.zoom.scale)
+
+            // Not loaded yet: the previous engine's picture stays, marked with its own engine, never as the chosen one.
+            val before = viewer.picture(5)
+            assertTrue(red(before) > 0x80)
+            assertEquals("Showing Adobe until RawTherapee is ready", before.mark)
+
+            player.tick(200_000_000) { viewer.picture(it).mark == null }
+            assertEquals(PlaybackState.PLAYING, app.playback.value)
+            assertEquals(8, app.currentFrame.value)
+            load("rawtherapee", viewer.statuses, 5..10)
+            player.tick(300_000_000) { viewer.picture(it).mark == null }
+            assertEquals(PlaybackState.PLAYING, app.playback.value)
+            assertEquals(1, app.currentFrame.value) // the loop wrapped round from 8
+            player.tick(400_000_000) { true }
+            assertEquals(4, app.currentFrame.value)
+            load("rawtherapee", viewer.statuses, 1..4)
+            val shown = viewer.picture(4)
+            assertNull(shown.mark)
+            assertTrue(red(shown) < 0x80)
+        } finally { worker.cancelAndJoin() }
+    }
+
+    @Test
+    fun switchingEngineWhileStoppedKeepsFrameZoomAndReference(@TempDir dir: Path) = runBlocking {
+        val app = AppState(this)
+        app.open(dir.resolve("test"), twoEngineProject(dir, 10))
+        val viewer = Viewer(app, 10)
+        viewer.wanted = "adobe"
+        viewer.beginEngine("adobe")
+        app.chooseFrame(7)
+        viewer.reference = 3
+        viewer.zoom.set(4f)
+        viewer.zoom.pan(Offset(0.1f, 0.2f))
+        viewer.player.rate(48)
+        assertTrue(app.switchEngine(EngineRef("rawtherapee", "1")))
+        viewer.wanted = "rawtherapee"
+        viewer.beginEngine("rawtherapee")
+        assertEquals(7, app.currentFrame.value)
+        assertEquals(3, viewer.reference)
+        assertEquals(4f, viewer.zoom.scale)
+        assertEquals(Offset(0.1f, 0.2f), viewer.zoom.offset)
+        assertEquals(48, viewer.player.fps)
+        assertEquals(PlaybackState.STOPPED, app.playback.value)
+    }
+
+    @Test
+    fun nextEngineGoesRoundTheSetUpEnginesAndHasItsOwnKey() = runBlocking {
+        val project = twoEngineProject(Path.of("src"), 3)
+        assertEquals(listOf("adobe", "rawtherapee"), setUpEngineIds(project))
+        assertEquals("rawtherapee", nextSetUpEngine(project))
+        assertEquals("adobe", nextSetUpEngine(project.withEngine(EngineRef("rawtherapee", "1"))))
+        assertNull(nextSetUpEngine(project.copy(engines = project.engines - "rawtherapee")))
+        assertNull(nextSetUpEngine(null))
+        var asked = 0
+        val commands = shortcuts(true, AppState(this), nextEngine = { asked++ }) {}
+        assertEquals(commands.size, commands.map { it.keys }.distinct().size)
+        val next = commands.single { it.label == "Next engine" }
+        assertEquals("View", next.menu)
+        next.invoke()
+        assertEquals(1, asked)
     }
 }

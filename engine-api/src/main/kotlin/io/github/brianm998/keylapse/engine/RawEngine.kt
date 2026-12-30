@@ -17,8 +17,11 @@ sealed interface OpenResult {
     data class Unsupported(val reason: String) : OpenResult
 }
 
-/** One frame to render: the source, its position in the sequence and its resolved settings by engine key. */
-data class FrameJob(val source: Path, val index: Int, val settings: Map<String, SettingValue>)
+/**
+ * One frame to render: the source, its position in the sequence and its resolved settings by engine key.
+ * [fromProxy] is true only for a preview rendered from a proxy DNG instead of the original raw; finals never are.
+ */
+data class FrameJob(val source: Path, val index: Int, val settings: Map<String, SettingValue>, val fromProxy: Boolean = false)
 
 sealed interface FrameResult {
     val index: Int

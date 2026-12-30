@@ -11,6 +11,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.playback.engineLabel
+import io.github.brianm998.keylapse.app.thumbs.EngineProgress
+import io.github.brianm998.keylapse.project.Project
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.PlaybackState
@@ -21,13 +26,14 @@ import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 @Composable
-internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null) {
+internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null, engines: EngineSwitchModel? = null) {
     // The bar itself is fixed; only the transport controls scroll, so the selector stays visible at the right end.
     Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             if (viewer == null) Idle(browser) else Transport(viewer)
         }
+        if (engines != null) EngineSwitch(engines)
         if (browser != null) FilterSwitch(browser)
     }
 }
@@ -99,5 +105,45 @@ internal fun FilterSwitch(browser: FrameBrowser) {
             Action("All frames", filter == FrameFilter.ALL, Role.RadioButton) { choose(FrameFilter.ALL) }
             Action("Keyframes", filter == FrameFilter.KEYFRAMES, Role.RadioButton) { choose(FrameFilter.KEYFRAMES) }
         }
+    }
+}
+
+/** The engines that are set up (have a keyframe), in a fixed order that does not change with the active one. */
+internal fun setUpEngineIds(project: Project?): List<String> = project?.setUpEngines?.map { it.id }?.sorted().orEmpty()
+
+/** The set-up engine after the active one, wrapping round; null when fewer than two are set up. */
+internal fun nextSetUpEngine(project: Project?): String? {
+    val ids = setUpEngineIds(project)
+    if (ids.size < 2 || project == null) return null
+    return ids[(ids.indexOf(project.engine.id) + 1) % ids.size]
+}
+
+/** What the engine switch needs: the sequence, the previews' progress and the one way to switch (the left panel's). */
+internal class EngineSwitchModel(
+    val app: AppState,
+    val progress: StateFlow<Map<String, EngineProgress>> = MutableStateFlow(emptyMap()),
+    val choose: (String) -> Unit,
+)
+
+/**
+ * The segmented control of the engines that are set up; nothing with fewer than two. An engine whose previews are
+ * not all finished shows how many are, such as "412 of 832", in its own choice.
+ */
+@Composable
+internal fun EngineSwitch(model: EngineSwitchModel) {
+    val sequence by model.app.sequence.collectAsState()
+    val progress by model.progress.collectAsState()
+    val project = sequence?.project
+    val ids = setUpEngineIds(project)
+    if (project == null || ids.size < 2) return
+    val total = project.frames.size
+    // The count sits inside its engine's choice, so it is always beside the engine it belongs to.
+    fun name(id: String) = progress[id]?.ready?.takeIf { it < total }?.let { "${engineLabel(id)}  $it of $total" } ?: engineLabel(id)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Label("   ")
+        Row(Modifier.clip(RoundedCornerShape(5.dp)).border(1.dp, KeylapseColors.Selected, RoundedCornerShape(5.dp))) {
+            for (id in ids) Action(name(id), id == project.engine.id, Role.RadioButton) { if (id != project.engine.id) model.choose(id) }
+        }
+        Label("   ")
     }
 }

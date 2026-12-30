@@ -26,8 +26,11 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** One staged raw copy for the converter. [raw] is a file in the working folder, never the user's file. */
-data class DngFrame(val index: Int, val raw: Path)
+/**
+ * One staged raw copy for the converter. [raw] is a file in the working folder, never the user's file.
+ * [fromProxy] is true when it is a copy of a proxy DNG: only then may a preview be taken from `PreviewImage`.
+ */
+data class DngFrame(val index: Int, val raw: Path, val fromProxy: Boolean = false)
 
 /** What to make from the converter's full-size JPEG. */
 sealed interface DngOutput {
@@ -160,10 +163,10 @@ class DngConverter(
      * Runs ExifTool over [dngs], as few starts as the command length and count allow. The result is not
      * believed: callers look for each JPEG. Returns whether every call finished.
      */
-    private suspend fun extractJpegs(dngs: List<Path>, jpgDir: Path, work: Path, logName: String): Boolean {
+    private suspend fun extractJpegs(dngs: List<Path>, jpgDir: Path, work: Path, logName: String, tag: String = "JpgFromRaw"): Boolean {
         if (dngs.isEmpty()) return true
         for (dng in dngs) Files.deleteIfExists(jpgOf(dng, jpgDir))
-        val fixed = exiftool + listOf("-b", "-JpgFromRaw", "-w", jpgDir.resolve("%f.jpg").toString())
+        val fixed = exiftool + listOf("-b", "-$tag", "-w", jpgDir.resolve("%f.jpg").toString())
         var finished = true
         for ((number, group) in batchArguments(dngs, { it.toString() }, fixed).withIndex()) {
             val spec = ProcessSpec(
@@ -185,6 +188,13 @@ class DngConverter(
         if (!Files.isRegularFile(jpg, NOFOLLOW_LINKS)) {
             // The shared call left nothing for this frame: try it alone, so one bad DNG cannot fail its neighbours.
             if (!extractJpegs(listOf(dng), jpgDir, work, "$name-exiftool-${frame.index}")) {
+                return failed("ExifTool did not finish for ${dng.fileName}", true)
+            }
+        }
+        // From an 8x proxy the converter writes no JpgFromRaw; the picture is in PreviewImage [TESTED: 19.1, see the guide].
+        // Only a proxy preview may use it: for a full raw PreviewImage is a 1024 px picture, so that frame must fail.
+        if (!Files.isRegularFile(jpg, NOFOLLOW_LINKS) && frame.fromProxy && output is DngOutput.Preview) {
+            if (!extractJpegs(listOf(dng), jpgDir, work, "$name-exiftool-preview-${frame.index}", tag = "PreviewImage")) {
                 return failed("ExifTool did not finish for ${dng.fileName}", true)
             }
         }

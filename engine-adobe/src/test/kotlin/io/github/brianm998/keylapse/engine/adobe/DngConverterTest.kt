@@ -87,6 +87,18 @@ class DngConverterTest {
         assertIs<FrameResult.Ok>(results[2])
     }
 
+    @Test fun `a proxy without JpgFromRaw gives its preview from PreviewImage, a full raw does not`() = runBlocking {
+        val scratch = Files.createDirectories(dir.resolve("scratch"))
+        val proxy = DngFrame(0, Files.writeString(scratch.resolve("frame-0.dng"), "previewonly"), fromProxy = true)
+        val full = DngFrame(1, Files.writeString(scratch.resolve("frame-1.ARW"), "previewonly"))
+        val results = converter().render(listOf(proxy, full), DngOutput.Preview(100), scratch, dir.resolve("results"))
+        assertIs<FrameResult.Ok>(results[0])
+        assertIs<FrameResult.Failed>(results[1])
+        // The 8-bit final route never uses PreviewImage, proxy or not.
+        val final = DngFrame(2, Files.writeString(scratch.resolve("frame-2.dng"), "previewonly"), fromProxy = true)
+        assertIs<FrameResult.Failed>(converter().render(listOf(final), DngOutput.EightBitFinal, scratch, dir.resolve("finals")).single())
+    }
+
     @Test fun `missing, empty and previewless outputs fail the frame`() {
         val results = run("empty", "nopreview")
         assertTrue(results.all { it is FrameResult.Failed })
