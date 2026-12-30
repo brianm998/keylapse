@@ -20,6 +20,17 @@ class GithubConfigTest {
     }
 
     @Test
+    fun anOlderGithubTokenLineInTheFileIsUsedLast() {
+        val dir = Generated.tmp()
+        val file = dir.resolve("github.env")
+        Files.writeString(file, "GITHUB_TOKEN=old-name\n")
+        assertEquals("old-name", GithubConfig.load(emptyMap(), file).token.reveal())
+        assertEquals("from-env", GithubConfig.load(mapOf("KEYLAPSE_CORPUS_TOKEN" to "from-env"), file).token.reveal())
+        Files.writeString(file, "GITHUB_TOKEN=old-name\nKEYLAPSE_CORPUS_TOKEN=new-name\n")
+        assertEquals("new-name", GithubConfig.load(emptyMap(), file).token.reveal())
+    }
+
+    @Test
     fun repositoryDefaultsAndMissingTokenNamesTheVariableOnly() {
         assertEquals("keylapse-corpus", GithubConfig.load(mapOf("KEYLAPSE_CORPUS_TOKEN" to "t0k3n"), null).repository)
         val e = assertFailsWith<GithubRefused> { GithubConfig.load(emptyMap(), Generated.tmp().resolve("none.env")) }

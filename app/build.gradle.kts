@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":video"))
     implementation(project(":render"))
     implementation(project(":transfer"))
+    implementation(project(":corpus"))
 
     implementation(libs.coroutines.core)
     implementation(libs.serialization.json)
