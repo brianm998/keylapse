@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.state
 
 import io.github.brianm998.keylapse.core.KeyframeLayer
+import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.ProjectFile
 import kotlinx.coroutines.CoroutineScope
@@ -124,21 +125,23 @@ class AppState(
 
     fun execute(command: EditCommand): EditResult = synchronized(lock) {
         val h = _history.value ?: return EditResult.Rejected("no sequence is open")
+        // The open project, not the history's snapshot: a plain engine switch is not a history step.
+        val current = _sequence.value!!.project
         val result = try {
-            command.apply(h.project)
+            command.apply(current)
         } catch (e: IllegalArgumentException) {
             return EditResult.Rejected(e.message ?: "invalid edit")
         } catch (e: IllegalStateException) {
             return EditResult.Rejected(e.message ?: "invalid edit")
         }
-        if (result === h.project) return EditResult.NoChange
+        if (result === current) return EditResult.NoChange
         val window = when {
             !gesture -> mergeWindowMillis
             gestureFirst -> Long.MIN_VALUE
             else -> Long.MAX_VALUE
         }
         if (gesture) gestureFirst = false
-        publish(h.record(command, result, clock.millis(), window))
+        publish(h.record(command, result, clock.millis(), window, from = current.engine), result)
         EditResult.Applied
     }
 
@@ -157,6 +160,21 @@ class AppState(
     /** Jumps to an entry of [History.labels]; 0 is the opened state. */
     fun jumpToHistory(index: Int) = synchronized(lock) {
         _history.value?.let { if (index != it.position) restore(it.jumpTo(index)) }
+    }
+
+    /**
+     * Makes [engine] the active one of the open project without a history step: both engines keep what they have,
+     * and redo steps stay. Anything running for the old engine (a deflicker run) is stopped. False when nothing changed.
+     */
+    fun switchEngine(engine: EngineRef): Boolean = synchronized(lock) {
+        val seq = _sequence.value ?: return false
+        if (engine.id == seq.project.engine.id) return false
+        val next = seq.project.withEngine(engine)
+        _sequence.value = seq.copy(project = next)
+        deflicker.reset(next.analysis)
+        pruneSelection()
+        saver.markChanged()
+        true
     }
 
     private var anchor = 1
@@ -238,15 +256,27 @@ class AppState(
 
     private fun clampFrame(frame: Int): Int = frame.coerceIn(1, maxOf(1, _sequence.value?.frameCount ?: 1))
 
+    /**
+     * Shows the project at the history's new position with the engine the moved-over step edited: going back
+     * over a step shows the engine it began with (or the one it edited), going forward the one it ended with.
+     */
     private fun restore(h: History) {
-        if (h.project.analysis != _sequence.value?.project?.analysis) deflicker.reset(h.project.analysis)
-        publish(h)
+        val old = _history.value!!
+        val engine = when {
+            h.position < old.position -> old.entries[h.position].shownOnUndo
+            else -> old.entries.getOrNull(h.position - 1)?.after?.engine ?: h.project.engine
+        }
+        val shown = h.project.let { if (it.engine == engine) it else it.copy(engine = engine) }
+        publish(h, shown, resetDeflicker = true)
     }
 
-    private fun publish(h: History) {
-        _history.value = h
+    /** [resetDeflicker]: the deflicker controls follow the project's analysis, which an undo or a jump can change. */
+    private fun publish(h: History, shown: Project, resetDeflicker: Boolean = false) {
         val seq = _sequence.value!!
-        _sequence.value = seq.copy(project = h.project)
+        val before = seq.project
+        _history.value = h
+        _sequence.value = seq.copy(project = shown)
+        if (before.engine.id != shown.engine.id || (resetDeflicker && shown.analysis != before.analysis)) deflicker.reset(shown.analysis)
         pruneSelection()
         saver.markChanged()
     }

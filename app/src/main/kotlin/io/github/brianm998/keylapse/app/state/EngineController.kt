@@ -68,7 +68,32 @@ data class EngineStatus(
     val versionChange: EngineLockStatus.VersionChanged? = null,
     /** Words about a run of the bit-depth check that could not finish. */
     val checkError: String? = null,
+    /** Why the last switch to another engine was refused, in words for the user. */
+    val switchProblem: String? = null,
 )
+
+/** A switch that waits for the user's answer: [keyframeFrames] frames would get keyframes for [name]. */
+data class PendingSwitch(
+    val kind: EngineKind,
+    val name: String,
+    val keyframeFrames: Int,
+    /** The engine that is active now; the switch is dropped if that changes. */
+    val from: EngineRef,
+)
+
+/** What [EngineController.choose] did. */
+sealed interface SwitchOutcome {
+    /** Nothing to do: the engine is the active one, or no sequence is open (it is kept for the next import). */
+    data object Unchanged : SwitchOutcome
+
+    data object Switched : SwitchOutcome
+
+    /** The user is asked first; see [EngineController.pending]. */
+    data class Asked(val pending: PendingSwitch) : SwitchOutcome
+
+    /** Nothing changed; [reason] is shown to the user. */
+    data class Refused(val reason: String) : SwitchOutcome
+}
 
 /**
  * The engine choice of the left panel. It applies the default-engine table to this machine through
@@ -93,6 +118,14 @@ class EngineController(
     @Volatile
     private var checkError: String? = null
 
+    @Volatile
+    private var switchProblem: String? = null
+
+    private val _pending = MutableStateFlow<PendingSwitch?>(null)
+
+    /** A switch to an engine without keyframes, waiting for Re-create or Cancel. Nothing has changed yet. */
+    val pending: StateFlow<PendingSwitch?> = _pending
+
     private val probeFolder: Path get() = wiring.workBase.resolve("engine-probe")
 
     /** Counts refreshes as they start. A result of an older one is dropped, so the newest change wins. */
@@ -107,6 +140,12 @@ class EngineController(
                 .drop(1)
                 .collect { refresh() }
         }
+        scope.launch {
+            app.sequence.collect { now ->
+                val waiting = _pending.value
+                if (waiting != null && now?.project?.engine != waiting.from) _pending.value = null
+            }
+        }
     }
 
     /**
@@ -118,10 +157,17 @@ class EngineController(
     suspend fun refresh(followProject: Boolean = true): EngineStatus = withContext(ioContext) {
         val mine = generation.incrementAndGet()
         val project = if (followProject) app.sequence.value?.project else null
+        val want = if (project != null) EngineKind.parse(project.engine.id) else requested
+        val next = evaluate(project, want).copy(switchProblem = switchProblem)
+        synchronized(generation) { if (generation.get() == mine) _status.value = next }
+        next
+    }
+
+    /** The status for [want] as it would be, without publishing it. */
+    private suspend fun evaluate(project: Project?, want: EngineKind?): EngineStatus {
         val store = VerificationStore(wiring.verificationFolder)
         val facts = wiring.facts(store)
         val decision = EngineChoice.decide(facts)
-        val want = if (project != null) EngineKind.parse(project.engine.id) else requested
         val selection = EngineChoice.select(facts, want)
         val chosen = (selection as? EngineSelection.Chosen)?.option
         val rows = EngineKind.entries.map { kind ->
@@ -136,21 +182,16 @@ class EngineController(
                     ?: (EngineChoice.select(facts, kind) as? EngineSelection.Refused)?.reason.orEmpty(),
             )
         }
-        val next = if (chosen == null) {
-            EngineStatus(rows, problem = (selection as EngineSelection.Refused).reason)
-        } else {
-            val engine = wiring.engineFor(chosen, probeFolder)
-            when (val d = engine.detect()) {
-                Detection.NotInstalled -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine is not installed.")
-                is Detection.Broken -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine does not work: ${d.reason}.")
-                is Detection.Installed -> {
-                    val ref = EngineRef(engine.id, d.version)
-                    EngineStatus(rows, chosen, ref, bitDepth(chosen, ref, store), null, versionChange(project, ref), checkError)
-                }
+        if (chosen == null) return EngineStatus(rows, problem = (selection as EngineSelection.Refused).reason)
+        val engine = wiring.engineFor(chosen, probeFolder)
+        return when (val d = engine.detect()) {
+            Detection.NotInstalled -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine is not installed.")
+            is Detection.Broken -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine does not work: ${d.reason}.")
+            is Detection.Installed -> {
+                val ref = EngineRef(engine.id, d.version)
+                EngineStatus(rows, chosen, ref, bitDepth(chosen, ref, store), null, versionChange(project, ref), checkError)
             }
         }
-        synchronized(generation) { if (generation.get() == mine) _status.value = next }
-        next
     }
 
     /** The controls the engine in use publishes for the installed version; empty when no engine can be used. */
@@ -183,20 +224,84 @@ class EngineController(
     private fun versionChange(project: Project?, ref: EngineRef): EngineLockStatus.VersionChanged? =
         project?.checkEngine(ref) as? EngineLockStatus.VersionChanged
 
-    /** Uses [kind] from now on: for the next import, and for the open project, which is then locked to it. */
-    suspend fun choose(kind: EngineKind) {
-        requested = kind
-        checkError = null
-        val after = refresh(followProject = false)
-        val ref = after.installed
+    /**
+     * Uses [kind] from now on: for the next import, and for the open project. Every way of switching comes here.
+     * An engine that is already set up for the project (or when the active one has no keyframes) is switched to at
+     * once. Otherwise [pending] asks first and nothing changes until [confirmSwitch]. A target that is not installed
+     * or does not work refuses the switch with the reason and changes nothing.
+     */
+    suspend fun choose(kind: EngineKind): SwitchOutcome {
+        clearSwitchProblem()
+        _pending.value = null
         val project = app.sequence.value?.project
-        if (ref != null && project != null && project.engine.id != ref.id) {
-            app.execute(EditCommand.ChangeEngine(ref))
+        if (project == null) {
+            requested = kind
+            checkError = null
+            refresh(followProject = false)
+            return SwitchOutcome.Unchanged
         }
+        if (project.engine.id == kind.id) {
+            refresh()
+            return SwitchOutcome.Unchanged
+        }
+        val target = withContext(ioContext) { evaluate(null, kind) }
+        val ref = target.installed
+        if (ref == null) return refuse(target.problem ?: "The ${kind.id} engine cannot be used.")
+        val frames = keyframeFrames(project.keyframes)
+        if (frames.isEmpty() || project.recordOf(kind.id).isSetUp) {
+            requested = kind
+            checkError = null
+            app.switchEngine(ref)
+            refresh()
+            return SwitchOutcome.Switched
+        }
+        val waiting = PendingSwitch(kind, displayName(kind).substringBefore(" ("), frames.size, project.engine)
+        _pending.value = waiting
+        return SwitchOutcome.Asked(waiting)
+    }
+
+    private fun clearSwitchProblem() {
+        switchProblem = null
+        if (_status.value.switchProblem != null) _status.value = _status.value.copy(switchProblem = null)
+    }
+
+    private suspend fun refuse(reason: String): SwitchOutcome {
+        switchProblem = reason
         refresh()
+        return SwitchOutcome.Refused(reason)
+    }
+
+    /** Re-create: switches to the pending engine and makes its keyframes from the active engine's, one undo step. */
+    suspend fun confirmSwitch(): SwitchOutcome {
+        val waiting = _pending.value ?: return SwitchOutcome.Unchanged
+        _pending.value = null
+        clearSwitchProblem()
+        val project = app.sequence.value?.project
+        if (project == null || project.engine != waiting.from) return SwitchOutcome.Unchanged
+        val target = withContext(ioContext) { evaluate(null, waiting.kind) }
+        val ref = target.installed ?: return refuse(target.problem ?: "The ${waiting.kind.id} engine cannot be used.")
+        val option = checkNotNull(target.option)
+        val newControls = withContext(ioContext) { wiring.engineFor(option, probeFolder).controls(ref.version) }
+        val oldControls = controls()
+        if (oldControls.isEmpty()) return refuse("The ${project.engine.id} engine is not ready, so its keyframes cannot be read.")
+        return when (val result = app.execute(EditCommand.RecreateKeyframes(ref, oldControls, newControls))) {
+            is EditResult.Rejected -> refuse(result.reason)
+            else -> {
+                requested = waiting.kind
+                checkError = null
+                refresh()
+                SwitchOutcome.Switched
+            }
+        }
+    }
+
+    fun cancelSwitch() {
+        _pending.value = null
     }
 
     fun chooseInBackground(kind: EngineKind): Job = scope.launch { choose(kind) }
+
+    fun confirmSwitchInBackground(): Job = scope.launch { confirmSwitch() }
 
     /** The user accepted the new version: the project is locked to it, and every frame is rendered again. */
     suspend fun acceptVersionChange() {

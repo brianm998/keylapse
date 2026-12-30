@@ -11,6 +11,8 @@ import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.valueAt
+import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 
@@ -150,6 +152,42 @@ sealed interface EditCommand {
             }
             if (!changed) return project
             return project.withKeyframes(KeyframeLayer(updated.values.toList()))
+        }
+    }
+
+    /**
+     * Switches to [engine] and gives it keyframes on every frame that has one on any slider of the active engine,
+     * as one undo step. [from] and [to] are the controls both engines publish; the shared ones are found through
+     * [ControlSpec.shared]. Exposure and temperature take the old engine's value at the frame (its curve, or its base
+     * value; no deflicker offsets), limited to the new range. Tint takes the new engine's default, because the scales
+     * differ. Engine-specific sliders get nothing. The old engine's keyframes are not touched.
+     */
+    data class RecreateKeyframes(val engine: EngineRef, val from: List<ControlSpec>, val to: List<ControlSpec>) : EditCommand {
+        override val name get() = "Re-create keyframes for ${engine.id}"
+
+        override fun apply(project: Project): Project {
+            require(project.engine.id != engine.id) { "the ${engine.id} engine is already the active one" }
+            val frames = keyframeFrames(project.keyframes)
+            require(frames.isNotEmpty()) { "the active engine has no keyframes to re-create" }
+            val made = SharedControl.entries.mapNotNull { shared ->
+                val target = to.firstOrNull { it.shared == shared } ?: return@mapNotNull null
+                val key = ControlKey(target.cliName, target.interpolation, SettingValue.Numeric(target.default))
+                val source = from.firstOrNull { it.shared == shared }
+                val sourceKey = source?.let { ControlKey(it.cliName, it.interpolation, SettingValue.Numeric(it.default)) }
+                val curve = sourceKey?.let { project.keyframes.byControl[it.id] }?.takeIf { it.frames.isNotEmpty() }
+                Keyframes(
+                    key,
+                    frames.map { frame ->
+                        val value = when {
+                            shared == SharedControl.TINT || sourceKey == null -> target.default
+                            curve != null -> (curve.valueAt(frame) as? SettingValue.Numeric)?.value ?: target.default
+                            else -> (project.base.valueOf(sourceKey) as? SettingValue.Numeric)?.value ?: target.default
+                        }
+                        Keyframe(frame, SettingValue.Numeric(value.coerceIn(target.min, target.max)))
+                    },
+                )
+            }
+            return project.withEngine(engine).withKeyframes(KeyframeLayer(made))
         }
     }
 
