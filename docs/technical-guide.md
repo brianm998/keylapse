@@ -78,7 +78,7 @@ sealed interface FrameResult {
 
 ### Test corpus format [DESIGN]
 
-Module `corpus` (depends on `core` and `project`); the rules are pure logic in `core` (`core/corpus`). Nothing here is tested against real raws yet. Real raws stay in the local corpus and a private repository (D16).
+Module `corpus` (depends on `core`, `project` and `process`); the rules are pure logic in `core` (`core/corpus`). Nothing here is tested against real raws yet. Real raws stay in the local corpus and a private repository (D16).
 
 - **Sequence** (versioned JSON, `formatVersion` 1; a newer or missing version is refused): `id`, neutral `label` such as `seq-24mp-01` (resolution class in the label must match the picture size; no place, date or owner), `width`, `height`, frames (name, size, SHA-256), settings per engine, cases.
 - **ID**: SHA-256 over the ordered frame hashes, each followed by a newline. File names, folders and dates are not part of it, so the same photos give the same ID from any folder. A changed byte or a different order gives another ID. A stored ID that does not match the hashes is refused.
