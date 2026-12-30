@@ -39,6 +39,8 @@ A sequence can have keyframes for more than one engine. Click another engine in 
   - **Cancel** keeps the current engine and changes nothing.
 - If the chosen engine is not installed or does not work, Keylapse says why in the Engine group and changes nothing.
 
+Once two engines have keyframes, they stay on the same frames. When you add, move, delete or suggest keyframes in one engine, the other engines that have keyframes follow in the same undo step: a new frame gets a keyframe on each slider that already has some, with the value that engine's curve had there, so its look at that frame does not change; a frame that is no longer a keyframe frame loses its keyframes in the other engines, and a moved keyframe takes the other engines' keyframes with it. Changing a value, or keying another slider on a frame that already has a keyframe, only affects the engine you are editing. A delete that also removes keyframes in another engine says so in the history.
+
 Re-create is in the history; undoing it returns to the engine you came from, and redo shows the new one. A plain switch is saved with the project but is not a history step and does not remove steps you can redo. Undo and redo show the engine that the step edited. Switching closes Suggest Keyframes, stops a running deflicker, and turns Boost off if the new engine cannot do it.
 
 ## Import and edit
