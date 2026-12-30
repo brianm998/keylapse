@@ -5,7 +5,6 @@ import io.github.brianm998.keylapse.engine.AdobeProgram
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
-import io.github.brianm998.keylapse.engine.ImageFormat
 import io.github.brianm998.keylapse.engine.OutputProbe
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.ProbeResult
