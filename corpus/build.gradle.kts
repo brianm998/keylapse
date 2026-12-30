@@ -6,5 +6,6 @@ plugins {
 dependencies {
     implementation(project(":core"))
     implementation(project(":project"))
+    implementation(project(":process"))
     implementation(libs.serialization.json)
 }
