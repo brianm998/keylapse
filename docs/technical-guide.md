@@ -89,6 +89,19 @@ Module `corpus` (depends on `core`, `project` and `process`); the rules are pure
 - **Classes**: size from the frame count (small below 100, about 20; medium 100 to 499, about 200; long 500 and more, 1000 to 2000); resolution from the picture size (12 MP below 18 MP, 24 MP below 33 MP, else 42 MP). The thresholds are chosen here.
 - Hashing only reads the photos. Files are saved atomically, as the project file is.
 
+### Private GitHub store [DESIGN]
+
+Package `corpus/github`. Uploads a sequence to a private repository and downloads only the frames a case needs. Tested only against a loopback fake server with generated files **[TESTED: fake server, generated files, JDK 21, 2026-12-29]**. The run against the real repository **[UNTESTED]** until the real corpus is added (item 4 of the plan).
+
+- **Repository and token**: `KEYLAPSE_CORPUS_TOKEN` and `KEYLAPSE_CORPUS_REPO` from the environment, else from `~/.config/keylapse/github.env`. The repository is `owner/name`, or a bare name resolved through `GET /user` (default `keylapse-corpus`). Upload is refused unless GitHub reports `private: true` (public or unknown: refused before any POST).
+- **Catalogue**: ordinary files `sequences/<id>/sequence.json` (manifest, settings, cases) and `sequences/<id>/packs.json` (pack name, release, size, frame range), written through the Contents API only after every pack is in its release and checked (`sequence.json` last). Inline reading of a file over 1 MB is not handled.
+- **Photos**: release files, uncompressed packs of consecutive frames. Pack = `KLPK`, 8-byte index length, JSON index (name, size, SHA-256, offset), raw bytes. Extraction takes only indexed names, writes through a temporary name and refuses names with folders, `..` or a drive part, and bytes that do not match their hash.
+- **Limits** [DOCUMENTED: docs.github.com, About releases, read 2026-12-29]: each file under 2 GiB, up to 1000 files per release, no stated limit on total size or bandwidth. Packs stay at or below 1 GiB (a frame bigger than that gets its own pack); a frame that cannot fit under 2 GiB is refused; releases are tagged `<sequenceId>-r<n>` and hold up to 1000 packs. Git LFS is not used (10 GiB included).
+- **Plan before upload**: size, pack count, release count and whether it fits the limits and the owner's cap (`Settings.sizeCapGb`, passed in as bytes), worked out from the manifest alone.
+- **Resume**: per pack. An upload skips packs whose asset has the right name and size, replaces a half-finished asset, and checks the size GitHub reports. A download keeps packs that verify, discards `.part` files and fetches what is missing.
+- **Token**: only in the `Authorization` header to the configured API and upload origins. Redirects are followed by hand (at most 5); the file storage a download is redirected to gets no token. Error text is fixed wording: no header, body or token. Nothing is logged. Messages are distinct for an expired token (401), missing rights or an invisible repository (403, 404), a rate limit (429, or 403 with rate-limit headers) and a public repository.
+- Tests: `FakeGithub` (loopback API plus a second port for file storage, scripted cuts, 401, 403, 429, 500), `UploadResumeTest`, `FetchCaseTest`, `GithubClientTest`, `TokenLeakTest`, `PackFormatTest`, `PackPlannerTest`, `GithubConfigTest`.
+
 ## 3. RawTherapee
 
 Final, 16-bit TIFF **[TESTED]**:
