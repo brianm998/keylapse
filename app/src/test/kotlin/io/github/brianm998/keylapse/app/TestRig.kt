@@ -123,6 +123,9 @@ class TestRig(
     var approximate: Boolean = false,
     /** What the volume lookup of the card import finds. */
     var mountedVolumes: () -> List<Path> = { emptyList() },
+    /** The photo formats the engine of an option can make; null means every format. */
+    var onFinals: (PhotoFormat) -> Unit = {},
+    var formats: (io.github.brianm998.keylapse.verify.EngineOption) -> Set<PhotoFormat>? = { null },
 ) {
     val root: Path = createTempDirectory("keylapse-app-test")
     val source: Path = Files.createDirectories(root.resolve("photos"))
@@ -141,6 +144,8 @@ class TestRig(
         engineFor = { option, dir ->
             val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
             object : RawEngine by inner {
+                override fun supportedFormats(): Set<PhotoFormat> = formats(option) ?: PhotoFormat.entries.toSet()
+
                 override fun approximatePreview(): ApproximatePreview? = if (!approximate) null else {
                     val gains = LinearGainApproximation(
                         FakeEngine.EXPOSURE_KEY, FakeEngine.TEMPERATURE_KEY, FakeEngine.TINT_KEY,
@@ -159,6 +164,7 @@ class TestRig(
 
                 override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                     onJobs(jobs)
+                    onFinals(format)
                     return inner.renderFinals(jobs, format)
                 }
             }

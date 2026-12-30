@@ -18,6 +18,7 @@ import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.verify.VerificationStore
 import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.VideoSize
@@ -53,7 +54,21 @@ data class ExportForm(
     val width: WidthChoice = WidthChoice.PresetDefault,
     val folder: String = "",
     val fileName: String = "",
+    /** The photo format chosen; null means none was chosen, so the engine's default is used. */
+    val photoFormat: PhotoFormat? = null,
 )
+
+/** One of the photo formats in the dialog: the space one chunk needs, or why it cannot be chosen. */
+data class FormatChoice(
+    val format: PhotoFormat,
+    val title: String,
+    /** Temporary working space for one chunk of photos plus the video copies; null when it cannot be worked out. */
+    val spaceBytes: Long?,
+    /** Why this format cannot be chosen with the engine in use; null when it can. */
+    val unavailable: String?,
+) {
+    val available: Boolean get() = unavailable == null
+}
 
 /** What the choices come to, worked out from the open sequence and the engine. [problems] stop the start. */
 data class ExportSummary(
@@ -69,6 +84,11 @@ data class ExportSummary(
     /** Set when the final bit depth is not a checked 16: said before starting. */
     val bitDepthWarning: String? = null,
     val photoshopNotice: String? = null,
+    /** The photo format the export will use: the choice, or the default when none was chosen or it is not available. */
+    val photoFormat: PhotoFormat = PhotoFormat.TIFF16,
+    val formatChoices: List<FormatChoice> = emptyList(),
+    /** Said when a remembered format cannot be used with this engine and the default is used instead. */
+    val formatNotice: String? = null,
     val technical: String = "",
     val destination: Path? = null,
     val problems: List<String> = emptyList(),
@@ -171,6 +191,8 @@ class ExportController(
         }
         if (seq != null && f.fileName.isBlank()) f = f.copy(fileName = freeName(f.folder, baseName(seq.project)))
         if (!isRunning && _run.value !is ExportRun.Idle) _run.value = ExportRun.Idle
+        // The project remembers the format; a form carried over from another project must not leak into this one.
+        if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project))
         _form.value = f
         _dialog.value = true
         recompute()
@@ -184,6 +206,16 @@ class ExportController(
         _form.value = change(_form.value)
         recompute()
     }
+
+    /** Chooses the photo format and remembers it in the project. This is not an edit and not an undo step. */
+    fun choosePhotoFormat(format: PhotoFormat) {
+        _form.value = _form.value.copy(photoFormat = format)
+        app.setExportPhotoFormat(format.name)
+        recompute()
+    }
+
+    private fun rememberedFormat(project: Project): PhotoFormat? =
+        project.exportPhotoFormat?.let { name -> PhotoFormat.entries.firstOrNull { it.name == name } }
 
     /** Back to the choices after a result has been read. */
     fun dismissResult() {
@@ -246,21 +278,33 @@ class ExportController(
         val seconds = frames.toDouble() * form.rate.denominator / form.rate.numerator
         val estimated = if (size != null) form.preset.estimatedBytes(size, frames) else 0L
 
+        // The photo format: what the engine can make, then the choice or the default.
+        val option = status.option
+        val unavailable = unavailableFormats(option)
+        val default = if (unavailable[PhotoFormat.TIFF16] == null) PhotoFormat.TIFF16 else PhotoFormat.TIFF8
+        val chosen = form.photoFormat
+        val format = chosen?.takeIf { unavailable[it] == null } ?: default
+        val formatNotice = if (chosen != null && unavailable[chosen] != null) {
+            "Your earlier choice, ${formatTitle(chosen)}, is not available with this engine (${unavailable[chosen]}), so ${formatTitle(default)} is used."
+        } else null
+        val sixteen = format.bitsPerSample == 16
+
         // The final bit depth, and what the user must know before starting.
         var depthText = ""
         var depthWarning: String? = null
         var photoshop: String? = null
-        val option = status.option
         if (option == null || status.installed == null) {
             problems += status.problem ?: "No engine is ready yet."
         } else {
             val engine = if (option.engine == EngineKind.ADOBE) "Adobe" else "RawTherapee"
-            when (val depth = status.bitDepth) {
+            when (val depth = if (sixteen) status.bitDepth else BitDepth.EightBit) {
                 BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine ${status.installed.version} passed the check on this machine."
                 BitDepth.EightBit -> {
-                    depthText = "Final bit depth: 8-bit final."
+                    depthText = "Final bit depth: 8-bit final" + if (format == PhotoFormat.JPEG) " (JPEG)." else " (TIFF)."
                     depthWarning = "This is an 8-bit final: the photos are developed to 8 bits before the video is made, " +
-                        "so gradients such as skies can show banding. Install Photoshop for 16-bit."
+                        "so gradients such as skies can show banding." +
+                        // Only when the engine left no other choice; someone who chose 8-bit is not told to install Photoshop.
+                        if (chosen == null && option.isEightBitFinal) " Install Photoshop for 16-bit." else ""
                 }
                 BitDepth.Checking -> {
                     depthText = "Final bit depth: being checked."
@@ -310,13 +354,16 @@ class ExportController(
         }
 
         // Disk space, before any rendering.
+        var spaces: Map<PhotoFormat, Long> = emptyMap()
         if (frames > 0 && size != null) {
             val plan = ChunkPlan(listOf(FrameJob(Path.of("x"), first, emptyMap())) + (first + 1..last).map { FrameJob(Path.of("x"), it, emptyMap()) }, native.width, native.height)
-            val required = try {
-                DiskSpace.requiredBytes(plan, settings)
+            fun need(f: PhotoFormat) = try {
+                DiskSpace.requiredBytes(plan, settings, f)
             } catch (e: ArithmeticException) {
                 Long.MAX_VALUE
             }
+            val required = need(format)
+            spaces = PhotoFormat.entries.associateWith { need(it) }
             val work = nearestExisting(workRoot(project))
             val free = wiring.disk.availableBytes(work)
             if (free < required) {
@@ -332,8 +379,20 @@ class ExportController(
         return ExportSummary(
             frames = frames, firstFrame = first, lastFrame = last, lengthSeconds = seconds, lengthText = frameText,
             size = size, estimatedBytes = estimated, bitDepthText = depthText, bitDepthWarning = depthWarning,
-            photoshopNotice = photoshop, technical = form.preset.technical, destination = destination, problems = problems,
+            photoshopNotice = photoshop, photoFormat = format, formatNotice = formatNotice,
+            formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], unavailable[it]) },
+            technical = form.preset.technical, destination = destination, problems = problems,
         )
+    }
+
+    /** Each photo format the engine cannot make, with the reason in words for the user. */
+    private fun unavailableFormats(option: EngineOption?): Map<PhotoFormat, String> {
+        if (option == null) return emptyMap()
+        val supported = runCatching { wiring.engineFor(option, wiring.workBase.resolve("engine-probe")).supportedFormats() }
+            .getOrDefault(PhotoFormat.entries.toSet())
+        return PhotoFormat.entries.filter { it !in supported }.associateWith {
+            if (it.bitsPerSample == 16 && option.engine == EngineKind.ADOBE) "16-bit needs Photoshop" else "this engine cannot make it"
+        }
     }
 
     private fun tilde(path: Path): String = Diagnostics.shorten(path.toString(), listOf(home.toString()))
@@ -411,16 +470,17 @@ class ExportController(
         val summary = summarize(project, form, status)
         if (summary.problems.isNotEmpty()) return fail(summary.problems.joinToString(" "))
         val option = checkNotNull(status.option)
-        // The user's own choice of format comes later; today the engine decides.
-        val format = if (option.isEightBitFinal) PhotoFormat.TIFF8 else PhotoFormat.TIFF16
+        val format = summary.photoFormat
         val installed = checkNotNull(status.installed)
         val target = checkNotNull(summary.destination)
         val source = Path.of(project.sourceFolder).toRealPath()
         val work = WorkingFolder.create(wiring.workBase, Session.workName(Path.of(project.sourceFolder)), source)
         val verifyFolder = work.finals.resolve("verify")
 
-        if (!option.isEightBitFinal && status.bitDepth != BitDepth.Verified16) {
-            _run.value = ExportRun.Checking("Checking ${installed.id} ${installed.version} for 16-bit output on your first photo")
+        // The engine-check rule: a stored record that allows this format is enough; otherwise the check runs first.
+        val stored = VerificationStore(wiring.verificationFolder).lookup(installed.id, installed.version)
+        if (!option.isEightBitFinal && stored?.allows(format) != true) {
+            _run.value = ExportRun.Checking("Checking ${installed.id} ${installed.version} on your first photo")
             val sample = session.sampleFile() ?: return fail("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
             val record = try {
                 wiring.verifier(VerificationStore(wiring.verificationFolder)).verify(wiring.engineFor(option, verifyFolder), installed.version, sample)
@@ -441,7 +501,7 @@ class ExportController(
         val settings = form.preset.settings(native.width, form.width)
         val dir = journalDirectory(project, source)
         journal = dir
-        writeRequest(requestFile(project), form)
+        writeRequest(requestFile(project), form.copy(photoFormat = format))
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
             lockedVersion = installed.version, format = format, export = settings,
@@ -560,6 +620,7 @@ class ExportController(
         }
         p["folder"] = form.folder
         p["file"] = form.fileName
+        form.photoFormat?.let { p["format"] = it.name }
         Files.createDirectories(file.parent)
         Files.newBufferedWriter(file).use { p.store(it, "Keylapse export request") }
     }
@@ -579,6 +640,8 @@ class ExportController(
             },
             folder = p.getProperty("folder"),
             fileName = p.getProperty("file"),
+            // A request without a format was made before the choice existed: the engine's default then applied.
+            photoFormat = p.getProperty("format")?.let { name -> PhotoFormat.entries.firstOrNull { it.name == name } },
         )
     } catch (e: Exception) {
         null
@@ -661,6 +724,12 @@ class ExportController(
     }
 
     companion object {
+        fun formatTitle(format: PhotoFormat): String = when (format) {
+            PhotoFormat.TIFF16 -> "16-bit TIFF"
+            PhotoFormat.TIFF8 -> "8-bit TIFF"
+            PhotoFormat.JPEG -> "JPEG"
+        }
+
         const val REQUEST_FILE = "export-request.properties"
         private const val FALLBACK_WIDTH = 8000
         private const val FALLBACK_HEIGHT = 6000
