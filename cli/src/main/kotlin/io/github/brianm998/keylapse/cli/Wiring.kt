@@ -54,6 +54,8 @@ class Wiring(
     val verifier: (VerificationStore) -> EngineVerifier = { EngineVerifier(it) },
     /** The engines to choose between. Null means [engineFor] is the only engine and no choice is made. */
     val engines: EngineSet? = null,
+    /** The ffprobe to read a finished video with, when there is one. */
+    val ffprobe: String? = null,
 )
 
 /** What the machine has, and how to build the engine a chosen option stands for. */
@@ -144,5 +146,6 @@ fun realWiring(): Wiring {
         verificationFolder = platform.appDirs.dataDir.resolve("verification"),
         defaultWorkBase = platform.appDirs.cacheDir,
         engines = engines,
+        ffprobe = ffprobe?.toString(),
     )
 }
