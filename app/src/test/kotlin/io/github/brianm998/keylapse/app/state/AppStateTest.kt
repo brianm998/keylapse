@@ -776,10 +776,14 @@ class AppStateTest {
     fun `marks follow a moved frame and go with a deleted one`() = runTest {
         val r = recreated(this)
         r.state.markReviewed(setOf(50))
+        // The frame is moved slider by slider; the mark follows once no slider is keyed on the old frame.
         r.state.execute(EditCommand.MoveKeyframe("exposure", 10, 20))
+        assertEquals(setOf(10), r.project.unreviewed)
+        r.state.execute(EditCommand.MoveKeyframe("temperature", 10, 20))
+        r.state.execute(EditCommand.MoveKeyframe("tint", 10, 20))
         assertEquals(setOf(20), r.project.unreviewed)
         r.clock.millis += 5_000
-        r.state.execute(EditCommand.DeleteKeyframe("exposure", 20))
+        for (id in listOf("exposure", "temperature", "tint")) r.state.execute(EditCommand.DeleteKeyframe(id, 20))
         assertEquals(emptySet(), r.project.unreviewed)
         assertEquals(emptySet(), unreviewed(r, "rt"))
         assertEquals(listOf(50), keyframeFrames(r.project.keyframes))

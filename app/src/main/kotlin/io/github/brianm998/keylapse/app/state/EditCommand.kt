@@ -294,8 +294,9 @@ fun trackReviews(before: Project, after: Project, command: EditCommand): Project
     if (marks.isEmpty()) return after
     val old = keyframeFrames(before.keyframes).toSet()
     val new = keyframeFrames(after.keyframes).toSet()
-    val move = frameMove(command, new - old, old - new)
-    val moved = if (move == null) marks else marks.map { if (it == move.first) move.second else it }.toSet()
+    // The mark goes along when the move takes the last keyframe off a frame (moving one slider at a time ends that way).
+    val move = (command as? EditCommand.MoveKeyframe)?.takeIf { it.from in old - new && it.to in new }
+    val moved = if (move == null) marks else marks.map { if (it == move.from) move.to else it }.toSet()
     val edited: Set<Int> = when (command) {
         is EditCommand.ChangeKeyframe -> setOf(command.frame)
         is EditCommand.AddKeyframe -> setOf(command.frame)
