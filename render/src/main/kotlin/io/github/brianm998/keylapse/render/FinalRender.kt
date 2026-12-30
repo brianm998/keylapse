@@ -289,9 +289,9 @@ class FinalRender(
                 // A plain move never replaces: it fails if the folder appeared meanwhile.
                 if (photoTarget != null) Files.move(photoPartial!!, photoTarget)
                 if (run != null) Files.deleteIfExists(run.resolve(RenderJournal.FILE))
-                emit(RenderEvent.Complete(if (save.video) output else null, photoTarget))
+                emit(RenderEvent.Complete(if (save.video) output else null, photosDir))
             } else {
-                emit(RenderEvent.Incomplete(movie, missing, photoPartial?.takeIf { Files.isDirectory(it, NOFOLLOW_LINKS) }))
+                emit(RenderEvent.Incomplete(movie, missing, photosDir?.resolveSibling(photoName + PARTIAL)?.takeIf { Files.isDirectory(photoPartial!!, NOFOLLOW_LINKS) }))
             }
         } finally {
             lock?.close()

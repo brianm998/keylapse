@@ -474,6 +474,7 @@ class FinalRenderTest {
         val jobs = (1..51).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
         val plan = ChunkPlan(jobs, 40, 30)
         for (save in listOf(SaveMode.PHOTOS, SaveMode.BOTH)) {
+            calls.clear()
             val need = DiskSpace.requiredBytes(plan, ExportSettings(), PhotoFormat.TIFF16, save) + DiskSpace.photoBytes(plan, PhotoFormat.TIFF16)
             assertEquals(40L * 30 * 51 * 6, DiskSpace.photoBytes(plan, PhotoFormat.TIFF16))
             free = need - 1
