@@ -62,8 +62,9 @@ class EngineSet(
 
 /** The Adobe engine on its explicit 8-bit route: finals are 8-bit TIFFs, labelled "8-bit final". */
 internal class EightBitFinalEngine(private val adobe: AdobeEngine) : RawEngine by adobe {
-    // Callers that do not yet pass a format ask for the default; this route always gives 8-bit TIFFs.
-    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = adobe.renderFinals(jobs, PhotoFormat.TIFF8)
+    // Callers that ask for the default (16-bit) get 8-bit TIFFs; this route never produces 16-bit.
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> =
+        adobe.renderFinals(jobs, if (format.bitsPerSample == 16) PhotoFormat.TIFF8 else format)
 }
 
 internal fun hostOf(os: OperatingSystem) = when (os) {

@@ -127,9 +127,16 @@ class RenderRunner(
         val verifyDirectory = work.finals.resolve("verify")
         val store = VerificationStore(wiring.verificationFolder)
         val selected = selectEngine(wiring, store, request.engine)
-        // The user's own choice of format comes later; today the engine decides.
-        val format = if (selected.eightBit) PhotoFormat.TIFF8 else PhotoFormat.TIFF16
         val probe = selected.engineFor(verifyDirectory)
+        val supported = probe.supportedFormats()
+        val format = request.photoFormat?.also {
+            if (it !in supported) {
+                throw InputError(
+                    "${probe.id} cannot produce --photo-format ${it.cliName} here; it can produce " +
+                        PhotoFormat.entries.filter { f -> f in supported }.joinToString(", ") { f -> f.cliName } + ".",
+                )
+            }
+        } ?: if (selected.eightBit || PhotoFormat.TIFF16 !in supported) PhotoFormat.TIFF8 else PhotoFormat.TIFF16
         val installed = when (val d = probe.detect()) {
             is Detection.Installed -> d
             Detection.NotInstalled -> throw WiringException("The ${probe.id} engine is not installed. Run 'keylapse doctor'.")
@@ -153,12 +160,16 @@ class RenderRunner(
         val first = sequence.frame(range.first)
         out("Rendering frames ${range.first}-${range.last} (${baseline.size}) at ${request.rate.text} fps with ${probe.id} ${installed.version}${selected.option?.label?.let { " ($it)" } ?: ""}")
 
+        val eightBitFormat = format.bitsPerSample == 8
+        out("Photo format: ${format.cliName} (${if (format == PhotoFormat.JPEG) "JPEG" else "TIFF"}, ${format.bitsPerSample}-bit)" +
+            if (eightBitFormat) ". 8-bit photos can show banding in skies." else "")
         if (selected.eightBit) {
             // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
         } else {
             if (!checkEngine(wiring, store, probe, installed.version, samplesOf(baseline.map { it.source }), verifyDirectory, format)) return EXIT_FAILED
-            out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
+            if (eightBitFormat) out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (settings checked on this machine; not 16-bit)")
+            else out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
         }
 
         val sourceId = RenderJournal.sha256(source.toString().toByteArray()).take(16)
@@ -199,7 +210,7 @@ class RenderRunner(
                 preview = PreviewSettings(640, 640),
                 export = ExportSettings(
                     (request.rate.numerator.toDouble() / request.rate.denominator).roundToInt(),
-                    "prores", if (selected.eightBit) 8 else 16,
+                    "prores", format.bitsPerSample,
                 ),
             )
             val file = work.settings.resolve("deflicker-$sourceId.keylapse.json")
@@ -339,7 +350,7 @@ class RenderRunner(
         val verifier: EngineVerifier = wiring.verifier(store)
         var found = store.lookup(engine.id, version)
         if (found == null || !found.allows(format)) {
-            out("Checking ${engine.id} $version for the first time: 16-bit output and working settings (four test renders)")
+            out("Checking ${engine.id} $version for the first time: ${if (format.bitsPerSample == 16) "16-bit output and " else ""}working settings (four test renders)")
             try {
                 // A frame that is blown out or black cannot show 16 bits or a setting at work, and says nothing
                 // about the engine. Try the next sample then; a real failure stops at once.
@@ -355,7 +366,7 @@ class RenderRunner(
         val record = found!!
         if (record.allows(format)) return true
         err("Error: ${engine.id} $version did not pass its checks on this machine, so no render was started.")
-        err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
+        if (format.bitsPerSample == 16) err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
         err("  Settings check: ${record.settings}. ${record.settingsMessage}")
         err("The result is stored; the checks run again at the next render until they pass.")
         return false

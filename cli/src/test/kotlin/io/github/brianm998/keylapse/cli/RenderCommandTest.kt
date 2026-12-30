@@ -36,7 +36,10 @@ private class CheckableEngine(
     private val renders: AtomicInteger,
     private val obeys: Boolean,
     private val blownOut: (Path) -> Boolean = { false },
+    private val formats: Set<PhotoFormat> = PhotoFormat.entries.toSet(),
 ) : RawEngine by fake {
+    override fun supportedFormats(): Set<PhotoFormat> = formats
+
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
         renders.incrementAndGet()
         if (jobs.first().index != 0) return fake.renderFinals(jobs, format)
@@ -72,6 +75,7 @@ class RenderCommandTest {
     private var obeys = true
     private var blownOut: (Path) -> Boolean = { false }
     private var joined: ExpectedVideo? = null
+    private var engineFormats: Set<PhotoFormat> = PhotoFormat.entries.toSet()
     private var encoderFails = false
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
@@ -106,14 +110,14 @@ class RenderCommandTest {
                 facts = { f },
                 engineFor = { option, dir ->
                     val fake = FakeEngine(dir)
-                    CheckableEngine(dir, fake, renders, obeys).also { check(!option.isEightBitFinal) }
+                    CheckableEngine(dir, fake, renders, obeys, formats = engineFormats).also { check(!option.isEightBitFinal) }
                 },
             )
         },
         engineFor = { dir ->
             val fake = FakeEngine(dir)
             faults.forEach { (i, f) -> fake.inject(i, f) }
-            CheckableEngine(dir, fake, renders, obeys, blownOut)
+            CheckableEngine(dir, fake, renders, obeys, blownOut, engineFormats)
         },
         encoder = encoder,
         metadata = {
@@ -351,6 +355,62 @@ class RenderCommandTest {
         assertTrue(line >= 0, text)
         assertTrue(line < text.indexOf("Frames 6 of 6"), text)
         assertTrue(Files.isRegularFile(movie()))
+    }
+
+    private fun savedDepth(text: String): Int =
+        ProjectFile.load(Path.of(text.lineSequence().single { it.startsWith("Saved deflicker project to ") }.substringAfter("project to "))).export.bitDepth
+
+    @Test fun photoFormatDefaultsToSixteenBitTiffAndEachValueIsReported() {
+        val (code, text) = cli(*base, "--deflicker", "--deflicker-area", "0,0,64,64")
+        assertEquals(0, code, text)
+        assertTrue("Photo format: tiff16 (TIFF, 16-bit)" in text, text)
+        assertFalse("banding" in text, text)
+        assertTrue("final bit depth: 16-bit" in text, text)
+        assertEquals(16, savedDepth(text))
+        for ((value, depth) in listOf("tiff16" to 16, "tiff8" to 8, "jpeg" to 8)) {
+            Files.deleteIfExists(movie())
+            val (c, t) = cli(*base, "--photo-format", value, "--deflicker", "--deflicker-area", "0,0,64,64")
+            assertEquals(0, c, t)
+            assertTrue("Photo format: $value" in t, t)
+            assertEquals(depth, savedDepth(t), t)
+            if (depth == 8) {
+                assertTrue("banding in skies" in t, t)
+                assertFalse("16-bit (checked" in t, t)
+                assertTrue("final bit depth: 8-bit" in t, t)
+            }
+            assertTrue(Files.isRegularFile(movie()))
+        }
+    }
+
+    @Test fun photoFormatDefaultsToEightBitWhenTheEngineCannotMakeSixteen() {
+        engineFormats = setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertTrue("Photo format: tiff8 (TIFF, 8-bit)" in text, text)
+        assertTrue("banding in skies" in text, text)
+        assertFalse("16-bit (checked" in text, text)
+    }
+
+    @Test fun aBadPhotoFormatIsAnInputError() {
+        val (code, text) = cli(*base, "--photo-format", "png")
+        assertEquals(EXIT_USAGE, code, text)
+        assertTrue("--photo-format" in text && "tiff16, tiff8, jpeg" in text, text)
+        assertEquals(0, renders.get())
+    }
+
+    @Test fun aPhotoFormatTheEngineCannotMakeNamesWhatItCan() {
+        engineFormats = setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)
+        val (code, text) = cli(*base, "--photo-format", "tiff16")
+        assertEquals(EXIT_USAGE, code, text)
+        assertTrue("cannot produce --photo-format tiff16" in text && "tiff8, jpeg" in text, text)
+        assertEquals(0, renders.get())
+        assertFalse(Files.exists(movie()))
+    }
+
+    @Test fun theHelpSaysWhichFormatOptionIsWhich() {
+        val (_, text) = cli("--help")
+        assertTrue("--photo-format" in text, text)
+        assertTrue("VIDEO codec" in text && "developed PHOTOS" in text, text)
     }
 
     @Test fun engineOptionRefusesAnEngineThatIsNotOffered() {
