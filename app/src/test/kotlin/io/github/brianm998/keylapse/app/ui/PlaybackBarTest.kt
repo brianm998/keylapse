@@ -93,7 +93,10 @@ class PlaybackBarTest {
         val image = scene.render()
         val map = image.toComposeImageBitmap().toPixelMap()
         image.close()
-        val xs = (0 until width).filter { map[it, 7] == KeylapseColors.Selected }
+        // A hovered or pressed choice is tinted a little, so match with a tolerance.
+        fun near(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) =
+            kotlin.math.abs(a.red - b.red) < 0.04f && kotlin.math.abs(a.green - b.green) < 0.04f && kotlin.math.abs(a.blue - b.blue) < 0.04f
+        val xs = (0 until width).filter { near(map[it, 7], KeylapseColors.Selected) }
         val runs = xs.fold(mutableListOf<IntRange>()) { acc, x ->
             if (acc.isNotEmpty() && acc.last().last == x - 1) acc[acc.lastIndex] = acc.last().first..x else acc.add(x..x)
             acc
@@ -125,6 +128,7 @@ class PlaybackBarTest {
                 repeat(2) { scene.render().close() }
                 scene.sendPointerEvent(PointerEventType.Press, Offset(x.toFloat(), 17f))
                 scene.sendPointerEvent(PointerEventType.Release, Offset(x.toFloat(), 17f))
+                scene.sendPointerEvent(PointerEventType.Move, Offset(2f, 30f))
                 settle()
             }
             settle()
