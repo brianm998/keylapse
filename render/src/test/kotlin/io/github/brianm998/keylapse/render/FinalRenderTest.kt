@@ -39,7 +39,7 @@ class FinalRenderTest {
     }
 
     private val encoder = object : RenderEncoder {
-        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>): VideoOutcome {
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
             sequences.lastOrNull()?.all?.forEach { assertFalse(Files.exists(it)) }
             sequences.add(images)
             images.all.forEach { assertIs<ProbeResult.Ok>(OutputProbe.probe(it)) }
@@ -146,10 +146,65 @@ class FinalRenderTest {
     @Test fun eightBitFinalsEncodeToProResWhenDeclared() = runBlocking {
         org.junit.jupiter.api.Assumptions.assumeTrue(ffmpegInstalled(), "Requires ffmpeg and ffprobe")
         val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
-        val events = FinalRender(::eightBitEngine, ProResEncoder("ffmpeg", "ffprobe"), finalBits = 8)
+        val events = FinalRender(::eightBitEngine, ProResEncoder("ffmpeg", "ffprobe"), format = PhotoFormat.TIFF8)
             .render(ChunkPlan(jobs, 32, 24), FrameRate(24), output).toList()
         assertEquals(RenderEvent.Complete(output), events.last())
         assertTrue(Files.size(output) > 0)
+    }
+
+    @Test fun eachFormatRendersThroughRealFfmpegToAVerifiedVideo() = runBlocking {
+        org.junit.jupiter.api.Assumptions.assumeTrue(ffmpegInstalled(), "Requires ffmpeg and ffprobe")
+        for (format in PhotoFormat.entries) {
+            val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+            val out = root.resolve("movie-$format.mov")
+            val events = FinalRender(::engine, ProResEncoder("ffmpeg", "ffprobe"), format = format)
+                .render(ChunkPlan(jobs, 32, 24), FrameRate(24), out).toList()
+            assertEquals(RenderEvent.Complete(out), events.last(), "$format")
+            assertTrue(Files.size(out) > 0)
+        }
+    }
+
+    @Test fun aFrameInTheWrongFormatIsRetriedThenReportedAndNeverEncoded() = runBlocking {
+        val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val formats = mutableListOf<PhotoFormat>()
+        val encoded = mutableListOf<List<Path>>()
+        val wrong = { dir: Path ->
+            val inner = engine(dir)
+            object : RawEngine by inner {
+                override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
+                    formats += format
+                    // Frame 2 always comes back as a 16-bit TIFF, whatever was asked for.
+                    return inner.renderFinals(jobs, format).map {
+                        if (it is FrameResult.Ok && it.index == 2) inner.renderFinals(listOf(jobs.first { j -> j.index == 2 }), PhotoFormat.TIFF16).first() else it
+                    }
+                }
+            }
+        }
+        val recording = object : RenderEncoder by encoder {
+            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
+                encoded += images.all
+                return encoder.encode(images, expected, target, sourceFormats)
+            }
+        }
+        for (format in listOf(PhotoFormat.JPEG, PhotoFormat.TIFF8)) {
+            formats.clear()
+            encoded.clear()
+            val events = FinalRender(wrong, recording, DiskSpace { free }, format = format)
+                .render(ChunkPlan(jobs, 32, 24), FrameRate(24), root.resolve("wrong-$format.mov")).toList()
+            assertEquals(1, events.filterIsInstance<RenderEvent.Retrying>().size, "$format")
+            assertEquals(listOf(2), events.filterIsInstance<RenderEvent.Skipped>().map { it.frame.index }, "$format")
+            assertIs<RenderEvent.Incomplete>(events.last())
+            assertTrue(formats.all { it == format }, "the engine is asked for $format, also on the retry: $formats")
+            assertEquals(2, encoded.single().size)
+            assertTrue(encoded.single().all { it.fileName.toString().endsWith("." + format.extension) })
+        }
+    }
+
+    @Test fun diskSpaceCountsBytesPerPixelOfTheFormat() {
+        val plan = ChunkPlan((1..4).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }, 40, 30)
+        val base = DiskSpace.requiredBytes(plan, format = PhotoFormat.TIFF16) - 40L * 30 * 4 * 6
+        assertEquals(base + 40L * 30 * 4 * 3, DiskSpace.requiredBytes(plan, format = PhotoFormat.TIFF8))
+        assertEquals(base + 40L * 30 * 4 * 3 / 2, DiskSpace.requiredBytes(plan, format = PhotoFormat.JPEG))
     }
 
     @Test fun sixteenBitRenderStillRefusesEightBitFiles() = runBlocking {
@@ -159,7 +214,7 @@ class FinalRenderTest {
         val expected = ExportSettings().master(32, 24, FrameRate(24), 1)
         val refused = ProResEncoder("ffmpeg", "ffprobe").encode(seq, expected, root.resolve("refused.mov"))
         assertTrue("rgb24" in assertIs<VideoOutcome.Failed>(refused).reason)
-        val accepted = ProResEncoder("ffmpeg", "ffprobe").encode(seq, expected, root.resolve("ok.mov"), SourceFormats.EIGHT_BIT)
+        val accepted = ProResEncoder("ffmpeg", "ffprobe").encode(seq, expected, root.resolve("ok.mov"), SourceFormats.TIFF8)
         assertIs<VideoOutcome.Done>(accepted)
     }
 
@@ -181,7 +236,7 @@ class FinalRenderTest {
                 )
             }
 
-            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, extraSourceFormats: Set<String>) = prores(expected, target)
+            override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>) = prores(expected, target)
 
             override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
                 joins++

@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.verify
 
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -28,6 +29,14 @@ data class VerificationRecord(
 
     /** Only a record where both checks passed allows the engine to be described as 16-bit. */
     val passed: Boolean get() = bitDepth == BitDepthVerdict.PASS && settings == SettingsVerdict.PASS
+
+    /**
+     * The one rule for whether a render in [format] may start on this record, for the CLI and the app. The settings
+     * check must always pass. Only a 16-bit choice also needs the bit-depth check: a failed or inconclusive one does
+     * not stop an 8-bit render, which is never described as 16-bit.
+     */
+    fun allows(format: PhotoFormat): Boolean =
+        settings == SettingsVerdict.PASS && (format.bitsPerSample != 16 || bitDepth == BitDepthVerdict.PASS)
 }
 
 /**

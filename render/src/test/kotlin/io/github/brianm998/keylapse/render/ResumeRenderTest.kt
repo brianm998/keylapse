@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.render
 
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -116,6 +117,38 @@ class ResumeRenderTest {
         interruptAt(2, out)
         val events = FinalRender(ResumeFixtures.engines(), HashingEncoder()).render(ResumeFixtures.plan(source), FrameRate(25), out, journal).toList()
         assertTrue("export settings" in assertIs<RenderEvent.ResumeRefused>(events.last()).differences.joinToString())
+    }
+
+    @Test fun anExportCannotBeContinuedInAnotherFormat() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        for (other in listOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)) {
+            val events = FinalRender(ResumeFixtures.engines(), HashingEncoder(), format = other)
+                .render(ResumeFixtures.plan(source), rate, out, journal).toList()
+            assertTrue("export settings" in assertIs<RenderEvent.ResumeRefused>(events.last()).differences.joinToString(), "$other")
+        }
+        assertIs<RenderJournal.Read.Found>(RenderJournal.read(journal))
+        // The same format still continues.
+        assertTrue(render(out).toList().any { it is RenderEvent.Resumed })
+    }
+
+    /** The text hashed for a 16-bit or 8-bit TIFF export is the one written before formats existed, so older journals continue. */
+    @Test fun aJournalFromBeforeFormatsExistedStillContinues() = runBlocking {
+        val out = root.resolve("movie.mov")
+        for ((format, bits) in listOf(PhotoFormat.TIFF16 to 16, PhotoFormat.TIFF8 to 8)) {
+            Files.deleteIfExists(out)
+            val work = root.resolve("old-$bits")
+            val engines = ResumeFixtures.engines { if (it == 2) throw CancellationException("stop") }
+            assertFailsWith<CancellationException> {
+                FinalRender(engines, HashingEncoder(), format = format).render(ResumeFixtures.plan(source), rate, out, work).collect { }
+            }
+            val found = (RenderJournal.read(work) as RenderJournal.Read.Found).journal
+            val old = "rate=24/1 bits=$bits profile=${io.github.brianm998.keylapse.video.VideoProfile.PRORES_422_HQ} chunk=25 output=${out.toAbsolutePath().parent.toRealPath().resolve(out.fileName)}"
+            assertEquals(RenderJournal.sha256(old.toByteArray(Charsets.UTF_8)), found.fingerprint.export, "$format")
+            val events = FinalRender(ResumeFixtures.engines(), HashingEncoder(), format = format).render(ResumeFixtures.plan(source), rate, out, work).toList()
+            assertEquals(1, events.filterIsInstance<RenderEvent.Resumed>().size, "$format")
+            assertEquals(RenderEvent.Complete(out), events.last())
+        }
     }
 
     @Test fun aDamagedJournalRestartsSafely() = runBlocking {

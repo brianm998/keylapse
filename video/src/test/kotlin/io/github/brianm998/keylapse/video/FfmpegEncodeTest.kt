@@ -201,10 +201,70 @@ class FfmpegEncodeTest {
         val eight = makeTiffs("e8", 2, "rgb24")
         log("e8").use { l ->
             assertIs<VideoOutcome.Failed>(encoder().encode(eight, rate, w, h, dir.resolve("e8a.mov"), l))
-            assertIs<VideoOutcome.Done>(encoder().encode(eight, rate, w, h, dir.resolve("e8b.mov"), l, extraSourceFormats = SourceFormats.EIGHT_BIT))
+            assertIs<VideoOutcome.Done>(encoder().encode(eight, rate, w, h, dir.resolve("e8b.mov"), l, sourceFormats = SourceFormats.TIFF8))
             // 16-bit still passes with the flag; anything else is still refused.
             val sixteen = makeTiffs("e16", 2, "rgb48le")
-            assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, extraSourceFormats = SourceFormats.EIGHT_BIT))
+            assertIs<VideoOutcome.Done>(encoder().encode(sixteen, rate, w, h, dir.resolve("e16.mov"), l, sourceFormats = SourceFormats.TIFF8))
+        }
+    }
+
+    @Test
+    fun `known colours from a JPEG and from a 16-bit TIFF encode to the same colours`() = runBlocking {
+        need()
+        val cw = 128
+        val ch = 32
+        val colours = listOf(
+            intArrayOf(255, 255, 255), intArrayOf(0, 0, 0), intArrayOf(128, 128, 128), intArrayOf(255, 0, 0),
+            intArrayOf(0, 255, 0), intArrayOf(0, 0, 255), intArrayOf(200, 120, 90), intArrayOf(30, 60, 200),
+        )
+        val patch = cw / colours.size
+        val tiffDir = Files.createDirectories(dir.resolve("colour16"))
+        val jpgDir = Files.createDirectories(dir.resolve("colourJpg"))
+        val samples = IntArray(cw * ch * 3) { i -> colours[(i / 3) % cw / patch][i % 3] * 257 }
+        TiffWriter.write16(tiffDir.resolve("f000.tif"), cw, ch, 3, samples)
+        val image = java.awt.image.BufferedImage(cw, ch, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until ch) for (x in 0 until cw) {
+            val c = colours[x / patch]
+            image.setRGB(x, y, (c[0] shl 16) or (c[1] shl 8) or c[2])
+        }
+        val writer = javax.imageio.ImageIO.getImageWritersByFormatName("jpg").next()
+        val param = writer.defaultWriteParam.apply {
+            compressionMode = javax.imageio.ImageWriteParam.MODE_EXPLICIT
+            compressionQuality = 0.98f
+        }
+        javax.imageio.ImageIO.createImageOutputStream(jpgDir.resolve("f000.jpg").toFile()).use {
+            writer.output = it
+            writer.write(null, javax.imageio.IIOImage(image, null, null), param)
+        }
+        writer.dispose()
+
+        fun decode(images: ImageSequence, formats: Set<String>, name: String): ByteArray {
+            val out = dir.resolve("$name.mov")
+            log(name).use { assertIs<VideoOutcome.Done>(encoder().encode(images, rate, cw, ch, out, it, sourceFormats = formats)) }
+            val raw = dir.resolve("$name.rgb")
+            ff("-i", out.toString(), "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24", "-f", "rawvideo", raw.toString())
+            return Files.readAllBytes(raw)
+        }
+        val fromTiff = decode(ImageSequence(tiffDir, "f%03d.tif", 0, 1), SourceFormats.TIFF16, "c16")
+        val fromJpeg = decode(ImageSequence(jpgDir, "f%03d.jpg", 0, 1), SourceFormats.JPEG, "cjpg")
+        for ((i, c) in colours.withIndex()) {
+            val at = ((ch / 2) * cw + i * patch + patch / 2) * 3
+            for (k in 0..2) {
+                val a = fromTiff[at + k].toInt() and 0xff
+                val b = fromJpeg[at + k].toInt() and 0xff
+                assertTrue(abs(a - c[k]) <= 3, "TIFF colour $i channel $k: $a, expected ${c[k]}")
+                assertTrue(abs(a - b) <= 6, "colour $i channel $k: TIFF $a, JPEG $b")
+            }
+        }
+    }
+
+    @Test
+    fun `source formats of another photo format are refused`() = runBlocking {
+        need()
+        val sixteen = makeTiffs("wrong16", 1, "rgb48le")
+        log("wrong").use { l ->
+            assertIs<VideoOutcome.Failed>(encoder().encode(sixteen, rate, w, h, dir.resolve("w1.mov"), l, sourceFormats = SourceFormats.JPEG))
+            assertIs<VideoOutcome.Failed>(encoder().encode(sixteen, rate, w, h, dir.resolve("w2.mov"), l, sourceFormats = SourceFormats.TIFF8))
         }
     }
 
