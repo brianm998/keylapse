@@ -20,7 +20,7 @@ class CorpusPlanTest {
     private val corpus = GithubCorpus(fake.client(), "alice/keylapse-corpus", Generated.SMALL_PLANNER)
     private val root = Generated.tmp().resolve("corpus")
 
-    private fun disk(free: Long?) = DiskSpace { free }
+    private fun disk(free: Long?) = object : DiskSpace { override fun freeBytes(path: java.nio.file.Path): Long? = free }
 
     private fun uploaded() = corpus.upload(g.sequence, g.files, Generated.tmp(), null)
 
