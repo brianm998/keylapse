@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.engine.ControlEntry
 import io.github.brianm998.keylapse.engine.ControlProof
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.engine.SliderScale
 import io.github.brianm998.keylapse.engine.TrackColour
 import io.github.brianm998.keylapse.engine.VersionRange
 
@@ -24,7 +25,7 @@ object AdobeControls {
 
     val entries: List<ControlEntry> = listOf(
         ControlEntry(ControlSpec("Exposure2012", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 2000.0, 50000.0, 5500.0, 50.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 2000.0, 50000.0, 5500.0, 50.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW, scale = SliderScale.MIRED), proof = ControlProof.PASSED),
         ControlEntry(ControlSpec("Tint", SharedControl.TINT, "Tint", -150.0, 150.0, 0.0, 1.0, InterpolationKind.LINEAR, group = COLOR, trackColour = TrackColour.GREEN_MAGENTA), proof = ControlProof.PASSED),
         scalar("Contrast2012", "Contrast", "contrast", group = TONE, proof = ControlProof.PASSED),
         scalar("Highlights2012", "Highlights", "highlights", group = TONE, proof = ControlProof.PASSED),

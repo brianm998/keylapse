@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -79,15 +80,15 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
     var dragging by remember { mutableStateOf(false) }
     @Composable
     fun slider(modifier: Modifier) = KeylapseSlider(
-        value = state.value.toFloat().coerceIn(spec.min.toFloat(), spec.max.toFloat()),
+        value = ControlsModel.positionOf(spec, state.value).toFloat(),
         onValueChange = {
             if (!dragging) { dragging = true; actions.begin() }
-            actions.set(model.snap(spec, it.toDouble()))
+            actions.set(model.snap(spec, ControlsModel.valueAt(spec, it.toDouble())))
         },
         onValueChangeFinished = { dragging = false; actions.end() },
-        valueRange = spec.min.toFloat()..spec.max.toFloat(),
-        modifier = modifier.semantics { contentDescription = "${spec.label} slider" },
-        trackBrush = trackBrush(spec.trackColour, ((spec.default - spec.min) / (spec.max - spec.min)).toFloat()),
+        valueRange = 0f..1f,
+        modifier = modifier.semantics { contentDescription = "${spec.label} slider"; stateDescription = format(state.value) },
+        trackBrush = trackBrush(spec.trackColour, ControlsModel.positionOf(spec, spec.default).toFloat()),
     )
     @Composable
     fun labelText(modifier: Modifier, align: TextAlign) = Text(

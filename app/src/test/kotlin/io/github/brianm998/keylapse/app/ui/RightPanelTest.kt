@@ -201,6 +201,43 @@ class RightPanelTest {
             isShiftPressed = shift, isMetaPressed = meta,
         )
 
+    @Test fun sliderScalesPlaceDefaultsAndRoundTrip() {
+        val adobeTemp = io.github.brianm998.keylapse.engine.adobe.AdobeControls.spec("Temperature")!!
+        val adobeTint = io.github.brianm998.keylapse.engine.adobe.AdobeControls.spec("Tint")!!
+        val scale = io.github.brianm998.keylapse.engine.SliderScale.MIRED
+        val rtTemp = ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, scale = scale)
+        val rtTint = ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR,
+            scale = io.github.brianm998.keylapse.engine.SliderScale.LOGARITHMIC)
+        assertEquals(0.66, ControlsModel.positionOf(adobeTemp, 5500.0), 0.01)
+        assertEquals(0.75, ControlsModel.positionOf(rtTemp, 5500.0), 0.01)
+        assertEquals(0.63, ControlsModel.positionOf(rtTint, 1.0), 0.01)
+        assertEquals(0.5, ControlsModel.positionOf(adobeTint, 0.0), 1e-9)
+        val model = ControlsModel(project(), listOf(adobeTemp), 1)
+        val all = io.github.brianm998.keylapse.engine.adobe.AdobeControls.entries.map { it.spec } + rtTemp + rtTint
+        for (spec in all) {
+            assertEquals(spec.min, ControlsModel.valueAt(spec, 0.0))
+            assertEquals(spec.max, ControlsModel.valueAt(spec, 1.0))
+            assertEquals(0.0, ControlsModel.positionOf(spec, spec.min))
+            assertEquals(1.0, ControlsModel.positionOf(spec, spec.max))
+            var last = -1.0
+            for (i in 0..1000) {
+                val v = ControlsModel.valueAt(spec, i / 1000.0)
+                assertTrue(v >= last, "${spec.key} not monotonic at $i")
+                last = v
+            }
+            val n = ((spec.max - spec.min) / spec.step).toInt()
+            for (i in 0..n step maxOf(1, n / 300)) {
+                val v = model.snap(spec, spec.min + i * spec.step)
+                assertEquals(v, model.snap(spec, ControlsModel.valueAt(spec, ControlsModel.positionOf(spec, v))), "${spec.key} $v")
+            }
+        }
+        // The gradient's neutral point sits under the default.
+        assertEquals(0.75f, ControlsModel.positionOf(rtTemp, rtTemp.default).toFloat(), 0.01f)
+        assertFailsWith<IllegalArgumentException> {
+            ControlSpec("x", null, "X", 0.0, 1.0, 0.5, 0.1, InterpolationKind.LINEAR, scale = io.github.brianm998.keylapse.engine.SliderScale.LOGARITHMIC)
+        }
+    }
+
     @Test fun steppedValueMovesByStepsAndStopsAtLimits() {
         assertEquals(2.5, ControlsModel.stepped(glow, 2.0, 1))
         assertEquals(1.5, ControlsModel.stepped(glow, 2.0, -1))
