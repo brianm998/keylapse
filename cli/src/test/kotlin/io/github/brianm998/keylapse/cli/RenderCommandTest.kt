@@ -45,6 +45,7 @@ private class CheckableEngine(
 
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
         renders.incrementAndGet()
+        if (format !in formats) return flowOf(*jobs.map { FrameResult.Failed(it.index, "$format is not offered", false) as FrameResult }.toTypedArray())
         if (jobs.first().index != 0) return fake.renderFinals(jobs, format)
         Files.createDirectories(dir)
         return flowOf(
@@ -61,8 +62,10 @@ private class CheckableEngine(
                     s[(y * w + x) * 3 + c] = if (blownOut(job.source)) 65535 else ((6000.0 + x * 8.0 + y) * g[c]).toInt().coerceIn(1, 65534)
                 }
                 val f = dir.resolve("check${job.index}.tif")
-                TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
-                FrameResult.Ok(job.index, f, true) as FrameResult
+                val eight = format == PhotoFormat.TIFF8
+                if (eight) TiffWriter.write8(f, w, h, 3, IntArray(s.size) { s[it] / 257 }, rowsPerStrip = 10)
+                else TiffWriter.write16(f, w, h, 3, s, rowsPerStrip = 10)
+                FrameResult.Ok(job.index, f, !eight) as FrameResult
             }.toTypedArray(),
         )
     }
