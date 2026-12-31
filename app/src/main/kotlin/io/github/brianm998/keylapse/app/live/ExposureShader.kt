@@ -24,6 +24,8 @@ internal object ExposureShader {
 
     private val effect: RuntimeEffect by lazy { RuntimeEffect.makeForShader(SKSL) }
 
+    fun compiles(): Boolean = effect != null
+
     /** A shader that applies [gains] (red, green, blue, linear) to [image]. */
     fun make(image: Shader, gains: FloatArray): Shader {
         require(gains.size == 3) { "three gains expected" }

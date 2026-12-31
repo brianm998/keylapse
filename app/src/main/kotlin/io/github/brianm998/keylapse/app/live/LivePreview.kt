@@ -18,7 +18,17 @@ internal enum class LiveMark(val text: String?) {
     WAITING("waiting"),
 }
 
-internal data class LiveFrame(val picture: Argb?, val mark: LiveMark)
+/**
+ * What to show. With a [draw] the graphics card makes the picture each time it paints and nothing picture-sized is
+ * allocated for a step; [picture] is then made on first use only (tests, machines without a usable GPU). A new frame
+ * always counts as a change, even for the same picture, since the numbers behind [draw] may differ.
+ */
+internal class LiveFrame(picture: Argb?, val mark: LiveMark, val draw: LiveDraw? = null) {
+    val picture: Argb? by lazy(LazyThreadSafetyMode.NONE) { picture ?: draw?.cpu() }
+}
+
+/** Two neighbouring rungs of the dragged control's ladder and where the value lies between them (0 at [low], 1 at [high]). */
+internal class RungPair(val low: Argb, val high: Argb, val t: Double)
 
 /**
  * Live feedback for one frame while a slider is dragged. Always approximates from the last real preview,
@@ -39,6 +49,8 @@ internal class LivePreview(
     private val proxyOnly: Boolean = false,
     /** Called with each real picture so the caller can cache it. Never called for approximate ones. */
     private val onReal: (Argb, Map<String, SettingValue>) -> Unit = { _, _ -> },
+    /** The graphics card draws the estimate and the blend (frames carry a [LiveFrame.draw]); false: the CPU twins make pictures. */
+    private val shaded: Boolean = false,
 ) {
     private val state = MutableStateFlow(LiveFrame(null, LiveMark.REAL))
     val frame: StateFlow<LiveFrame> = state
@@ -54,6 +66,21 @@ internal class LivePreview(
      * covered. Tried before the estimate; its picture is marked approximate, never waiting, and needs no real picture.
      */
     var ladder: ((Map<String, SettingValue>) -> Argb?)? = null
+
+    /** The rungs behind [ladder] for the same settings, so that they can be blended on the graphics card. */
+    var ladderRungs: ((Map<String, SettingValue>) -> RungPair?)? = null
+
+    /**
+     * The proxy picture at the value the drag began at; with it, and [sharpAtStart], a ladder step changes only the sharp
+     * picture on screen by `blend - this` (decision 4645), so fine detail stays.
+     */
+    var ladderStart: Argb? = null
+
+    /** The picture of [setReal] is the full-size one that was on screen when the drag began, made for the starting settings. */
+    var sharpAtStart = false
+
+    /** Where the proxies lie on the sharp picture. */
+    var proxyArea: ProxyArea = ProxyArea.FULL
 
     /**
      * True once a real picture of this drag (rendered from the frame's proxy, see [DragRenders]) has arrived through
@@ -88,6 +115,15 @@ internal class LivePreview(
     fun drag(settings: Map<String, SettingValue>) {
         cancelPending()
         current = settings
+        if (shaded) ladderRungs?.invoke(settings)?.let { pair ->
+            val sharp = real?.takeIf { sharpAtStart && !rendered }
+            val start = ladderStart
+            val t = pair.t.toFloat()
+            val draw = if (sharp != null && start != null) LiveDraw.Difference(sharp, start, pair.low, pair.high, t, proxyArea)
+            else LiveDraw.Difference(null, null, pair.low, pair.high, t)
+            state.value = LiveFrame(null, LiveMark.APPROXIMATE, draw)
+            return
+        }
         ladder?.invoke(settings)?.let { state.value = LiveFrame(it, LiveMark.APPROXIMATE); return }
         val base = real ?: return
         if (proxyOnly) {
@@ -99,7 +135,9 @@ internal class LivePreview(
             // A picture from the proxy is never the real thing, even for the settings it was made from.
             state.value = LiveFrame(base, if (rendered) LiveMark.APPROXIMATE else LiveMark.REAL)
         } else if (approximation != null && changed.all(approximation::approximates)) {
-            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings)), LiveMark.APPROXIMATE)
+            val gains = approximation.gains(realSettings, settings)
+            state.value = if (shaded) LiveFrame(null, LiveMark.APPROXIMATE, LiveDraw.Gains(base, gains, apply))
+            else LiveFrame(apply(base, gains), LiveMark.APPROXIMATE)
         } else if (rendered) {
             // Waiting only lasts until the first real picture of the drag: after it, the newest one stays.
             state.value = LiveFrame(base, LiveMark.APPROXIMATE)
