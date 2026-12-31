@@ -46,10 +46,16 @@ jobs:
         shell: bash
     env:
       KEYLAPSE: ${{ github.workspace }}/cli/build/install/keylapse/bin/keylapse
-      CORPUS_DIR: ${{ runner.temp }}/corpus
-      OUT_DIR: ${{ runner.temp }}/corpus-out
-      PLAN_FILE: ${{ runner.temp }}/corpus-plan.txt
     steps:
+      # The runner context is not available in a job-level env, so the paths are set here from $RUNNER_TEMP.
+      - name: Set the corpus paths
+        run: |
+          {
+            echo "CORPUS_DIR=$RUNNER_TEMP/corpus"
+            echo "OUT_DIR=$RUNNER_TEMP/corpus-out"
+            echo "PLAN_FILE=$RUNNER_TEMP/corpus-plan.txt"
+          } >> "$GITHUB_ENV"
+
       # Pinned to commit SHAs (checkout v4.2.2, setup-java v4.7.1).
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

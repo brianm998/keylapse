@@ -117,8 +117,10 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         startFile = file
         startSettings = settings
         // Every drag pauses the other preview work; real pictures from the 8x proxy come too where the frame has one.
+        DragTiming.begin()
         session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
             if (mine != generation) return@beginDrag
+            DragTiming.rendered(made)
             preview.setRendered(picture, made, latest)
             decoded = true
         }
@@ -140,7 +142,11 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val preview = live ?: return
         if (!dragging) return
         latest = PreviewJobs(project, controls).job(dragFrame).settings
-        if (decoded) preview.drag(latest)
+        if (DragTiming.enabled) {
+            val t = System.nanoTime()
+            if (decoded) preview.drag(latest)
+            DragTiming.step(latest, if (decoded) System.nanoTime() - t else null)
+        } else if (decoded) preview.drag(latest)
         session?.request(project)
     }
 
@@ -206,7 +212,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val frame = preview?.frame?.collectAsState()?.value
         val approx = frame?.picture
         if (dragFrame != slot || frame == null || approx == null || frame.mark == LiveMark.REAL) return picture(slot)
-        val bitmap = remember(approx) { LiveImages.bitmap(approx) }
+        val bitmap = remember(approx) { DragTiming.frame(); LiveImages.bitmap(approx) }
         return Picture(bitmap, frame.mark.text, if (dragBoost) BOOST_LABEL else null)
     }
 

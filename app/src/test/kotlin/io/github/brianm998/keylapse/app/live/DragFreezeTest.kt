@@ -38,7 +38,7 @@ class DragFreezeTest {
 
     private object Proxies : PreviewInputProvider {
         override fun inputFor(job: FrameJob, detail: PreviewDetail): PreviewInput =
-            if (detail == PreviewDetail.EIGHTH) PreviewInput.Proxy(8) else PreviewInput.Full
+            if (detail == PreviewDetail.QUARTER) PreviewInput.Proxy(4) else PreviewInput.Full
         override fun open(job: FrameJob, input: PreviewInput) =
             (input as? PreviewInput.Proxy)?.let { PreviewSource(Path.of("proxy-${job.index}.dng"), it) }
     }
