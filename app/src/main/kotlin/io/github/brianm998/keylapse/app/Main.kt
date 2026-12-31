@@ -66,7 +66,7 @@ fun ApplicationScope.KeylapseWindow() {
     }
     val session = remember { Session(scope, wiring, app, engines) }
     val exports = remember { ExportController(scope, session) }
-    val settingsStore = remember { SettingsStore(Platform.current().appDirs.dataDir) }
+    val settingsStore = remember { SettingsStore(Platform.current().appDirs.dataDir).also { io.github.brianm998.keylapse.app.live.DragTiming.enabled = it.load().dragTimesLogged } }
     val testData = remember { TestDataController(session) { settingsStore.load().debugBehaviours } }
     val testDataCopy = remember {
         val dirs = Platform.current().appDirs

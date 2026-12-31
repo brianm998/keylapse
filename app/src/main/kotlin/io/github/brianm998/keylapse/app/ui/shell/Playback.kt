@@ -11,6 +11,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.SubcomposeLayout
 import io.github.brianm998.keylapse.app.playback.engineLabel
 import io.github.brianm998.keylapse.app.thumbs.EngineProgress
 import io.github.brianm998.keylapse.project.Project
@@ -28,13 +30,34 @@ import io.github.brianm998.keylapse.app.ui.frame.Viewer
 @Composable
 internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null, engines: EngineSwitchModel? = null) {
     // The bar itself is fixed; only the transport controls scroll, so the selector stays visible at the right end.
-    Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+    // The selector keeps its intrinsic width. When it does not fit in full, its gaps and the keyframe count are dropped
+    // (a compact form), so the result never depends on one platform's font widths.
+    val left: @Composable () -> Unit = {
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             if (viewer == null) Idle(browser) else Transport(viewer, browser)
         }
-        if (engines != null) EngineSwitch(engines)
-        if (browser != null) FilterSwitch(browser)
+    }
+    val bar = Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp)
+    SubcomposeLayout(bar) { constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val loose = Constraints(maxHeight = height)
+        fun right(compact: Boolean) = subcompose(compact) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (engines != null) EngineSwitch(engines, compact)
+                if (browser != null) FilterSwitch(browser, compact)
+            }
+        }.map { it.measure(loose) }
+        var group = right(false)
+        if (group.sumOf { it.width } > width) group = right(true)
+        val rightWidth = group.sumOf { it.width }
+        val leftPlaceable = subcompose("left", left).map {
+            it.measure(Constraints(maxWidth = (width - rightWidth).coerceAtLeast(0), maxHeight = height))
+        }
+        layout(width, height) {
+            leftPlaceable.forEach { it.place(0, (height - it.height) / 2) }
+            group.forEach { it.place((width - rightWidth).coerceAtLeast(0), (height - it.height) / 2) }
+        }
     }
 }
 
@@ -91,7 +114,7 @@ internal fun BoostButton(app: AppState) {
 
 /** The `All frames | Keyframes` segmented control, with the number of frames shown beside it when the filter is on. It is a view setting only. */
 @Composable
-internal fun FilterSwitch(browser: FrameBrowser) {
+internal fun FilterSwitch(browser: FrameBrowser, compact: Boolean = false) {
     val filter by browser.app.frameFilter.collectAsState()
     fun choose(value: FrameFilter) {
         browser.app.setFrameFilter(value)
@@ -99,7 +122,7 @@ internal fun FilterSwitch(browser: FrameBrowser) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         // The count sits left of the control so the two choices never move.
-        if (filter == FrameFilter.KEYFRAMES) Label("${browser.shown.size} of ${browser.count}   ")
+        if (filter == FrameFilter.KEYFRAMES && !compact) Label("${browser.shown.size} of ${browser.count}   ")
         Row(Modifier.clip(RoundedCornerShape(5.dp)).border(1.dp, KeylapseColors.Selected, RoundedCornerShape(5.dp))) {
             Action("All frames", filter == FrameFilter.ALL, Role.RadioButton) { choose(FrameFilter.ALL) }
             Action("Keyframes", filter == FrameFilter.KEYFRAMES, Role.RadioButton) { choose(FrameFilter.KEYFRAMES) }
@@ -129,7 +152,7 @@ internal class EngineSwitchModel(
  * not all finished shows how many are, such as "412 of 832", in its own choice.
  */
 @Composable
-internal fun EngineSwitch(model: EngineSwitchModel) {
+internal fun EngineSwitch(model: EngineSwitchModel, compact: Boolean = false) {
     val sequence by model.app.sequence.collectAsState()
     val progress by model.progress.collectAsState()
     val project = sequence?.project
@@ -139,10 +162,10 @@ internal fun EngineSwitch(model: EngineSwitchModel) {
     // The count sits inside its engine's choice, so it is always beside the engine it belongs to.
     fun name(id: String) = progress[id]?.ready?.takeIf { it < total }?.let { "${engineLabel(id)}  $it of $total" } ?: engineLabel(id)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Label("   ")
+        if (!compact) Label("   ")
         Row(Modifier.clip(RoundedCornerShape(5.dp)).border(1.dp, KeylapseColors.Selected, RoundedCornerShape(5.dp))) {
             for (id in ids) Action(name(id), id == project.engine.id, Role.RadioButton) { if (id != project.engine.id) model.choose(id) }
         }
-        Label("   ")
+        if (compact) Spacer(Modifier.width(6.dp)) else Label("   ")
     }
 }

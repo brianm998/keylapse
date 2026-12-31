@@ -35,6 +35,11 @@
 #                                            exposure, temperature and tint values by RawTherapee and DNG Converter's 8-bit route; fits
 #                                            the gains and judges the shipped estimate on values not fitted. Nothing opens on screen.
 #                                            Writes cli/build/gainfit/gain-fit.md; paste it into docs/results/controls.md
+#   ./scripts/real-checks.sh --drag          only the slider-drag check (task 4833): a few frames of the test sequence copied, their proxies
+#                                            built, and Exposure, Temperature, Tint and one more control dragged offscreen with each
+#                                            engine (RawTherapee, Adobe through DNG Converter). Step times, first real picture, release
+#                                            to final preview, what each picture was made from, and its error against a real render.
+#                                            Fails if proxies are not used. No Photoshop, no window. Writes docs/results/slider-drag.md
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -44,7 +49,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
@@ -52,12 +57,13 @@ while [ $# -gt 0 ]; do
         --formats) formats=1 ;;
         --engines) engines=1 ;;
         --gain-fit) gainfit=1 ;;
+        --drag) drag=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
         --photoshop) photoshop=1 ;;
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,42p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,47p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -94,6 +100,18 @@ if [ "$gainfit" = 1 ]; then
     ./gradlew :cli:gainFitReal
     echo "Report written to cli/build/gainfit/gain-fit.md. Read it for personal paths before pasting it into docs/results/controls.md."
     exit 0
+fi
+
+if [ "$drag" = 1 ]; then
+    rm -f app/build/drag/slider-drag.md
+    status=0
+    ./gradlew :app:dragReal || status=$?
+    if [ -f app/build/drag/slider-drag.md ]; then
+        mkdir -p docs/results
+        cp app/build/drag/slider-drag.md docs/results/slider-drag.md
+        echo "Report written to docs/results/slider-drag.md. Read it for personal paths before committing."
+    fi
+    exit "$status"
 fi
 
 if [ "$engines" = 1 ]; then

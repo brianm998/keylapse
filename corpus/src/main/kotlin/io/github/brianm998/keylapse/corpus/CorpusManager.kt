@@ -75,6 +75,9 @@ class CorpusManager(
 ) {
     private val root: Path get() = store.root
 
+    /** Relative path with "/" on every OS, so plans and messages read the same everywhere. */
+    private fun rel(p: Path): String = root.relativize(p).joinToString("/")
+
     // ---- list ----
 
     fun overview(includeGithub: Boolean = true): CorpusOverview {
@@ -216,7 +219,7 @@ class CorpusManager(
         val named = seq.frames.map { it.name }.toSet() + MANIFEST_NAMES
         val unknown = unknownIn(dir, named)
         val files = frames + listOfNotNull(store.manifestFile(id).takeIf { Files.exists(it, LinkOption.NOFOLLOW_LINKS) })
-        val items = files.map { root.relativize(it).toString() }
+        val items = files.map { rel(it) }
         return SideRemoval(true, items, unknown, files = files)
     }
 
@@ -293,9 +296,9 @@ class CorpusManager(
             for (p in s.toList()) {
                 val name = p.fileName.toString()
                 if (name == CorpusStore.FRAMES && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
-                    Files.list(p).use { f -> f.toList().filter { it.fileName.toString() !in named }.forEach { out += root.relativize(it).toString() } }
+                    Files.list(p).use { f -> f.toList().filter { it.fileName.toString() !in named }.forEach { out += rel(it) } }
                 } else if (name !in MANIFEST_NAMES) {
-                    out += root.relativize(p).toString()
+                    out += rel(p)
                 }
             }
         }

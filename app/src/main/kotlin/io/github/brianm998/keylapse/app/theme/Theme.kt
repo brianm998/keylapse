@@ -27,6 +27,15 @@ object KeylapseColors {
     val SliderThumbDragged = Color(0xFFFFFFFF)
     val SliderThumbDisabled = Color(0xFF6A6A6A)
     val SliderThumbOutline = Color(0xFF111111)
+
+    // Coloured slider tracks: muted, so the light grip stays easy to see on them.
+    val TrackBlue = Color(0xFF3F6FA8)
+    val TrackYellow = Color(0xFFB5A04A)
+    val TrackGreen = Color(0xFF5E9460)
+    val TrackMagenta = Color(0xFFA8509A)
+    val TrackGrey = Color(0xFF6E6E6E)
+    val TrackRed = Color(0xFFA85050)
+    val TrackCyan = Color(0xFF4C9AA0)
 }
 
 val KeylapseColorScheme = darkColorScheme(
