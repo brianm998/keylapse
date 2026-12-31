@@ -94,12 +94,6 @@ The frame was not classified by hand; that Highlights, Blacks and Black point al
 - [UNTESTED] Photoshop finals for the Adobe controls: Photoshop was not driven. The owner's on-demand Photoshop check (`--sliders --photoshop`) covers every exposed Adobe control, so these seven are included.
 - The source folder was unchanged.
 
-## Live estimate in Boost mode (task 4495)
+## Live estimate in Boost mode (removed)
 
-While a slider is dragged with Boost on, the on-screen estimate no longer applies gains to the boosted picture (many of its colours are already clipped). It starts from the frame's normal picture: gains in linear light without clipping, then our own saturation and vibrance, then clip and encode to sRGB. The real boosted render replaces it when the slider rests. The estimate is on screen only: it never reaches the preview cache, deflicker or finals.
-
-- [DESIGN] Model (`CpuApproximation.apply` with a `BoostModel`; the shader `ExposureShader.SKSL_BOOST` is its twin): per pixel, `chroma = (max - min) / max` of the gained linear colour, `k = (1 + saturation) * (1 + vibrance * (1 - chroma))`, `c' = luma + (c - luma) * k` with Rec. 709 luma. Greys have `c = luma`, so they stay grey. An engine without a `BoostModel` is approximated as before.
-- [UNTESTED] Parameters, not yet fitted to real renders: Adobe `saturation 0.8, vibrance 0.5`; RawTherapee `saturation 1.0, vibrance 0.5`. They are starting guesses taken from the size of the maximum settings. The fit (a raw rendered with boost at two or three temperatures through DNG Converter and RawTherapee, mean error against gains-on-the-boosted-picture) has **not** been run, so the "lower mean error" claim is open; when it is, record the parameters, the mean error of both methods, the engine versions and the machine here and change the label to [TESTED].
-- [TESTED] (unit tests, JDK 21) The CPU version and the shader agree within 2 levels per channel on synthetic colours, including clipped ones, greys, and gains alone; greys stay grey under the boost alone; with boost off the pictures are identical to before (`LivePreviewTest`).
-- Time per update at 1920x1280 on the CPU path is recorded by `LivePreviewTest` (`live-approximation-ms.txt` and `live-approximation-boost-ms.txt` in `keylapse.test.outputDir`).
-
+The estimate of Boost made during a drag (task 4495: gains, then our own saturation and vibrance model) was removed: with Boost on, the Frame view shows real boosted renders while a slider is dragged, and nothing is estimated. Its model parameters were never fitted to real renders, and that fit is no longer planned.

@@ -2,7 +2,6 @@ package io.github.brianm998.keylapse.app.live
 
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ApproximatePreview
-import io.github.brianm998.keylapse.engine.BoostModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,14 +29,9 @@ internal class LivePreview(
     private val scope: CoroutineScope,
     private val approximation: ApproximatePreview?,
     /** Applies gains to a picture; the GPU shader draws it on screen, the CPU one is the default. */
-    private val apply: (Argb, FloatArray, BoostModel?) -> Argb = CpuApproximation::apply,
+    private val apply: (Argb, FloatArray) -> Argb = CpuApproximation::apply,
     /** A real render of the given settings; it is cancelled when a newer one is asked for. */
     private val render: suspend (Map<String, SettingValue>) -> Argb,
-    /**
-     * Set while Boost is on: the real pictures given to [setReal] are the normal ones, and every approximation is
-     * boosted from them (gains first, then the boost), so no unboosted picture is shown during the drag.
-     */
-    private val boost: BoostModel? = null,
     /**
      * Boost is on and the pictures are real boosted renders: nothing is estimated. Nothing is shown until the first
      * picture from [setRendered], and each one is shown unchanged (marked approximate) until the next.
@@ -58,12 +52,10 @@ internal class LivePreview(
     /**
      * True once a real picture of this drag (rendered from the frame's proxy, see [DragRenders]) has arrived through
      * [setRendered]. From then on the shown picture is always marked approximate, never waiting, and it is built
-     * from the newest such picture. Under Boost that picture is already boosted, so no boost is applied to it again.
+     * from the newest such picture.
      */
     var rendered = false
         private set
-
-    private fun boostNow(): BoostModel? = if (rendered) null else boost
 
     /** A real render arrived from outside (cache or queue) for [settings]. */
     fun setReal(picture: Argb, settings: Map<String, SettingValue>) {
@@ -100,14 +92,12 @@ internal class LivePreview(
             // A picture from the proxy is never the real thing, even for the settings it was made from.
             state.value = LiveFrame(base, if (rendered) LiveMark.APPROXIMATE else LiveMark.REAL)
         } else if (approximation != null && changed.all(approximation::approximates)) {
-            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings), boostNow()), LiveMark.APPROXIMATE)
+            state.value = LiveFrame(apply(base, approximation.gains(realSettings, settings)), LiveMark.APPROXIMATE)
         } else if (rendered) {
             // Waiting only lasts until the first real picture of the drag: after it, the newest one stays.
             state.value = LiveFrame(base, LiveMark.APPROXIMATE)
         } else {
-            // A control without an approximation: still boosted, with no gains, so the boost stays on screen.
-            val shown = if (boost != null) apply(base, UNIT_GAINS, boost) else base
-            state.value = LiveFrame(shown, LiveMark.WAITING)
+            state.value = LiveFrame(base, LiveMark.WAITING)
         }
     }
 
@@ -139,9 +129,5 @@ internal class LivePreview(
         generation++
         pending?.cancel()
         pending = null
-    }
-
-    private companion object {
-        val UNIT_GAINS = floatArrayOf(1f, 1f, 1f)
     }
 }
