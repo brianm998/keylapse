@@ -59,10 +59,29 @@ interface ApproximatePreview {
     }
 }
 
+/** Natural-log gains of red, green and blue per unit of a control's change axis. */
+data class LogSlopes(val red: Double, val green: Double, val blue: Double) {
+    companion object { val NONE = LogSlopes(0.0, 0.0, 0.0) }
+}
+
 /**
- * Exposure, white balance and tint as gains. Exposure is a power of two of the EV change times [exposureGain]
- * (about 1.0 when the engine's exposure is linear light); temperature moves red against blue in mireds;
- * [tintGain] gives the green gain for a tint change.
+ * How a colour control moves the three channels: [below] for settings under the default, [above] for settings over it.
+ * Engines are not symmetric around the default, so the two sides are fitted apart.
+ */
+data class ColourResponse(val below: LogSlopes, val above: LogSlopes = below) {
+    /** The log gain of every channel at [axis] units from the default. */
+    fun logGain(axis: Double, channel: Int): Double {
+        val s = if (axis < 0) below else above
+        return axis * when (channel) { 0 -> s.red; 1 -> s.green; else -> s.blue }
+    }
+}
+
+/**
+ * Exposure, white balance and tint as gains, each a function of where the setting is from its default, so that going from a
+ * value to itself, or out and back, changes nothing. Exposure is a power of two of the EV times [exposureGain] (by
+ * [exposureGainDown] below zero). Temperature is measured in mireds above the default's mired (cooler is positive) and tint
+ * on [tintAxis] (the setting's distance from its default on the engine's own scale: a difference for a signed tint, a log for a
+ * multiplier); [temperature] and [tint] give the log gains per unit on each side.
  */
 class LinearGainApproximation(
     private val exposureKey: String,
@@ -70,7 +89,10 @@ class LinearGainApproximation(
     private val tintKey: String,
     private val defaults: Map<String, Double>,
     private val exposureGain: Double,
-    private val tintGain: (rendered: Double, current: Double) -> Double,
+    private val tintAxis: (Double) -> Double = { it },
+    private val temperature: ColourResponse = ColourResponse(LogSlopes(-MIRED_LOG_GAIN, 0.0, MIRED_LOG_GAIN)),
+    private val tint: ColourResponse = ColourResponse(LogSlopes.NONE),
+    private val exposureGainDown: Double = exposureGain,
 ) : ApproximatePreview {
     private val keys = setOf(exposureKey, temperatureKey, tintKey)
 
@@ -79,20 +101,30 @@ class LinearGainApproximation(
     private fun value(settings: Map<String, SettingValue>, key: String): Double =
         (settings[key] as? SettingValue.Numeric)?.value ?: defaults.getValue(key)
 
+    private fun exposureLog2(ev: Double) = ev * if (ev < 0) exposureGainDown else exposureGain
+    private fun mired(settings: Map<String, SettingValue>): Double =
+        1_000_000.0 / value(settings, temperatureKey) - 1_000_000.0 / defaults.getValue(temperatureKey)
+    private fun tintAt(settings: Map<String, SettingValue>): Double = tintAxis(value(settings, tintKey)) - tintAxis(defaults.getValue(tintKey))
+
     override fun gains(rendered: Map<String, SettingValue>, current: Map<String, SettingValue>): FloatArray {
-        val exposure = Math.pow(2.0, exposureGain * (value(current, exposureKey) - value(rendered, exposureKey)))
-        // A higher temperature setting makes the picture warmer: more red, less blue.
-        val mired = 1_000_000.0 / value(rendered, temperatureKey) - 1_000_000.0 / value(current, temperatureKey)
-        val warm = Math.exp(MIRED_LOG_GAIN * mired)
-        val green = tintGain(value(rendered, tintKey), value(current, tintKey))
-        return floatArrayOf((exposure * warm).toFloat(), (exposure * green).toFloat(), (exposure / warm).toFloat())
+        val exposure = exposureLog2(value(current, exposureKey)) - exposureLog2(value(rendered, exposureKey))
+        val exposureGain = Math.pow(2.0, exposure)
+        val mr = mired(rendered)
+        val mc = mired(current)
+        val tr = tintAt(rendered)
+        val tc = tintAt(current)
+        return FloatArray(3) { c ->
+            val log = temperature.logGain(mc, c) - temperature.logGain(mr, c) + tint.logGain(tc, c) - tint.logGain(tr, c)
+            (exposureGain * Math.exp(log)).toFloat()
+        }
     }
 
-    private companion object {
-        /** Natural-log channel gain per mired of white-balance shift; a rough fit, replaced by the real render at rest. */
+    companion object {
+        /** Natural-log channel gain per mired of white-balance shift when an engine has no fitted numbers. */
         const val MIRED_LOG_GAIN = 0.0008
     }
 }
+
 /** The engine keys of the two controls that Boost pushes to their maximum: vibrance and saturation. */
 data class BoostControls(val vibrance: String, val saturation: String)
 
