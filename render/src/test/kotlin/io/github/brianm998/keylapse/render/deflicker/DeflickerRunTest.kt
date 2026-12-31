@@ -158,6 +158,8 @@ class DeflickerRunTest {
         val engine = RecordingEngine(fake)
         val result = DeflickerRun(engine, "1.0", cacheFor("p1"), 96, FakeRunProxies(missing = setOf(17))).run(flat())
         assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        // Frame 17 is in the second batch of 12: the missing proxy is found before any of that batch is rendered.
+        assertEquals(jobs.take(12).map { it.index }.toSet(), engine.renders.filter { it.second }.map { it.first }.toSet())
         // Every frame was rendered from the full raw after the restart.
         assertEquals(jobs.map { it.index }.toSet(), engine.renders.filter { !it.second }.map { it.first }.toSet())
         assertEquals(DeflickerRun(fake, "1.0", cacheFor("p2"), 96).run(flat()).analysis, result.analysis)

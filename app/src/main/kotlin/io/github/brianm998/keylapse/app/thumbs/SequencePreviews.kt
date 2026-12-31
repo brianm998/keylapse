@@ -267,11 +267,7 @@ internal class SequencePreviews(
                 q.normal.setHold(true)
                 continue
             }
-            if (q.appliedRecord != record) {
-                val jobs = PreviewJobs(p, q.controls)
-                q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
-                q.appliedRecord = record
-            }
+            // What may start is said before the frames are given: the queue starts rendering as soon as it has any.
             // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
             val isVersus = !isActive && id == inputs.viewer?.versus
             q.normal.setViewport(current, visible, soon, closely)
@@ -283,6 +279,11 @@ internal class SequencePreviews(
                     else -> Reach.ALL
                 },
             )
+            if (q.appliedRecord != record) {
+                val jobs = PreviewJobs(p, q.controls)
+                q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
+                q.appliedRecord = record
+            }
             val jobs = PreviewJobs(p, q.controls)
             val base = beforeFrame.takeIf { isActive }
             q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))

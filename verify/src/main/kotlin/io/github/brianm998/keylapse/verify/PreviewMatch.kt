@@ -29,7 +29,7 @@ data class PreviewMatchReport(
 }
 
 /**
- * Checks that a preview matches its final (docs/technical-guide.md 8.3). The 16-bit final is shrunk to the
+ * Checks that a preview matches its final (docs/technical-guide.md 8.3). The final is shrunk to the
  * preview's size by averaging in linear light (each final pixel goes to one preview pixel, so a preview that is one
  * pixel off in size is still aligned), then encoded to 8-bit sRGB values for this comparison only. That conversion
  * is allowed because the result never becomes a final frame.
@@ -94,7 +94,7 @@ object PreviewMatch {
         val channels = info.channels
         var index = 0L
         try {
-            TiffReader.streamSamples16(final) { buf, n ->
+            streamSamplesScaled(final) { buf, n ->
                 var pixel = index / channels
                 var ch = (index % channels).toInt()
                 var x = (pixel % w).toInt()

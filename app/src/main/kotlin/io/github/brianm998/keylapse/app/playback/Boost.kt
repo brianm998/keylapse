@@ -25,5 +25,6 @@ internal fun boostJobs(jobs: List<FrameJob>, frames: Set<Int>, values: Map<Strin
 
 /** Boosted pictures sit in the image ring beside the normal ones, in slots this far away. */
 private const val BOOST_SLOT = 1_000_000
+internal const val BOOST_SLOT_DISTANCE = BOOST_SLOT
 
 internal fun boostSlot(slot: Int) = if (slot > 0) slot + BOOST_SLOT else slot - BOOST_SLOT
