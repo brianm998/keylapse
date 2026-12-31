@@ -72,6 +72,9 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     private var generation = 0
     private var latest: Map<String, SettingValue> = emptyMap()
     private var startFile: Path? = null
+    /** The running drag waits for, and shows real pictures of, the boosted slot. */
+    private var dragBoost = false
+    private var boostSeen = false
     private var previous: String? = null
     private val ringIndexes = LinkedHashMap<String, Int>()
 
@@ -98,28 +101,30 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         session?.close()
         session = null
         val frame = app.currentFrame.value
-        // In Boost the estimate starts from the normal picture and boosts it itself; the real boosted
-        // render arrives from the queue when the slider rests.
-        val boost = if (boostActive) approximation?.boostModel() else null
-        val preview = LivePreview(scope, approximation, boost = boost, render = { error("Real renders come from the preview queue") })
+        // With Boost on nothing is estimated: the held boosted picture stays until a real boosted render
+        // (a proxy picture of the drag, or the queue's) arrives.
+        val boosting = boostActive && hasBoost
+        val preview = LivePreview(scope, if (boosting) null else approximation, render = { error("Real renders come from the preview queue") }, proxyOnly = boosting)
         val settings = PreviewJobs(project, controls).job(frame).settings
         val mine = ++generation
         live = preview
         dragFrame = frame
         dragging = true
-        decoded = false
+        dragBoost = boosting
+        decoded = boosting
         latest = settings
-        val file = (statuses[frame] as? PreviewStatus.Ready)?.file
+        val file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
         startFile = file
         startSettings = settings
-        // Without a real picture there is nothing to approximate from; the queue's picture stays.
-        if (file == null) return
-        // Real pictures from the 8x proxy while dragging, where the frame has one for these settings; else as without proxies.
+        // Every drag pauses the other preview work; real pictures from the 8x proxy come too where the frame has one.
         session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
             if (mine != generation) return@beginDrag
             preview.setRendered(picture, made, latest)
             decoded = true
         }
+        // Without a real picture there is nothing to approximate from; the queue's picture stays.
+        if (file == null && !boosting) return
+        if (boosting || file == null) return
         scope.launch {
             val real = withContext(Dispatchers.Default) { LiveImages.decode(file) }
             if (mine != generation) return@launch
@@ -146,16 +151,43 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         session?.close()
         session = null
         // An approximation stays until the queue's picture for the new settings is ready.
-        if (live?.frame?.value?.mark == LiveMark.REAL || !decoded || latest == startSettings) finish() else settle()
+        if (latest == startSettings || (!dragBoost && (live?.frame?.value?.mark == LiveMark.REAL || !decoded))) finish() else settle()
     }
 
-    /** Called when the queue's statuses or the current frame change. */
+    /** Called when the queue's statuses, the loaded pictures or the current frame change. */
     fun settle() {
         if (dragFrame == 0) return
         if (app.currentFrame.value != dragFrame) return finish()
         if (dragging) return
-        val ready = (statuses[dragFrame] as? PreviewStatus.Ready)?.file
-        if (ready != null && ready != startFile) finish()
+        if (waitOver()) finish()
+    }
+
+    /** The drag has ended and the picture it waits for is loaded (or cannot be: it failed or cannot be read). Reads only state. */
+    fun waitOver(): Boolean {
+        // Everything is read before [dragging] is looked at, so that snapshotFlow watches it all while a drag still runs.
+        val frame = dragFrame
+        val status = (if (dragBoost) boostStatuses else statuses)[frame]
+        val slot = if (dragBoost) boostSlot(frame) else frame
+        val mark = (status as? PreviewStatus.Ready)?.let { ring.picture(ringSlot(engine, slot), it).mark }
+        if (frame == 0 || dragging) return false
+        if (status is PreviewStatus.Failed) return true
+        if (status !is PreviewStatus.Ready || status.file == startFile) return false
+        return mark == null || mark.startsWith("Cannot read")
+    }
+
+    /** Boost was switched on or off by the user (not paused for playback). Turning it off forgets every boosted picture. */
+    fun boostSwitched(on: Boolean) {
+        if (on) boostSeen = true
+        else if (boostSeen) {
+            boostSeen = false
+            ring.drop(::isBoostSlot)
+        }
+    }
+
+    /** The viewer goes away (sequence closed): a drag still open ends, so the queues are not left paused. */
+    fun abandon() {
+        session?.close()
+        session = null
     }
 
     private fun finish() {
@@ -175,7 +207,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val approx = frame?.picture
         if (dragFrame != slot || frame == null || approx == null || frame.mark == LiveMark.REAL) return picture(slot)
         val bitmap = remember(approx) { LiveImages.bitmap(approx) }
-        return Picture(bitmap, frame.mark.text)
+        return Picture(bitmap, frame.mark.text, if (dragBoost) BOOST_LABEL else null)
     }
 
     /** Leaves the Engines mode when fewer than two engines are set up, or the one beside the active engine is gone. */
@@ -202,26 +234,27 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         otherFailure?.let { return Picture(null, it) }
         if (boostActive) {
             if (!otherHasBoost) return ring.picture(ringSlot(id, slot), otherStatuses[slot]).copy(boost = NO_BOOST_LABEL)
-            val status = otherBoostStatuses[slot]
-            if (status is PreviewStatus.Ready) {
-                val boosted = ring.picture(ringSlot(id, boostSlot(slot)), status)
-                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL, boosted.draft, boosted.aspect)
-            }
+            heldBoost(id, slot, otherBoostStatuses[slot])?.let { return it }
         }
         val normal = ring.picture(ringSlot(id, slot), otherStatuses[slot])
         return if (boostPaused) normal.copy(boost = BOOST_PAUSED_LABEL) else normal
     }
 
-    /** A boosted picture only once it is ready and loaded; until then the normal one stays, with its usual mark. */
+    /**
+     * The boosted picture the ring holds for [slot], whatever it was made for, with the mark of its status (queued,
+     * rendering, loading or the failure); null when the boosted slot has no image, so the normal one shows.
+     */
+    private fun heldBoost(id: String, slot: Int, status: PreviewStatus?): Picture? {
+        val held = ring.picture(ringSlot(id, boostSlot(slot)), status)
+        return held.bitmap?.let { Picture(it, held.mark, BOOST_LABEL, held.draft, held.aspect) }
+    }
+
+    /** With Boost on, the boosted picture stays (marked while a newer one is pending); the normal one shows only where there is none. */
     fun picture(slot: Int): Picture {
         failure?.let { return Picture(null, it) }
         val own = engine == wanted
         if (own && boostActive) {
-            val status = boostStatuses[slot]
-            if (status is PreviewStatus.Ready) {
-                val boosted = ring.picture(ringSlot(engine, boostSlot(slot)), status)
-                if (boosted.bitmap != null && boosted.mark == null) return Picture(boosted.bitmap, null, BOOST_LABEL, boosted.draft, boosted.aspect)
-            }
+            heldBoost(engine, slot, boostStatuses[slot])?.let { return it }
         }
         val normal = if (own) ring.picture(ringSlot(engine, slot), statuses[slot]) else Picture(null, "Loading…")
         if (normal.bitmap != null || statuses[slot] is PreviewStatus.Failed || (own && normal.mark?.startsWith("Cannot read") == true)) {
@@ -267,11 +300,12 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             viewer.previews = previews
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
+            viewer.boostSwitched(boost)
             viewer.setUp = p.setUpEngines.map { it.id }
             viewer.syncEngines()
             previews?.setViewer(Viewport(current, ref, ahead, versus.takeIf { mode == ViewMode.COMPARE }))
         }
-        DisposableEffect(viewer, previews) { onDispose { previews?.setViewer(null) } }
+        DisposableEffect(viewer, previews) { onDispose { viewer.abandon(); previews?.setViewer(null) } }
         // The queues belong to the sequence's one preview owner and outlive this viewer: only reading starts here.
         LaunchedEffect(viewer, previews, p.engine) {
             if (previews == null) return@LaunchedEffect
@@ -309,6 +343,8 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
         LaunchedEffect(current) { viewer.settle() }
+        // A picture that finishes loading ends a drag that waits for it.
+        LaunchedEffect(viewer) { snapshotFlow { viewer.waitOver() }.collect { if (it) viewer.settle() } }
         // The other set-up engines: their pictures near the current frame are read too, so that a switch has them at once.
         val none = remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, EngineProgress>>(emptyMap()) }
         val progress by (previews?.progress ?: none).collectAsState()

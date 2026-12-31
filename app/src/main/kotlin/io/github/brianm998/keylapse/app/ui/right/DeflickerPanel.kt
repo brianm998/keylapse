@@ -1,7 +1,6 @@
 package io.github.brianm998.keylapse.app.ui.right
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -26,7 +25,7 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
     val pass = controls.progress
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Note("Smoothing · ${options.window} frames")
-        Slider(options.window.toFloat(), { controller.window(it.roundToInt()) },
+        KeylapseSlider(options.window.toFloat(), { controller.window(it.roundToInt()) },
             enabled = pass == null, valueRange = 1f..maxOf(101, result?.window ?: 1).toFloat())
         val reference = when {
             options.reference != null -> "Custom"

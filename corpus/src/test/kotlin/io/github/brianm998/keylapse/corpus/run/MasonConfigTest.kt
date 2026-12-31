@@ -3,11 +3,10 @@ package io.github.brianm998.keylapse.corpus.run
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Reads the repository's .mason/mason.toml as text: only corpus-small is in the ordinary path, and nothing starts Photoshop. */
+/** Reads the repository's .mason/mason.toml as text: no corpus suite is in the ordinary path until the corpus has cases, and nothing starts Photoshop. */
 class MasonConfigTest {
     private val text: String? = generateSequence(Path.of("").toAbsolutePath()) { it.parent }
         .map { it.resolve(".mason/mason.toml") }.firstOrNull { Files.isRegularFile(it) }?.let(Files::readString)
@@ -36,12 +35,11 @@ class MasonConfigTest {
     }
 
     @Test
-    fun `an ordinary change names only corpus-small`() {
+    fun `an ordinary change names no corpus suite but corpus-small stays defined`() {
         if (text == null) return
-        val ordinary = lines(section("step.test")) + lines(text.substringAfter("[impact]"))
-        assertTrue(ordinary.contains("corpus-small"))
-        assertFalse(ordinary.contains("corpus-medium"))
-        assertFalse(ordinary.contains("corpus-long"))
-        assertEquals(1, Regex("corpus-small").findAll(lines(section("step.test"))).count())
+        val impact = lines(text.substringAfter("[impact]"))
+        val ordinary = lines(section("step.test")) + impact
+        assertFalse(ordinary.contains("corpus-"))
+        assertTrue(lines(section("suite.corpus-small")).contains("command"))
     }
 }

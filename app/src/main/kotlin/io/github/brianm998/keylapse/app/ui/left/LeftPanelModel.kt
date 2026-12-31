@@ -117,8 +117,6 @@ data class LeftPanelModel(
             return listOf(
                 "File" to name,
                 "Captured" to (info.captureTime?.let(TIME::format) ?: NONE),
-                "Camera" to (info.camera ?: NONE),
-                "Size" to (if (info.width != null && info.height != null) "${info.width}x${info.height}" else NONE),
                 "ISO" to (info.iso?.toString() ?: NONE),
                 "Shutter" to (info.shutterSeconds?.let(::shutter) ?: NONE),
                 "Aperture" to (info.aperture?.let { "f/" + trim(it) } ?: NONE),

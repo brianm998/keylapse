@@ -34,6 +34,7 @@ internal class ImageRing(private val limit: Long = 96L * 1024 * 1024) {
     private val lastFiles = mutableMapOf<Int, PreviewStatus.Ready>()
     private val order = linkedSetOf<Int>()
     private val requests = Channel<Map<Int, PreviewStatus.Ready?>>(Channel.CONFLATED)
+    private var lastWindow: Map<Int, PreviewStatus.Ready?> = emptyMap()
     var bytes = 0L
         private set
 
@@ -67,12 +68,25 @@ internal class ImageRing(private val limit: Long = 96L * 1024 * 1024) {
     fun request(window: Map<Int, PreviewStatus?>) {
         // Keep visible pictures, including stale ones, ahead of speculative reads.
         window.keys.reversed().forEach { if (order.remove(it)) order.add(it) }
-        requests.trySend(buildMap {
+        val wanted = buildMap {
             for ((slot, status) in window) {
                 if (status is PreviewStatus.Ready) lastFiles[slot] = status
                 put(slot, lastFiles[slot])
             }
-        })
+        }
+        lastWindow = wanted
+        requests.trySend(wanted)
+    }
+
+    /**
+     * Forgets the pictures of the slots [matches] picks: loaded ones, remembered files and a load still running (its
+     * result is thrown away). Nothing of them comes back until the slot is asked for with a new status.
+     */
+    fun drop(matches: (Int) -> Boolean) {
+        for (slot in entries.keys.toList()) if (matches(slot)) remove(slot)
+        lastFiles.keys.removeAll(matches)
+        lastWindow = lastWindow.mapValues { (slot, want) -> if (matches(slot)) null else want }
+        requests.trySend(lastWindow)
     }
 
     suspend fun run(edge: Int) {

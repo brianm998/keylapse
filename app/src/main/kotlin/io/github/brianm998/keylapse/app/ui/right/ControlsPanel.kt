@@ -15,7 +15,7 @@ import io.github.brianm998.keylapse.engine.ControlSpec
  * edited, then one group per group name of the list.
  */
 @Composable
-internal fun ControlsPanel(model: ControlsModel, actionsFor: (ControlSpec) -> SliderActions) {
+internal fun ControlsPanel(model: ControlsModel, hover: HoveredValue? = null, actionsFor: (ControlSpec) -> SliderActions) {
     var folded by remember { mutableStateOf(setOf<String>()) }
     Column(Modifier.fillMaxWidth()) {
         Label(model.editNote, dim = false)
@@ -30,7 +30,7 @@ internal fun ControlsPanel(model: ControlsModel, actionsFor: (ControlSpec) -> Sl
                 if (!closed) {
                     Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) {
                         for (spec in group.controls) {
-                            ControlSlider(model.state(spec), model, actionsFor(spec))
+                            ControlSlider(model.state(spec), model, actionsFor(spec), hover)
                         }
                     }
                 }

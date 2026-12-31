@@ -31,7 +31,7 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null, engines: E
     Row(Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            if (viewer == null) Idle(browser) else Transport(viewer)
+            if (viewer == null) Idle(browser) else Transport(viewer, browser)
         }
         if (engines != null) EngineSwitch(engines)
         if (browser != null) FilterSwitch(browser)
@@ -41,14 +41,13 @@ internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null, engines: E
 @Composable
 private fun Idle(browser: FrameBrowser?) {
     val position = browser?.let { "${it.current} / ${it.count}" } ?: "– / –"
-    Label("Play      |‹      ›|        Frame  $position")
+    Label("Play      |‹      ›|        frame index: $position")
     if (browser != null) BoostButton(browser.app)
 }
 
 @Composable
-private fun Transport(viewer: Viewer) {
+private fun Transport(viewer: Viewer, browser: FrameBrowser?) {
     val player = viewer.player
-    val current by viewer.app.currentFrame.collectAsState()
     val state by viewer.app.playback.collectAsState()
     val playing = state == PlaybackState.PLAYING
     Action(if (playing) "Pause" else "Play") { if (playing) player.pause() else player.play() }
@@ -60,7 +59,7 @@ private fun Transport(viewer: Viewer) {
     val hasNext = project != null && viewer.app.nextKeyframe() != null
     Box(Modifier.alpha(if (hasPrevious) 1f else 0.4f)) { Action("◆‹ Keyframe") { if (hasPrevious) viewer.app.jumpToPreviousKeyframe() } }
     Box(Modifier.alpha(if (hasNext) 1f else 0.4f)) { Action("Keyframe ›◆") { if (hasNext) viewer.app.jumpToNextKeyframe() } }
-    Label("   Frame $current / ${viewer.count}   ", false)
+    FrameIndexField(viewer.app, viewer.count, browser)
     Box {
         var expanded by remember { mutableStateOf(false) }
         Action("${player.fps} fps ▾") { expanded = true }

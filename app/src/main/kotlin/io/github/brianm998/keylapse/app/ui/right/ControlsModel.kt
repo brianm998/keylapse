@@ -120,6 +120,16 @@ class ControlsModel(
     private fun ControlSpec.kind() = if (interpolation == io.github.brianm998.keylapse.core.InterpolationKind.MIRED) Kind.POSITIVE else Kind.ANY
 
     companion object {
+        /**
+         * The value after [steps] steps of the control from [shown] (negative steps go down), kept inside the range and
+         * free of floating-point noise; null when it equals [shown], so nothing is written at a limit. [shown] is not
+         * snapped to the grid first, so an interpolated value moves by exactly [steps] steps.
+         */
+        fun stepped(spec: ControlSpec, shown: Double, steps: Int): Double? {
+            val result = (shown + steps * spec.step).coerceIn(spec.min, spec.max).let { (it * 1e6).roundToLong() / 1e6 }
+            return result.takeIf { abs(it - shown) >= 1e-9 }
+        }
+
         fun key(spec: ControlSpec) = ControlKey(spec.cliName, spec.interpolation, SettingValue.Numeric(spec.default))
     }
 }

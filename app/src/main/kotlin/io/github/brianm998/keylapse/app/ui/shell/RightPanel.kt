@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ui.right.ControlsModel
 import io.github.brianm998.keylapse.app.ui.right.ControlsPanel
 import io.github.brianm998.keylapse.app.ui.right.Histogram
+import io.github.brianm998.keylapse.app.ui.right.HoveredValue
 import io.github.brianm998.keylapse.app.ui.right.SliderActions
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.deflickerEngine
@@ -23,6 +24,8 @@ internal class RightPanelContext(
     val preview: ImageBitmap?,
     /** Shows the live picture while a slider is dragged. */
     val viewer: Viewer? = null,
+    /** Which value the pointer is over, for the Up and Down keys. */
+    val hover: HoveredValue? = null,
 )
 
 @Composable
@@ -37,7 +40,19 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
             if (seq != null) {
                 val model = ControlsModel(seq.project, context.controls, frame, selection.frames.size)
                 val app = context.session.app
-                ControlsPanel(model) { spec ->
+                context.hover?.let { hover ->
+                    DisposableEffect(hover, app, context.controls) {
+                        // Read the latest project on every press, so fast repeats start from the value just written.
+                        hover.adjust = { spec, steps ->
+                            app.sequence.value?.let { latest ->
+                                val now = ControlsModel(latest.project, context.controls, app.currentFrame.value)
+                                ControlsModel.stepped(spec, now.state(spec).value, steps)?.let { app.execute(now.setValue(spec, it)) }
+                            }
+                        }
+                        onDispose { hover.adjust = null }
+                    }
+                }
+                ControlsPanel(model, context.hover) { spec ->
                     SliderActions(
                         set = {
                             app.execute(model.setValue(spec, it))

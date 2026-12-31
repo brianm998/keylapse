@@ -28,6 +28,9 @@ import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.project.*
 import io.github.brianm998.keylapse.render.preview.*
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toAwtImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -350,5 +353,83 @@ class ThumbnailTest {
             scene.close()
         }
         awaitLease(2000, false)
+    }
+
+    private fun solidFile(dir: Path, name: String, rgb: Int): PreviewStatus.Ready {
+        val file = dir.resolve("$name.jpg")
+        val image = BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB)
+        for (y in 0 until 48) for (x in 0 until 64) image.setRGB(x, y, rgb)
+        check(ImageIO.write(image, "jpg", file.toFile()))
+        return PreviewStatus.Ready(file)
+    }
+
+    private fun HeldTilePicture.colour(): Int? = picture?.toAwtImage()?.getRGB(32, 24)?.let { it and 0xffffff }
+
+    private fun near(actual: Int?, expected: Int) = actual != null &&
+        listOf(16, 8, 0).all { kotlin.math.abs((expected ushr it and 255) - (actual ushr it and 255)) < 40 }
+
+    @Test
+    fun tilesKeepTheirPictureUntilTheNewOneIsLoaded(@TempDir dir: Path) = runBlocking {
+        val red = 0xe02020; val green = 0x20e020; val blue = 0x2020e0; val yellow = 0xe0e020
+        val queue = Any()
+        val frame = mutableStateOf(1)
+        val boostActive = mutableStateOf(true)
+        val status = mutableStateOf<PreviewStatus?>(solidFile(dir, "n1", red))
+        val boostStatus = mutableStateOf<PreviewStatus?>(solidFile(dir, "b1", yellow))
+        var held = HeldTilePicture(null, false, null)
+        val cache = ThumbnailCache()
+        val scene = ImageComposeScene(100, 100, Density(1f)) {
+            held = heldTilePicture(cache, queue, frame.value, 0, boostActive.value, status.value, boostStatus.value)
+        }
+        suspend fun settle(until: () -> Boolean) = withTimeout(5000) {
+            while (true) { scene.render().close(); if (until()) break; delay(10) }
+        }
+        suspend fun hold() { repeat(15) { scene.render().close(); delay(10) } }
+        try {
+            settle { held.boosted && near(held.colour(), yellow) && held.markStatus !is PreviewStatus.Waiting }
+            // Boost on, the normal render finishes first: the boosted picture stays, marked as pending.
+            status.value = solidFile(dir, "n2", green); boostStatus.value = PreviewStatus.Waiting
+            hold()
+            assertTrue(held.boosted); assertTrue(near(held.colour(), yellow)); assertEquals(PreviewStatus.Waiting, held.markStatus)
+            boostStatus.value = PreviewStatus.Rendering
+            hold()
+            assertTrue(held.boosted); assertTrue(near(held.colour(), yellow)); assertEquals(PreviewStatus.Rendering, held.markStatus)
+            boostStatus.value = solidFile(dir, "b2", blue)
+            settle { near(held.colour(), blue) }
+            assertTrue(held.boosted); assertTrue(held.markStatus is PreviewStatus.Ready)
+            // The boosted render finishes first: the boosted picture is replaced by the new boosted one, never by the normal one.
+            status.value = PreviewStatus.Waiting; boostStatus.value = solidFile(dir, "b3", red)
+            settle { near(held.colour(), red) }
+            assertTrue(held.boosted)
+            boostStatus.value = PreviewStatus.Failed("boom")
+            hold()
+            assertTrue(held.boosted); assertTrue(near(held.colour(), red)); assertTrue(held.markStatus is PreviewStatus.Failed)
+            // Another frame in the same tile never shows this frame's picture.
+            frame.value = 2; status.value = null; boostStatus.value = null
+            hold()
+            assertNull(held.picture); assertFalse(held.boosted)
+            // Turning Boost off leaves a normal picture, and the boosted one does not come back on turning it on.
+            frame.value = 1; status.value = solidFile(dir, "n4", green); boostStatus.value = solidFile(dir, "b4", yellow)
+            settle { held.boosted && near(held.colour(), yellow) }
+            boostActive.value = false
+            settle { !held.boosted && near(held.colour(), green) }
+            status.value = solidFile(dir, "n5", blue)
+            boostStatus.value = PreviewStatus.Waiting
+            settle { near(held.colour(), blue) }
+            boostActive.value = true
+            hold()
+            assertFalse(held.boosted); assertTrue(near(held.colour(), blue))
+            // Boost off: an edit keeps the old picture while the new one renders and loads.
+            boostActive.value = false
+            status.value = PreviewStatus.Waiting
+            hold()
+            assertTrue(near(held.colour(), blue)); assertEquals(PreviewStatus.Waiting, held.markStatus)
+            status.value = PreviewStatus.Rendering
+            hold()
+            assertTrue(near(held.colour(), blue))
+            status.value = solidFile(dir, "n6", red)
+            settle { near(held.colour(), red) }
+            assertFalse(held.boosted)
+        } finally { scene.close() }
     }
 }
