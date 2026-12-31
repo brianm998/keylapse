@@ -19,9 +19,14 @@ data class Settings(
     val repository: String = "",
     val corpusFolder: String = "",
     val sizeCapGb: Int = DEFAULT_SIZE_CAP_GB,
+    /** Logs the time of each slider step and picture of a real drag (needs [debugBehaviours]); off by default. */
+    val logDragTimes: Boolean = false,
 ) {
     /** True when turning Debug behaviours on should show the notice now. */
     val needsNotice: Boolean get() = debugBehaviours && !noticeShown
+
+    /** The drag time log is on only while Debug behaviours is. */
+    val dragTimesLogged: Boolean get() = debugBehaviours && logDragTimes
 
     companion object {
         const val DEFAULT_SIZE_CAP_GB = 200
