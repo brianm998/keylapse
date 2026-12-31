@@ -582,6 +582,101 @@ class AppStateTest {
         assertEquals(1, r.saves.size)
     }
 
+    // ---- copy settings to the next keyframe ----
+
+    private fun valueOf(r: Rig, id: String, frame: Int): Double? =
+        (r.project.keyframes.byControl[id]?.valueAt(frame) as? SettingValue.Numeric)?.value
+
+    private fun copyRig(scope: TestScope): Rig {
+        val r = Rig(scope)
+        val temp = ControlKey("temperature", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        val tint = ControlKey("tint", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        for ((c, v) in listOf(exposure to (1.0 to 2.0), temp to (10.0 to 20.0), tint to (3.0 to 4.0))) {
+            r.state.execute(EditCommand.AddKeyframe(c, 1, num(v.first)))
+            r.state.execute(EditCommand.AddKeyframe(c, 50, num(v.second)))
+        }
+        return r
+    }
+
+    @Test
+    fun `copy settings gives the next keyframe the current values and jumps`() = runTest {
+        val r = copyRig(this)
+        val unkeyed = ControlKey("contrast", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        r.state.execute(EditCommand.AddKeyframe(ControlKey("solo", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), 1, num(7.0)))
+        r.state.execute(EditCommand.AddKeyframe(exposure, 80, num(9.0)))
+        r.state.setCurrentFrame(1)
+        r.state.execute(EditCommand.ChangeKeyframe("exposure", 1, num(5.0)))
+        val offsets = r.project.deflicker
+        assertTrue(r.state.copySettingsToNextKeyframe())
+        assertEquals(50, r.state.currentFrame.value)
+        assertEquals(5.0, valueOf(r, "exposure", 50))
+        assertEquals(10.0, valueOf(r, "temperature", 50))
+        assertEquals(3.0, valueOf(r, "tint", 50))
+        assertEquals(7.0, valueOf(r, "solo", 50))
+        assertEquals(9.0, valueOf(r, "exposure", 80))
+        assertNull(r.project.keyframes.byControl[unkeyed.id])
+        assertEquals(offsets, r.project.deflicker)
+        // Changing the source afterwards leaves the target alone.
+        r.state.execute(EditCommand.ChangeKeyframe("solo", 1, num(0.0)))
+        assertEquals(7.0, valueOf(r, "solo", 50))
+    }
+
+    @Test
+    fun `copy settings from between keyframes copies interpolated values`() = runTest {
+        val r = copyRig(this)
+        r.state.setCurrentFrame(25)
+        val expected = valueOf(r, "exposure", 25)
+        assertTrue(r.state.copySettingsToNextKeyframe())
+        assertEquals(50, r.state.currentFrame.value)
+        assertEquals(expected, valueOf(r, "exposure", 50))
+    }
+
+    @Test
+    fun `copy settings is one undo step per copy and none when it matches`() = runTest {
+        val r = copyRig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 80, num(9.0)))
+        val steps = r.state.history.value!!.labels.size
+        r.state.setCurrentFrame(1)
+        r.state.copySettingsToNextKeyframe()
+        r.state.copySettingsToNextKeyframe()
+        assertEquals(steps + 2, r.state.history.value!!.labels.size)
+        assertEquals(80, r.state.currentFrame.value)
+        r.state.undo()
+        assertEquals(1.0, valueOf(r, "exposure", 50))
+        assertEquals(9.0, valueOf(r, "exposure", 80))
+        r.state.redo()
+        assertEquals(1.0, valueOf(r, "exposure", 80))
+        // Already matching: no step, but still jumps.
+        r.state.setCurrentFrame(50)
+        val n = r.state.history.value!!.labels.size
+        assertTrue(r.state.copySettingsToNextKeyframe())
+        assertEquals(n, r.state.history.value!!.labels.size)
+        assertEquals(80, r.state.currentFrame.value)
+    }
+
+    @Test
+    fun `copy settings does nothing without a later keyframe or a sequence`() = runTest {
+        val r = copyRig(this)
+        r.state.setCurrentFrame(50)
+        val before = r.project
+        assertEquals(false, r.state.copySettingsToNextKeyframe())
+        assertSame(before, r.project)
+        assertEquals(50, r.state.currentFrame.value)
+        r.state.closeSequence()
+        assertEquals(false, r.state.copySettingsToNextKeyframe())
+    }
+
+    @Test
+    fun `copy settings leaves the other engine's keyframes unchanged`() = runTest {
+        val r = twoEngines(this)
+        r.state.setCurrentFrame(10)
+        r.state.execute(EditCommand.ChangeKeyframe("exposure", 10, num(2.5)))
+        val adobe = r.project.recordOf("adobe").keyframes
+        assertTrue(r.state.copySettingsToNextKeyframe())
+        assertEquals(adobe, r.project.recordOf("adobe").keyframes)
+        assertEquals(2.5, valueOf(r, "exposure", 50))
+    }
+
     // ---- keyframe frames stay the same in every set-up engine ----
 
     /** rt has exposure keyframes at 10 (1.0) and 50 (3.0); adobe was re-created from it; rt is active. */
