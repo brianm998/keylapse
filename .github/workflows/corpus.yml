@@ -1,0 +1,149 @@
+name: Corpus
+
+# Small corpus cases on a GitHub runner: Linux x86_64 with RawTherapee from the distribution, as package.yml installs it.
+# The photos live in a private repository. This repository's logs are public, so the job prints neutral case names and
+# numbers only, uploads no artifact and uses no cache. macOS and Windows are later additions.
+on:
+  push:
+    branches: [develop]
+  # By hand. A pull request does not start this workflow, so no pull request gets the secret.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Tells, in a visible warning, that the corpus job is skipped for want of the secret. The secret's value is never read here.
+  gate:
+    name: Corpus access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      has_token: ${{ steps.check.outputs.has_token }}
+    steps:
+      - id: check
+        env:
+          HAS_TOKEN: ${{ secrets.KEYLAPSE_CORPUS_READ_TOKEN != '' }}
+        run: |
+          echo "has_token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::warning title=Corpus skipped::The read-only corpus token is not available (not set up, or a run from a fork), so the corpus job is skipped."
+            echo "Corpus job skipped: no read-only corpus token." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  corpus:
+    name: Corpus (Linux x86_64, RawTherapee)
+    needs: gate
+    if: needs.gate.outputs.has_token == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      KEYLAPSE: ${{ github.workspace }}/cli/build/install/keylapse/bin/keylapse
+      CORPUS_DIR: ${{ runner.temp }}/corpus
+      OUT_DIR: ${{ runner.temp }}/corpus-out
+      PLAN_FILE: ${{ runner.temp }}/corpus-plan.txt
+    steps:
+      # Pinned to commit SHAs (checkout v4.2.2, setup-java v4.7.1).
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Build the command line
+        run: ./gradlew :cli:installDist
+      - name: Install RawTherapee and FFmpeg from the distribution
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rawtherapee ffmpeg
+
+      # Which cases fit the disk. Reads the catalogue only: no pack and no frame is downloaded before this step has finished.
+      - name: Plan the cases that fit the disk
+        env:
+          KEYLAPSE_CORPUS_TOKEN: ${{ secrets.KEYLAPSE_CORPUS_READ_TOKEN }}
+          KEYLAPSE_CORPUS_REPO: ${{ vars.KEYLAPSE_CORPUS_REPO }}
+        run: |
+          mkdir -p "$CORPUS_DIR" "$OUT_DIR"
+          set +e
+          "$KEYLAPSE" corpus plan --folder "$CORPUS_DIR" > "$PLAN_FILE" 2> "$RUNNER_TEMP/plan-err.txt"
+          status=$?
+          set -e
+          # Neutral lines only: case selectors, warnings and the count. Warnings become annotations.
+          grep -E '^(case seq-[0-9]+mp-[0-9]+:[0-9]+-[0-9]+|warning: [^/]*|Planned [0-9]+ case\(s\)\.)$' "$PLAN_FILE" > "$PLAN_FILE.clean" || true
+          mv "$PLAN_FILE.clean" "$PLAN_FILE"
+          grep '^warning: ' "$PLAN_FILE" | sed 's/^warning: /::warning::/' || true
+          rm -f "$RUNNER_TEMP/plan-err.txt"
+          if [ "$status" -eq 3 ]; then
+            echo "::warning::The corpus catalogue could not be read in full; only the readable cases are used."
+          elif [ "$status" -ne 0 ]; then
+            echo "::error::Planning the corpus cases failed (exit code $status)."
+            exit "$status"
+          fi
+          grep '^Planned ' "$PLAN_FILE" || true
+
+      - name: Fetch the packs of the planned cases
+        env:
+          KEYLAPSE_CORPUS_TOKEN: ${{ secrets.KEYLAPSE_CORPUS_READ_TOKEN }}
+          KEYLAPSE_CORPUS_REPO: ${{ vars.KEYLAPSE_CORPUS_REPO }}
+        run: |
+          n=0
+          while IFS= read -r line; do
+            case "$line" in
+              case\ *) ;;
+              *) continue ;;
+            esac
+            sel="${line#case }"
+            label="${sel%%:*}"
+            range="${sel#*:}"
+            # Output is not printed: it names no photo, but only the exit status is needed.
+            "$KEYLAPSE" corpus fetch "$label" "${range%-*}" "${range#*-}" --folder "$CORPUS_DIR" > /dev/null 2>&1 \
+              || { echo "::error::Fetching $sel failed."; exit 1; }
+            echo "fetched $sel"
+            n=$((n + 1))
+          done < "$PLAN_FILE"
+          echo "Fetched $n case(s)."
+
+      # No secret here: the photos are on disk already.
+      - name: Render and check the cases
+        run: |
+          cases=$(sed -n 's/^case //p' "$PLAN_FILE")
+          if [ -z "$cases" ]; then
+            echo "::warning::No corpus case fits this runner, so nothing was run."
+            echo "No corpus case was run." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          started=$(date +%s)
+          set +e
+          # shellcheck disable=SC2086
+          "$KEYLAPSE" corpus run $cases --engine rawtherapee --size small --junit "$OUT_DIR/results.xml" --out-dir "$OUT_DIR" > "$RUNNER_TEMP/run.txt" 2>&1
+          status=$?
+          set -e
+          seconds=$(( $(date +%s) - started ))
+          # Statuses and counts only; any line holding a path is dropped.
+          grep -v '/' "$RUNNER_TEMP/run.txt" | grep -v 'Kept for inspection' > "$RUNNER_TEMP/run-clean.txt" || true
+          {
+            echo "### Corpus cases"
+            echo
+            echo "Runner: ${ImageOS:-unknown} ${ImageVersion:-unknown}, ${RUNNER_ARCH:-unknown}"
+            echo "Time: ${seconds} s"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/run-clean.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/run-clean.txt"
+          echo "Time: ${seconds} s on ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          exit $status
+
+      - name: Remove the photos and outputs
+        if: always()
+        run: rm -rf "$CORPUS_DIR" "$OUT_DIR" "$RUNNER_TEMP/run.txt" "$RUNNER_TEMP/run-clean.txt" "$PLAN_FILE"
