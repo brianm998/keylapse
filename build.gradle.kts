@@ -24,3 +24,16 @@ val testBundleTools = tasks.register<Exec>("testBundleTools") {
     }
 }
 tasks.check { dependsOn(testBundleTools) }
+
+// The bump script runs in a temporary copy, never on the real VERSION and BUILD.
+val testBumpVersion = tasks.register<Exec>("testBumpVersion") {
+    val python = providers.environmentVariable("KEYLAPSE_PYTHON").getOrElse("python3")
+    commandLine(python, "-B", "packaging/test_version.py")
+    onlyIf {
+        runCatching {
+            ProcessBuilder(python, "-c", "import sys; sys.exit(sys.version_info < (3, 8))")
+                .start().waitFor() == 0
+        }.getOrDefault(false)
+    }
+}
+tasks.check { dependsOn(testBumpVersion) }

@@ -26,6 +26,24 @@ application {
     mainClass = "io.github.brianm998.keylapse.cli.MainKt"
 }
 
+// The command's version is the VERSION file at the repository root, written into a generated constant.
+val generatedVersionDir = layout.buildDirectory.dir("generated/version")
+val generateVersion = tasks.register("generateVersion") {
+    val source = rootProject.layout.projectDirectory.file("VERSION")
+    val target = generatedVersionDir.map { it.file("io/github/brianm998/keylapse/cli/Version.kt") }
+    inputs.file(source)
+    outputs.file(target)
+    doLast {
+        val version = source.asFile.readLines().first().trim()
+        check(Regex("""[1-9]\d*\.\d+\.\d+""").matches(version)) { "VERSION is not MAJOR.MINOR.PATCH: $version" }
+        target.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("package io.github.brianm998.keylapse.cli\n\n/** Generated from the VERSION file at the repository root. */\nconst val VERSION = \"$version\"\n")
+        }
+    }
+}
+sourceSets["main"].kotlin.srcDir(generateVersion.map { generatedVersionDir })
+
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
     useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real") }

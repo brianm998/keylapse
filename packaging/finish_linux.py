@@ -1,6 +1,6 @@
 """Finish the Linux packages after Gradle: fix the deb and make the portable archive.
 
-    python -B packaging/finish_linux.py DEB APP_IMAGE OUTPUT_DIR VERSION
+    python -B packaging/finish_linux.py DEB APP_IMAGE OUTPUT_DIR VERSION [BUILD]
 
 jpackage cannot add a command to /usr/bin, set execute bits Compose drops while copying resources, or declare the
 Perl that ExifTool needs. Its install script also fails where the system menu folders are missing, as on a server.
@@ -16,6 +16,14 @@ import tarfile
 import tempfile
 
 PROGRAMS = ("tools/ffmpeg", "tools/ffprobe", "tools/exiftool", "tools/exiftool_files/perl/bin/perl", "cli/keylapse")
+
+
+def artifact_names(version, build=None):
+    """File names of the deb and the portable archive. The build number goes in the name only; the deb's
+    own version stays MAJOR.MINOR.PATCH. Without a build number the names are the old ones."""
+    if not build:
+        return {"deb": None, "portable": f"keylapse-{version}-linux-x86_64"}
+    return {"deb": f"keylapse_{version}-{build}_amd64.deb", "portable": f"keylapse-{version}-{build}-linux-x86_64"}
 
 
 def fix_modes(resources):
@@ -43,7 +51,7 @@ def add_menu_folders(tree):
         folder.chmod(0o755)
 
 
-def repack_deb(deb, out):
+def repack_deb(deb, out, name=None):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "tree"
         subprocess.run(["dpkg-deb", "-R", deb, tree], check=True)
@@ -64,13 +72,12 @@ def repack_deb(deb, out):
         else:
             lines.append("Depends: perl")
         control.write_text("\n".join(lines) + "\n")
-        target = out / deb.name
+        target = out / (name or deb.name)
         subprocess.run(["dpkg-deb", "--root-owner-group", "-b", tree, target], check=True)
     return target
 
 
-def portable(image, out, version):
-    name = f"keylapse-{version}-linux-x86_64"
+def portable(image, out, name):
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "Keylapse"
         shutil.copytree(image, tree, symlinks=True)
@@ -85,6 +92,8 @@ def portable(image, out, version):
 
 if __name__ == "__main__":
     deb, image, out, version = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+    build = sys.argv[5] if len(sys.argv) > 5 else None
+    names = artifact_names(version, build)
     out.mkdir(parents=True, exist_ok=True)
-    print(repack_deb(deb, out))
-    print(portable(image, out, version))
+    print(repack_deb(deb, out, names["deb"]))
+    print(portable(image, out, names["portable"]))

@@ -32,10 +32,22 @@ dependencies {
 
 evaluationDependsOn(":cli")
 
-// Installers take their version from -Pkeylapse.version=X.Y.Z (the release workflow passes the tag). MSI needs three numbers.
-val packageVersionNumber = providers.gradleProperty("keylapse.version").getOrElse("1.0.0")
+// The version and build number live in VERSION and BUILD at the repository root (scripts/bump-version.sh writes them).
+// -Pkeylapse.version=X.Y.Z and -Pkeylapse.build=N override them. MSI needs three numbers, so the build number is not in the version.
+fun rootFileLine(name: String) = rootProject.file(name).readLines().firstOrNull()?.trim().orEmpty()
+val packageVersionNumber = providers.gradleProperty("keylapse.version").getOrElse(rootFileLine("VERSION"))
 check(Regex("""[1-9]\d*\.\d+\.\d+""").matches(packageVersionNumber)) {
     "keylapse.version must be MAJOR.MINOR.PATCH with a major version of 1 or more: $packageVersionNumber"
+}
+val packageBuildNumber = providers.gradleProperty("keylapse.build").getOrElse(rootFileLine("BUILD_NUMBER"))
+check(Regex("""[1-9]\d*""").matches(packageBuildNumber)) {
+    "keylapse.build must be a whole number of 1 or more: $packageBuildNumber"
+}
+tasks.register("keylapseVersion") {
+    group = "help"
+    description = "Prints the package version and build number."
+    val line = "$packageVersionNumber $packageBuildNumber"
+    doLast { println(line) }
 }
 
 // The packages hold the desktop app and the `keylapse` command. The command's jars and launchers go into the
@@ -107,6 +119,7 @@ compose.desktop {
                 upgradeUuid = "6e0a4f4a-3c53-4a0d-9d52-1f6a7c1e6b41"
             }
             macOS {
+                packageBuildVersion = packageBuildNumber
                 bundleID = "io.github.brianm998.keylapse"
                 minimumSystemVersion = "14.0"
                 iconFile.set(rootProject.layout.projectDirectory.file("packaging/macos/keylapse.icns"))
