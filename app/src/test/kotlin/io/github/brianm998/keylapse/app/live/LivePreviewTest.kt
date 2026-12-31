@@ -210,4 +210,124 @@ class LivePreviewTest {
         live.setRendered(second, mapOf("Compensation" to n(1.5)), mapOf("Compensation" to n(2.0)))
         assertSame(second, live.frame.value.picture)
     }
+
+    // --- decision 4645: blend on the graphics card, keep the picture sharp ---
+
+    private val fine = 16
+    /** Vertical one-pixel lines, mid grey on dark. */
+    private fun lines(w: Int = fine, h: Int = fine) = Argb(w, h, IntArray(w * h) { if (it % w % 2 == 0) px(180, 180, 180) else px(60, 60, 60) })
+    /** The same picture softened by averaging neighbours, as a small proxy would be. */
+    private fun soft(p: Argb, level: Int) = Argb(p.width, p.height, IntArray(p.pixels.size) { px(level, level, level) })
+
+    @Test
+    fun differenceEqualsTheSharpPictureAtTheStartingValue() {
+        val sharp = lines()
+        val proxy = soft(sharp, 120)
+        val out = CpuApproximation.difference(sharp, SliderLadder.blend(proxy, picture(200, fine), 0.3), proxy, picture(200, fine), 0.3f)
+        assertContentEquals(sharp.pixels, out.pixels)
+        val same = CpuApproximation.difference(colourPicture, colourPicture, colourPicture, colourPicture, 0.7f)
+        assertContentEquals(colourPicture.pixels, same.pixels, "clipped and dark pixels too")
+    }
+
+    @Test
+    fun differenceKeepsFineLinesThatTheProxyLacks() {
+        val sharp = lines()
+        val low = soft(sharp, 120)
+        val high = soft(sharp, 150)
+        val out = CpuApproximation.difference(sharp, low, low, high, 0.5f)
+        // The proxies are flat, so the lines can only come from the sharp picture: contrast stays what it was.
+        assertEquals(120, channel(out.pixels[0], 0) - channel(out.pixels[1], 0))
+        val plain = SliderLadder.blend(low, high, 0.5)
+        assertEquals(0, channel(plain.pixels[0], 0) - channel(plain.pixels[1], 0))
+        assertTrue(channel(out.pixels[0], 0) > 180, "and the picture got brighter")
+    }
+
+    private fun moved(p: Int, shift: Int, d: Int) = (channel(p, shift) + d).coerceIn(0, 255)
+
+    private fun shaderPicture(draw: LiveDraw, w: Int, h: Int): Argb {
+        val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(w, h)
+        draw.paint(surface.canvas, w.toFloat(), h.toFloat())
+        return LiveImages.read(org.jetbrains.skia.Bitmap().also { b -> b.allocN32Pixels(w, h); surface.readPixels(b, 0, 0) }, w, h)
+    }
+
+    @Test
+    fun differenceShaderAgreesWithTheCpuWithinTwoLevels() {
+        assertTrue(ShaderSupport.available)
+        val n = colours.size
+        fun shifted(d: Int) = Argb(n, 1, IntArray(n) { i -> px(moved(colours[i], 16, d), moved(colours[i], 8, d), moved(colours[i], 0, d)) })
+        val start = shifted(-10)
+        val low = shifted(-30)
+        val high = shifted(25)
+        for (t in listOf(0f, 0.25f, 0.8f, 1f)) {
+            val draw = LiveDraw.Difference(colourPicture, start, low, high, t)
+            val gpu = shaderPicture(draw, n, 1)
+            val cpu = draw.cpu()
+            for (i in 0 until n) for (shift in intArrayOf(16, 8, 0)) {
+                val d = Math.abs(channel(gpu.pixels[i], shift) - channel(cpu.pixels[i], shift))
+                assertTrue(d <= 2, "t $t colour $i channel $shift differs by $d")
+            }
+        }
+        val plain = LiveDraw.Difference(null, null, low, high, 0.5f)
+        val gpu = shaderPicture(plain, n, 1)
+        for (i in 0 until n) for (shift in intArrayOf(16, 8, 0)) {
+            assertTrue(Math.abs(channel(gpu.pixels[i], shift) - channel(plain.cpu().pixels[i], shift)) <= 2)
+        }
+    }
+
+    @Test
+    fun aStepInsideTheLadderDrawsFromTheSamePicturesAndMakesNoPicture() {
+        val sharp = lines()
+        val low = soft(sharp, 100)
+        val high = soft(sharp, 140)
+        val live = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) }, shaded = true)
+        live.setReal(sharp, base)
+        live.sharpAtStart = true
+        live.ladderStart = SliderLadder.blend(low, high, 0.5)
+        live.ladderRungs = { s -> RungPair(low, high, (s["Compensation"] as SettingValue.Numeric).value) }
+        live.drag(mapOf("Compensation" to n(0.5)))
+        val first = live.frame.value
+        val a = first.draw as LiveDraw.Difference
+        assertSame(sharp, a.sharp)
+        assertContentEquals(sharp.pixels, first.picture!!.pixels, "at the starting value the sharp picture")
+        live.drag(mapOf("Compensation" to n(0.9)))
+        val b = live.frame.value.draw as LiveDraw.Difference
+        assertSame(a.sharp, b.sharp); assertSame(a.low, b.low); assertSame(a.start, b.start)
+        assertEquals(0.9f, b.t, 1e-6f)
+        assertSame(sharp, live.frame.value.draw.let { (it as LiveDraw.Difference).sharp })
+    }
+
+    @Test
+    fun withoutASharpPictureAtTheStartTheRungsAreDrawnPlain() {
+        val low = picture(100); val high = picture(140)
+        val live = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) }, shaded = true)
+        live.setReal(picture(120), base)
+        live.ladderStart = SliderLadder.blend(low, high, 0.5)
+        live.ladderRungs = { RungPair(low, high, 0.5) }
+        live.drag(mapOf("Compensation" to n(0.5)))
+        val d = live.frame.value.draw as LiveDraw.Difference
+        assertNull(d.sharp)
+        assertEquals(120, grey(live.frame.value.picture!!))
+    }
+
+    @Test
+    fun theEstimateIsDrawnByGainsAndTheCpuPathStillMakesPictures() {
+        val shaded = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) }, shaded = true)
+        shaded.setReal(picture(100), base)
+        shaded.drag(mapOf("Compensation" to n(1.0)))
+        assertTrue(shaded.frame.value.draw is LiveDraw.Gains)
+        val cpu = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) })
+        cpu.setReal(picture(100), base)
+        cpu.drag(mapOf("Compensation" to n(1.0)))
+        assertNull(cpu.frame.value.draw)
+        assertContentEquals(cpu.frame.value.picture!!.pixels, shaded.frame.value.picture!!.pixels)
+    }
+
+    @Test
+    fun scalingAProxyToTheSharpPictureKeepsASmoothRamp() {
+        val ramp = Argb(4, 1, IntArray(4) { px(it * 80, it * 80, it * 80) })
+        val up = CpuApproximation.scaled(ramp, 8, 2, ProxyArea.FULL)
+        val row = (0 until 8).map { channel(up.pixels[it], 0) }
+        assertEquals(row.sorted(), row, "no step or overshoot")
+        assertEquals(8 * 2, up.pixels.size)
+    }
 }

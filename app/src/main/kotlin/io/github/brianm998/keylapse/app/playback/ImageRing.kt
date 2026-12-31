@@ -18,6 +18,8 @@ internal data class Picture(
     val draft: Boolean = false,
     /** The width over height to lay the picture out with: the draft's, so that the full picture swapped in does not move. */
     val aspect: Float? = null,
+    /** A live drag step the graphics card draws instead of [bitmap] (then [bitmap] is null). */
+    val live: io.github.brianm998.keylapse.app.live.LiveDraw? = null,
 )
 
 /** Positive slots are resolved frames, negative slots are their base versions.

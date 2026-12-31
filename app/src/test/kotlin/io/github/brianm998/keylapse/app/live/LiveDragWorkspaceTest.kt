@@ -123,7 +123,7 @@ class LiveDragWorkspaceTest {
             val first = value
             assertEquals("approximate", shown?.mark, "approximation before the engine returns")
             assertEquals(LiveMark.APPROXIMATE, v.live!!.frame.value.mark)
-            assertNotEquals(calm.pixels.toList(), LiveImages.read(shown!!.bitmap!!.asSkiaBitmap(), calm.width, calm.height).pixels.toList())
+            assertNotEquals(calm.pixels.toList(), (shown!!.live?.cpu() ?: LiveImages.read(shown!!.bitmap!!.asSkiaBitmap(), calm.width, calm.height)).pixels.toList())
             // The drag pauses the queues: no real render is asked for during it, and nothing is cached for the approximation.
             repeat(10) { pump(scene) { true }; delay(10) }
             assertTrue(gates.isEmpty(), "no real render is asked for during the drag")
