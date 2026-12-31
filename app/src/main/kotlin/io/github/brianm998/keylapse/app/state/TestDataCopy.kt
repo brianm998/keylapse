@@ -362,7 +362,14 @@ class TestDataCopyController(
                 )
             ) {
                 UploadOutcome.NotConfigured -> TestDataCopyState.Done("$stored There is no key, so it was not uploaded.", true)
-                is UploadOutcome.Done -> TestDataCopyState.Done("$stored It is uploaded to the private repository.", true)
+                is UploadOutcome.Done -> {
+                    try {
+                        store.markSynced(sequence)
+                    } catch (_: IOException) {
+                        // The upload itself is complete; the next corpus sync records the state when both sides are still the same.
+                    }
+                    TestDataCopyState.Done("$stored It is uploaded to the private repository.", true)
+                }
             }
         } catch (e: GithubRefused) {
             TestDataCopyState.Done(
