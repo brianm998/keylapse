@@ -21,7 +21,8 @@ class SequencePreviewsTest {
     private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    /** Waits for the renders to end: one that is still writing would stop JUnit from deleting the temporary folder. */
+    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
 
     private fun layer(vararg frames: Pair<Int, Double>) =
         KeyframeLayer(listOf(Keyframes(exposure, frames.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })))
@@ -222,7 +223,7 @@ class SequencePreviewsTest {
             assertTrue("1.0" in why.unavailable!! && "2.0" in why.unavailable!!, why.unavailable)
             assertEquals(0, why.ready)
             assertTrue(newer.jobs.isEmpty(), "it was never asked to render")
-            assertEquals(3, r.ready("fake"), "the other engine does not hold the active one back")
+            until("the active engine renders, not held back by the other one") { r.ready("fake") == 3 }
         } finally { r.previews.close() }
     }
 

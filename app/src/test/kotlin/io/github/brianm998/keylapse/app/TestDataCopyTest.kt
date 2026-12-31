@@ -214,6 +214,7 @@ class TestDataCopyTest {
         assertEquals("seq-24mp-01", stored.label)
         assertEquals(1, e.upload.calls)
         assertEquals(stored.id, e.upload.sent!!.id)
+        assertEquals(e.store.digest(stored), e.store.syncedDigest(stored.id), "corpus sync knows what GitHub holds")
         assertEquals(listOf("Close"), testDataButtons(done))
     }
 
@@ -225,6 +226,7 @@ class TestDataCopyTest {
         assertFalse(done.complete)
         assertTrue("upload did not finish" in done.message && "local copy is kept" in done.message, done.message)
         assertNull(e.store.checkSequence(e.store.list().usable.single().id, deep = true))
+        assertNull(e.store.syncedDigest(e.store.list().usable.single().id), "an unfinished upload is not recorded as synced")
         OffscreenRenderer.render("test-data-upload-failed", 700, 500) { KeylapseTheme { TestDataOverlay(e.controller) } }
         // Continuing: the sequence is there, so only the upload is repeated.
         e.upload.fail = null

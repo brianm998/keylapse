@@ -261,12 +261,15 @@ class ExportTest {
         val base = r.source.fileName.toString()
         assertEquals("$base-rawtherapee.mov", c.form.value.fileName)
         assertEquals("$base-rawtherapee photos", c.form.value.photosName)
+        // The refresh that follows the project may publish the new engine just after choose returns; the names follow it.
         r.engines.choose(EngineKind.ADOBE)
+        until("the names follow the switch to Adobe") { c.form.value.photosName == "$base-adobe photos" }
         c.open()
         assertEquals("$base-adobe.mov", c.form.value.fileName)
         assertEquals("$base-adobe photos", c.form.value.photosName)
         c.update { it.copy(fileName = "mine.mov") }
         r.engines.choose(EngineKind.RAWTHERAPEE)
+        until("the unedited name follows the switch back") { c.form.value.photosName == "$base-rawtherapee photos" }
         c.open()
         assertEquals("mine.mov", c.form.value.fileName)
         assertEquals("$base-rawtherapee photos", c.form.value.photosName)
