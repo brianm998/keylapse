@@ -196,13 +196,9 @@ internal fun FrameBrowser.Tile(
     val boostStatus = key(boosted, frame, boostActive) {
         if (boostActive) boosted?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value } else null
     }
-    val boostReady = boostStatus as? PreviewStatus.Ready
-    val ready = boostReady ?: status as? PreviewStatus.Ready
-    val picture = key(ready, edge) {
-        produceState<ImageBitmap?>(null) {
-            if (ready != null) value = if (edge > 0) cache.load(ready.file, edge) else cache.load(ready.file)
-        }.value
-    }
+    val held = heldTilePicture(cache, queue, frame, edge, boostActive, status, boostStatus)
+    val picture = held.picture
+    val markStatus = held.markStatus
     val selected = frame in selection.frames
     val border = when {
         current == frame -> KeylapseColors.Text
@@ -220,10 +216,10 @@ internal fun FrameBrowser.Tile(
                     if (frame in unreviewed) Mark("◇", KeylapseColors.Keyframe)
                     else if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
                     if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
-                    if (boostReady != null && picture != null) Mark("Boost", KeylapseColors.Text)
+                    if (held.boosted) Mark("Boost", KeylapseColors.Text)
                     caption()
                     if (!stacked) for (line in lines) line()
-                    when (status) {
+                    when (markStatus) {
                         PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
                         is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
                         else -> Unit
@@ -233,6 +229,56 @@ internal fun FrameBrowser.Tile(
         }
         if (lines.isEmpty()) Captions(false)
         else BoxWithConstraints(Modifier.fillMaxSize()) { Captions(maxWidth < stackBelow) }
+    }
+}
+
+/** What a tile shows: the picture, whether it is boosted, and the status its mark follows. */
+internal class HeldTilePicture(val picture: ImageBitmap?, val boosted: Boolean, val markStatus: PreviewStatus?)
+
+private class Loaded(val file: java.nio.file.Path, val edge: Int, val bitmap: ImageBitmap)
+
+/**
+ * The last loaded normal and boosted pictures of one tile, replaced only after the new file has loaded. They are
+ * held per [queue] and [frame], so a reused tile never shows another frame's picture, and the boosted one is
+ * forgotten when [boostActive] turns off. While Boost is active and the boosted picture is not the current one,
+ * the mark follows the boosted picture's status, so a held picture is not taken for the current one.
+ */
+@Composable
+internal fun heldTilePicture(
+    cache: ThumbnailCache,
+    queue: Any?,
+    frame: Int,
+    edge: Int,
+    boostActive: Boolean,
+    status: PreviewStatus?,
+    boostStatus: PreviewStatus?,
+): HeldTilePicture {
+    val normalReady = status as? PreviewStatus.Ready
+    val boostReady = if (boostActive) boostStatus as? PreviewStatus.Ready else null
+    return key(queue, frame) {
+        val normal = remember { mutableStateOf<Loaded?>(null) }
+        val boost = key(boostActive) { remember { mutableStateOf<Loaded?>(null) } }
+        LaunchedEffect(normalReady, edge) {
+            if (normalReady != null) {
+                val bitmap = if (edge > 0) cache.load(normalReady.file, edge) else cache.load(normalReady.file)
+                if (bitmap != null) normal.value = Loaded(normalReady.file, edge, bitmap)
+            }
+        }
+        LaunchedEffect(boostReady, edge, boostActive) {
+            if (boostReady != null) {
+                val bitmap = if (edge > 0) cache.load(boostReady.file, edge) else cache.load(boostReady.file)
+                if (bitmap != null) boost.value = Loaded(boostReady.file, edge, bitmap)
+            }
+        }
+        val shownBoost = if (boostActive) boost.value else null
+        val shown = shownBoost ?: normal.value
+        val markStatus = when {
+            boostActive && boostStatus is PreviewStatus.Failed -> boostStatus
+            boostActive && (boostStatus == PreviewStatus.Waiting || boostStatus == PreviewStatus.Rendering) -> boostStatus
+            boostReady != null && (shownBoost?.file != boostReady.file || shownBoost.edge != edge) -> PreviewStatus.Waiting
+            else -> status
+        }
+        HeldTilePicture(shown?.bitmap, shownBoost != null, markStatus)
     }
 }
 
