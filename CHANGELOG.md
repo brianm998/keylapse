@@ -8,8 +8,8 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 ### Added
 
+- A new look for every slider: a thin recessed track with ticks and a small grip, with hover, drag and disabled states.
 - With Boost on, the boosted picture stays on screen while a new one is calculated, and a slider drag no longer shows the normal or the pre-drag picture in between.
-
 - Export accepts big-endian 16-bit TIFFs (`rgb48be`, as Photoshop on macOS writes them) as well as little-endian ones. 8-bit TIFFs are still refused.
 - Command-line tool: `doctor`, `render` and `verify`, with keyframed exposure, temperature and tint, ProRes 422 HQ, ProRes 4444 and HEVC output, resumable exports and cancellation with Ctrl-C.
 - RawTherapee and Adobe (DNG Converter previews, Photoshop finals) engines, each used for 16-bit only after its depth and settings checks pass on the machine.
