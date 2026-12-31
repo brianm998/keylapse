@@ -1,4 +1,5 @@
 import io
+import subprocess
 from pathlib import Path
 import tarfile
 import tempfile
@@ -367,6 +368,120 @@ class ReleaseWorkflowTest(unittest.TestCase):
         for marker in ("check-secrets", "linux", "windows", "macos", "upload"):
             for state in ("start", "done", "fail"):
                 self.assertIn(f"::release-step {marker} {state}", self.text)
+
+
+class LocalMacReleaseTest(unittest.TestCase):
+    """scripts/release-mac-local.sh with a fake gh and a stub package script."""
+
+    FAKE_GH = """#!/bin/bash
+echo "$*" >> "$FAKE_LOG"
+case "$2" in
+  view)
+    case "$*" in
+      *isDraft*) [ -n "${FAKE_DRAFT:-}" ] || exit 1; echo "$FAKE_DRAFT" ;;
+      *.assets[].name*) printf '%s' "${FAKE_NAMES:-}" ;;
+      *assets*) printf '%s' "${FAKE_ASSETS:-}" ;;
+    esac ;;
+  download) while [ $# -gt 0 ]; do [ "$1" = --dir ] && d=$2; shift; done
+            printf '%s' "$FAKE_PRIOR" > "$d/SHA256SUMS" ;;
+  upload) cp "$3" "$4" "$FAKE_UPLOAD" ;;
+esac
+"""
+    STUB = """#!/bin/bash
+echo "notarize=$KEYLAPSE_NOTARIZE" >> "$FAKE_LOG"
+mkdir -p build/mac-release
+printf 'dmg-bytes' > "build/mac-release/Keylapse-1.2.3-7-arm64.dmg"
+"""
+
+    def setUp(self):
+        import os, shutil
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        root = Path(__file__).resolve().parent.parent
+        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "packaging").mkdir()
+        (self.root / "VERSION").write_text("1.2.3\n")
+        (self.root / "BUILD_NUMBER").write_text("7\n")
+        shutil.copy(root / "scripts" / "release-mac-local.sh", self.root / "scripts")
+        shutil.copy(root / "packaging" / "checksums.py", self.root / "packaging")
+        (self.root / "scripts" / "package-mac.sh").write_text(self.STUB)
+        (self.root / "scripts" / "package-mac.sh").chmod(0o755)
+        self.bin = Path(self.tmp.name) / "bin"
+        self.bin.mkdir()
+        (self.bin / "gh").write_text(self.FAKE_GH)
+        (self.bin / "gh").chmod(0o755)
+        self.log = Path(self.tmp.name) / "log"
+        self.log.write_text("")
+        self.up = Path(self.tmp.name) / "up"
+        self.up.mkdir()
+        self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "FAKE_LOG": str(self.log),
+                    "FAKE_UPLOAD": str(self.up), "FAKE_DRAFT": "true",
+                    "FAKE_ASSETS": "Keylapse-1.2.3-7-arm64.dmg 9\nSHA256SUMS 100\n",
+                    "KEYLAPSE_SIGN_IDENTITY": "id", "KEYLAPSE_NOTARY_PROFILE": "prof"}
+
+    def run_script(self, *args, **env):
+        e = {**self.env, **env}
+        e = {k: v for k, v in e.items() if v is not None}
+        args = args or ("1.2.3", "7", "v1.2.3-7")
+        return subprocess.run(["bash", str(self.root / "scripts" / "release-mac-local.sh"), *args],
+                              capture_output=True, text=True, env=e)
+
+    def assert_failed_early(self, r):
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("::release-step macos-local start", r.stdout)
+        self.assertIn("::release-step macos-local fail", r.stdout)
+        self.assertNotIn("notarize=", self.log.read_text())
+
+    def test_missing_draft(self):
+        r = self.run_script(FAKE_DRAFT="")
+        self.assert_failed_early(r)
+        self.assertNotIn("upload", self.log.read_text())
+
+    def test_not_a_draft(self):
+        self.assert_failed_early(self.run_script(FAKE_DRAFT="false"))
+
+    def test_mismatches(self):
+        self.assert_failed_early(self.run_script("1.2.4", "7", "v1.2.4-7"))
+        self.assert_failed_early(self.run_script("1.2.3", "8", "v1.2.3-8"))
+        self.assert_failed_early(self.run_script("1.2.3", "7", "v1.2.3-8"))
+        self.assert_failed_early(self.run_script("1.2.3", "7"))
+
+    def test_identity_or_profile_unset(self):
+        self.assert_failed_early(self.run_script(KEYLAPSE_SIGN_IDENTITY=None))
+        self.assert_failed_early(self.run_script(KEYLAPSE_NOTARY_PROFILE=None))
+
+    def test_asset_list_lacks_dmg(self):
+        r = self.run_script(FAKE_ASSETS="SHA256SUMS 100\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("::release-step macos-local fail", r.stdout)
+
+    def test_wrong_size(self):
+        r = self.run_script(FAKE_ASSETS="Keylapse-1.2.3-7-arm64.dmg 5\nSHA256SUMS 100\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("::release-step macos-local fail", r.stdout)
+
+    def test_normal_run(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("::release-step macos-local done", r.stdout)
+        log = self.log.read_text()
+        self.assertIn("notarize=1", log)
+        self.assertIn("--clobber", log)
+        for word in ("create", "edit", "publish", "draft=false"):
+            self.assertNotIn(word, log)
+        self.assertTrue((self.up / "Keylapse-1.2.3-7-arm64.dmg").is_file())
+        self.assertIn("Keylapse-1.2.3-7-arm64.dmg", (self.up / "SHA256SUMS").read_text())
+
+    def test_other_packages_keep_their_lines(self):
+        prior = f"{'a' * 64}  keylapse_1.2.3-7_amd64.deb\n{'b' * 64}  Keylapse-1.2.3.msi\n{'c' * 64}  Keylapse-1.2.3-7-arm64.dmg\n"
+        r = self.run_script(FAKE_NAMES="SHA256SUMS\n", FAKE_PRIOR=prior)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = (self.up / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertIn(f"{'a' * 64}  keylapse_1.2.3-7_amd64.deb", lines)
+        self.assertIn(f"{'b' * 64}  Keylapse-1.2.3.msi", lines)
+        self.assertNotIn("c" * 64, "".join(lines))
 
 
 if __name__ == "__main__":
