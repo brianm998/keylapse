@@ -27,7 +27,8 @@ data class SettingsReport(
 
 /**
  * Checks that an engine obeys its settings (docs/technical-guide.md 8.2) by comparing four finals of one raw:
- * 0 EV, +1 EV, a cool temperature and a warm one. Means come from 16-bit samples decoded to linear light,
+ * 0 EV, +1 EV, a cool temperature and a warm one. Means come from 16-bit samples (or 8-bit ones scaled up, for an
+ * engine that makes nothing else) decoded to linear light,
  * leaving out every pixel that is clipped (any of red, green, blue at 0 or 65535) in any of the four files,
  * so all four means describe the same pixels. A higher temperature setting must make the picture warmer
  * (more red relative to blue), as in the Adobe and RawTherapee controls [DESIGN].
@@ -142,7 +143,7 @@ object SettingsCheck {
     private inline fun walk(path: Path, crossinline f: (pixel: Int, channel: Int, value: Int, index: Long) -> Unit) {
         var index = 0L
         var channels = 0
-        TiffReader.streamSamples16(path) { buf, n ->
+        streamSamplesScaled(path) { buf, n ->
             if (channels == 0) channels = TiffReader.readInfo(path).channels
             var pixel = (index / channels).toInt()
             var ch = (index % channels).toInt()

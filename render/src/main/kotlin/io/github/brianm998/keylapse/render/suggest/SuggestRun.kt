@@ -120,9 +120,12 @@ class SuggestRun(
                 val todo = frames.filter { it !in measured && it !in failed }.sorted()
                 for (batch in todo.chunked(BATCH)) {
                     currentCoroutineContext().ensureActive()
+                    val wanted = batch.map { jobs[it] }
+                    // The queue starts rendering at once, so a frame without a proxy must end the attempt before it is queued.
+                    source?.checkBefore(wanted)
                     queue.setViewport(null, batch.toSet())
                     try {
-                        queue.setFrames(batch.map { jobs[it] })
+                        queue.setFrames(wanted)
                         source?.check()
                         rendered += batch.size
                         val statuses = queue.statuses.first { all ->

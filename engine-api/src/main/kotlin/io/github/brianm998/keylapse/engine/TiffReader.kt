@@ -123,7 +123,7 @@ object TiffReader {
 
     /**
      * The same for an uncompressed, chunky, 8-bit TIFF; values are 0..255. It exists for checks that compare
-     * renders of the 8-bit route (the slider check). It never stands in for [streamSamples16] in a bit-depth check.
+     * renders of the 8-bit route (the slider, settings and preview-match checks). It never stands in for [streamSamples16] in a bit-depth check.
      */
     fun streamSamples8(path: Path, chunkSamples: Int = 65536, consumer: (IntArray, Int) -> Unit): TiffInfo =
         stream(path, 8, chunkSamples, consumer)

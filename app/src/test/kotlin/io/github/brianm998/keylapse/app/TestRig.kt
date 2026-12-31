@@ -185,7 +185,9 @@ class TestRig(
         },
     )
     val app = AppState(scope, saveFile = { file, p -> io.github.brianm998.keylapse.project.ProjectFile.save(file, p) })
-    val engines = EngineController(scope, wiring, app)
+    /** One refresh at a time: side by side, a newer one can replace the one a test waited for, and publish only later. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1))
     val session = Session(scope, wiring, app, engines, batchSize = batchSize)
 
     fun photos(vararg names: String) {
