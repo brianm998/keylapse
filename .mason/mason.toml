@@ -20,7 +20,7 @@ next = "test"
 [step.test]
 type = "test"
 category = "testing"
-suites = ["gradle", "native-bundle", "corpus-small"]
+suites = ["gradle", "native-bundle"]
 # An agent's `run_check` runs `test` (projects/keylapse.toml) under the step's `uses`.
 uses = { jvm-build = 1 }
 max_rounds = 3
@@ -74,8 +74,8 @@ uses = { jvm-build = 1 }
 # worked out by the runner from its measured run times (docs/technical-guide.md, "Corpus time groups"), so each suite
 # runs unfiltered. They need the local corpus and engines, so they stay on this Mac (remote = false). None of them
 # passes --photoshop, so Photoshop never starts and no window opens. A machine without a corpus, or where nothing
-# passes, is red: the command always passes --require-pass. corpus-small runs in the test step (and wherever that step's suites run);
-# corpus-medium and corpus-long run only from the owner's nightly registration, one long case per night.
+# passes, is red: the command always passes --require-pass. corpus-small is in no step until the local corpus has small cases (add it back to
+# [step.test] and the "**" impact line then); corpus-medium and corpus-long run only from the owner's nightly registration, one long case per night.
 [suite.corpus-small]
 remote = false
 timeout = "60m"
@@ -110,7 +110,7 @@ uses = { jvm-build = 1, corpus-run = 1 }
 # bundle and run `gradle` alone: a path nobody thought of runs too much, not too little. Every line
 # names `gradle` (packaging/test_bundle.py checks that).
 [impact]
-"**" = ["gradle", "native-bundle", "corpus-small"]
+"**" = ["gradle", "native-bundle"]
 "docs/**" = { suites = ["gradle"], override = true }
 "README.md" = { suites = ["gradle"], override = true }
 "CHANGELOG.md" = { suites = ["gradle"], override = true }
@@ -122,4 +122,4 @@ uses = { jvm-build = 1, corpus-run = 1 }
 "app/src/**" = { suites = ["gradle"], override = true }
 "*/src/test/**" = { suites = ["gradle"], override = true }
 # testBundledVideo runs these.
-"video/src/test/**" = { suites = ["gradle", "native-bundle", "corpus-small"], override = true }
+"video/src/test/**" = { suites = ["gradle", "native-bundle"], override = true }
