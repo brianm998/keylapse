@@ -28,6 +28,8 @@ internal class PreviewMeasure(
         val values = mutableMapOf<Int, Double>()
         for (batch in jobs.chunked(12)) {
             currentCoroutineContext().ensureActive()
+            // The queue starts rendering at once, so a frame without a proxy must end the attempt before it is queued.
+            proxies?.checkBefore(batch)
             queue.setViewport(null, batch.map { it.index }.toSet())
             try {
                 queue.setFrames(batch)

@@ -42,4 +42,10 @@ internal class RunInputs(private val base: PreviewInputProvider, val detail: Pre
 
     /** Throws [ProxyRunFailed] when a frame was served from the full raw. */
     fun check() { mixed?.let { throw ProxyRunFailed(it) } }
+
+    /** Like [check], but asks for the inputs of [jobs] first, so a missing proxy is found before anything is queued. */
+    fun checkBefore(jobs: List<FrameJob>) {
+        for (job in jobs) inputFor(job, detail)
+        check()
+    }
 }
