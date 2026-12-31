@@ -384,7 +384,7 @@ case "$2" in
     esac ;;
   download) while [ $# -gt 0 ]; do [ "$1" = --dir ] && d=$2; shift; done
             printf '%s' "$FAKE_PRIOR" > "$d/SHA256SUMS" ;;
-  upload) cp "$3" "$4" "$FAKE_UPLOAD" ;;
+  upload) cp "$4" "$5" "$FAKE_UPLOAD" ;;
 esac
 """
     STUB = """#!/bin/bash
