@@ -23,6 +23,11 @@ internal class ShownFrames private constructor(private val keys: IntArray?, coun
 
     operator fun contains(frame: Int) = positionOf(frame) >= 0
 
+    override fun equals(other: Any?) = other is ShownFrames && size == other.size &&
+        (keys == null) == (other.keys == null) && (keys == null || keys.contentEquals(other.keys!!))
+
+    override fun hashCode() = 31 * size + (keys?.contentHashCode() ?: 0)
+
     /** The number of shown frames before [frame]; the position of the first shown frame at or after it. */
     fun lowerBound(frame: Int): Int {
         if (keys == null) return (frame - 1).coerceIn(0, size)
