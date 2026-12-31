@@ -254,6 +254,8 @@ class SessionTest {
         r.app.closeSequence()
         r.version = "2.0"
         r.session.openProject(file).join()
+        // Opening starts a refresh of its own; wait until it has looked at the project.
+        kotlinx.coroutines.withTimeout(20_000) { while (r.engines.status.value.versionChange == null) kotlinx.coroutines.delay(10) }
         val change = assertNotNull(r.engines.status.value.versionChange)
         assertTrue("locked to rawtherapee 1.0" in change.warning && "2.0" in change.warning, change.warning)
         r.engines.acceptVersionChange()

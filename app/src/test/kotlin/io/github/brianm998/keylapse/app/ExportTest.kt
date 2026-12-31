@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import io.github.brianm998.keylapse.app.state.Diagnostics
 import io.github.brianm998.keylapse.app.state.EditCommand
+import io.github.brianm998.keylapse.app.state.EngineResult
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
@@ -633,5 +634,336 @@ class ExportTest {
             c.saving(r, save)
             OffscreenRenderer.render("export-save-${save.cliName}", 700, 1200) { KeylapseTheme { ExportOverlay(c) } }
         }
+    }
+
+    // ---- several engines in one go ----
+
+    private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val rt = "rawtherapee"
+    private val adobe = "adobe"
+
+    /** A sequence with two engines set up (RawTherapee active, one keyframe each, with different values) and both ticked. */
+    private suspend fun twoEngines(n: Int = 30, block: TestRig.() -> Unit = {}): Pair<TestRig, ExportController> {
+        val r = rig { photos(*names(n)); facts = bothEngines; block() }
+        r.session.importFolder(r.source).join()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.engines.choose(EngineKind.ADOBE)
+        assertEquals(io.github.brianm998.keylapse.app.state.SwitchOutcome.Switched, r.engines.confirmSwitch())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        val c = controllerFor(r)
+        c.toggleEngine(adobe)
+        return r to c
+    }
+
+    private fun ExportRun.results(): List<EngineResult> = assertIs<ExportRun.Results>(this).results
+
+    private fun out(r: TestRig, name: String): Path = r.root.resolve("out").toRealPath().resolve(name)
+
+    @Test fun theDialogListsSetUpEnginesOnlyWhenThereAreTwoAndTheActiveOneIsTicked() = runBlocking {
+        val (_, one) = opened(3)
+        assertEquals(emptyList(), one.summary.value.engineChoices)
+        assertEquals(1, one.summary.value.engines.size)
+
+        val (r, c) = twoEngines(3)
+        val fresh = controllerFor(r)
+        assertEquals(listOf(rt to true, adobe to false), fresh.summary.value.engineChoices.map { it.id to it.ticked })
+        assertEquals(listOf(rt), fresh.summary.value.engines.map { it.id })
+        assertEquals("clip.mov", fresh.summary.value.destination!!.fileName.toString(), "one ticked engine: the name is used as typed")
+        // Ticking both: base name plus the engine id, one line for each with its depth and warnings.
+        val s = c.summary.value
+        assertEquals(listOf(rt to true, adobe to true), s.engineChoices.map { it.id to it.ticked })
+        assertEquals(listOf("clip-rawtherapee.mov", "clip-adobe.mov"), s.engines.map { it.destination!!.fileName.toString() })
+        assertTrue(s.engines.all { it.bitDepthText.isNotEmpty() && it.bitDepthWarning != null })
+        assertTrue(s.canStart, s.problems.toString())
+        assertEquals(2 * c.summary.value.engines.first().estimatedBytes, s.estimatedBytes)
+        c.toggleEngine(rt)
+        assertEquals(listOf(adobe), c.summary.value.engines.map { it.id })
+        c.toggleEngine(adobe)
+        assertFalse(c.summary.value.canStart)
+        assertTrue(c.summary.value.problems.any { "Tick at least one engine" in it })
+        OffscreenRenderer.render("export-two-engines", 700, 1400) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun oneStartMakesTwoSeparateOutputsEachFromItsOwnSettings() = runBlocking {
+        val seen = HashMap<String, HashMap<Int, SettingValue?>>()
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, jobs -> if (jobs.first().index > 0) synchronized(seen) { jobs.forEach { seen.getOrPut(id) { HashMap() }[it.index] = it.settings[FakeEngine.EXPOSURE_KEY] } } }
+        }
+        val before = r.sourceSnapshot()
+        c.saving(r, SaveMode.BOTH, "shots")
+        c.start()!!.join()
+        val results = c.run.value.results()
+        assertTrue(assertIs<ExportRun.Results>(c.run.value).allFinished, c.diagnostics())
+        assertEquals(listOf(rt, adobe), results.map { it.engine })
+        assertEquals(listOf(out(r, "clip-rawtherapee.mov"), out(r, "clip-adobe.mov")), results.map { it.file })
+        assertEquals(listOf(out(r, "shots-rawtherapee"), out(r, "shots-adobe")), results.map { it.photos })
+        results.forEach {
+            assertTrue(Files.size(it.file!!) > 0)
+            assertEquals((1..30).map { n -> "${it.photos!!.fileName}_%05d.tif".format(n) }, photoNames(it.photos!!))
+        }
+        assertEquals(setOf(1.0), seen.getValue(rt).values.map { (it as SettingValue.Numeric).value }.toSet())
+        assertEquals(setOf(2.0), seen.getValue(adobe).values.map { (it as SettingValue.Numeric).value }.toSet())
+        assertEquals(before, r.sourceSnapshot())
+        c.checkForResume()
+        assertTrue(c.resumeOffers.value.isEmpty())
+        OffscreenRenderer.render("export-two-engines-done", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun oneEngineFailingDoesNotStopTheNextAndTheEndSaysSo() = runBlocking {
+        var current = ""
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == rt) error("the encoder broke") }
+        }
+        c.start()!!.join()
+        val end = assertIs<ExportRun.Results>(c.run.value)
+        assertFalse(end.allFinished)
+        assertEquals(EngineResult.State.FAILED, end.results.first { it.engine == rt }.state)
+        assertEquals(EngineResult.State.FINISHED, end.results.first { it.engine == adobe }.state)
+        assertTrue(Files.size(out(r, "clip-adobe.mov")) > 0)
+        assertFalse(Files.exists(out(r, "clip-rawtherapee.mov")))
+        assertTrue(end.results.first().text.contains("failed"))
+        OffscreenRenderer.render("export-two-engines-failed", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun anIncompleteEngineDoesNotStopTheNextAndIsNeverCalledFinished() = runBlocking {
+        val (r, c) = twoEngines(30) { onEngine = { if (it.id == rt) it.inject(7, FakeEngine.Fault.FAIL_ALWAYS) } }
+        c.start()!!.join()
+        val end = assertIs<ExportRun.Results>(c.run.value)
+        assertFalse(end.allFinished)
+        val first = end.results.first { it.engine == rt }
+        assertEquals(EngineResult.State.INCOMPLETE, first.state)
+        assertEquals(listOf(7), first.missing.map { it.index })
+        assertTrue(first.text.contains("INCOMPLETE"))
+        assertEquals(EngineResult.State.FINISHED, end.results.first { it.engine == adobe }.state)
+        assertFalse(Files.exists(out(r, "clip-rawtherapee.mov")), "nothing is written to the destination for the incomplete one")
+        assertTrue(Files.size(out(r, "clip-adobe.mov")) > 0)
+        OffscreenRenderer.render("export-two-engines-incomplete", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun cancelDuringTheFirstEngineStopsItAndTheRestAndContinueMakesBoth() = runBlocking {
+        var current = ""
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == rt && ++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        c.cancel()
+        job.join()
+        until("the cancel to show") { c.run.value is ExportRun.Cancelled }
+        val cancelled = assertIs<ExportRun.Cancelled>(c.run.value)
+        assertTrue(cancelled.canContinue)
+        assertEquals(listOf(rt to EngineResult.State.CANCELLED, adobe to EngineResult.State.NOT_STARTED), cancelled.results.map { it.engine to it.state })
+        assertFalse(Files.exists(out(r, "clip-rawtherapee.mov")) || Files.exists(out(r, "clip-adobe.mov")))
+        OffscreenRenderer.render("export-two-engines-cancelled", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+
+        r.encoder.beforeEncode = {}
+        c.resume()!!.join()
+        assertTrue(assertIs<ExportRun.Results>(c.run.value).allFinished, c.diagnostics())
+        assertTrue(Files.size(out(r, "clip-rawtherapee.mov")) > 0 && Files.size(out(r, "clip-adobe.mov")) > 0)
+    }
+
+    @Test fun cancelDuringTheSecondEngineKeepsTheFirstAndContinuesWithTheSecond() = runBlocking {
+        var current = ""
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == adobe) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        c.cancel()
+        job.join()
+        until("the cancel to show") { c.run.value is ExportRun.Cancelled }
+        val cancelled = assertIs<ExportRun.Cancelled>(c.run.value)
+        assertEquals(listOf(rt to EngineResult.State.FINISHED, adobe to EngineResult.State.CANCELLED), cancelled.results.map { it.engine to it.state })
+        assertTrue(Files.size(out(r, "clip-rawtherapee.mov")) > 0, "the first engine's result stays")
+        assertFalse(Files.exists(out(r, "clip-adobe.mov")))
+
+        r.encoder.beforeEncode = {}
+        val made = ArrayList<String>()
+        r.onJobsBy = { id, jobs -> if (jobs.first().index > 0) synchronized(made) { made += id } }
+        c.resume()!!.join()
+        val end = assertIs<ExportRun.Results>(c.run.value)
+        assertTrue(end.allFinished, c.diagnostics())
+        assertEquals(setOf(adobe), made.toSet(), "the finished engine is not made again")
+    }
+
+    @Test fun afterQuittingContinueFinishesTheStoppedEngineThenThoseNotStarted() = runBlocking {
+        var current = ""
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val seen = ArrayList<Pair<String, Int>>()
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == rt && ++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        c.choosePhotoFormat(PhotoFormat.TIFF8)
+        val job = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        job.join()
+
+        r.encoder.beforeEncode = {}
+        r.onJobsBy = { id, jobs -> if (jobs.first().index > 0) synchronized(seen) { jobs.forEach { seen += id to it.index } } }
+        val again = controllerFor(r)
+        again.choosePhotoFormat(PhotoFormat.JPEG) // the dialog now shows something else
+        again.checkForResume()
+        val offer = assertNotNull(again.resumeOffers.value.singleOrNull())
+        assertEquals(rt, offer.engine)
+        assertEquals(listOf(rt, adobe), offer.form.engines)
+        assertEquals(PhotoFormat.TIFF8, offer.form.photoFormat)
+        assertTrue(offer.text.contains("2 engines"))
+        again.resume(offer)!!.join()
+        val end = assertIs<ExportRun.Results>(again.run.value, again.diagnostics())
+        assertTrue(end.allFinished)
+        assertTrue(seen.none { it.first == rt && it.second <= 25 }, "the finished chunk is not made again: $seen")
+        assertTrue(seen.any { it.first == rt && it.second == 30 } && seen.any { it.first == adobe })
+        assertTrue(Files.size(out(r, "clip-rawtherapee.mov")) > 0 && Files.size(out(r, "clip-adobe.mov")) > 0)
+        again.checkForResume()
+        assertTrue(again.resumeOffers.value.isEmpty())
+    }
+
+    @Test fun quittingDuringTheSecondEngineLeavesTheFinishedOneAndContinuesOnlyTheSecond() = runBlocking {
+        var current = ""
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == adobe && ++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        c.stopForQuit()
+        job.join()
+        val made = ArrayList<String>()
+        r.encoder.beforeEncode = {}
+        r.onJobsBy = { id, jobs -> if (jobs.first().index > 0) synchronized(made) { made += id } }
+        val again = controllerFor(r)
+        again.checkForResume()
+        val offer = assertNotNull(again.resumeOffers.value.singleOrNull())
+        assertEquals(adobe, offer.engine)
+        again.resume(offer)!!.join()
+        val end = assertIs<ExportRun.Results>(again.run.value, again.diagnostics())
+        assertEquals(listOf(adobe), end.results.map { it.engine })
+        assertEquals(2, end.expected)
+        assertFalse(end.allFinished, "only the rest is listed, so it is not announced as everything")
+        assertEquals(setOf(adobe), made.toSet())
+        assertTrue(Files.size(out(r, "clip-rawtherapee.mov")) > 0 && Files.size(out(r, "clip-adobe.mov")) > 0)
+    }
+
+    @Test fun tooLittleSpaceForAllTheOutputsTogetherStopsTheStartButOneEngineFits() = runBlocking {
+        val (r, c) = twoEngines(30)
+        c.saving(r, SaveMode.PHOTOS)
+        val choice = c.summary.value.formatChoices.first { it.format == PhotoFormat.TIFF16 }
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        r.freeBytes = choice.spaceBytes!! + choice.photoBytes!! + 1_000
+        c.recompute()
+        assertTrue(c.summary.value.problems.any { "disk space" in it }, c.summary.value.problems.toString())
+        assertFalse(c.summary.value.canStart)
+        assertNull(c.start())
+        assertIs<ExportRun.Idle>(c.run.value)
+        c.toggleEngine(adobe)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+    }
+
+    @Test fun anEngineAtAnotherVersionStopsTheStartNamesItAndCanBeUnticked() = runBlocking {
+        val r = rig { photos(*names(6)); facts = bothEngines }
+        r.session.importFolder(r.source).join()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.version = "0.9"
+        r.engines.choose(EngineKind.ADOBE)
+        r.engines.confirmSwitch()
+        r.version = "1.0"
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        val c = controllerFor(r)
+        c.toggleEngine(adobe)
+        val others = r.engines.statusOf(adobe)!!
+        assertEquals("0.9", others.versionChange!!.locked.version)
+        assertEquals("1.0", others.installed!!.version)
+        assertNull(r.engines.status.value.versionChange, "the active engine is unchanged")
+        val problem = c.summary.value.problems.single { "updated" in it }
+        assertTrue(problem.contains("Adobe") && problem.contains("0.9") && problem.contains("1.0"), problem)
+        assertFalse(c.summary.value.canStart)
+        assertNull(c.start())
+        c.toggleEngine(adobe)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        assertEquals(rt, r.app.sequence.value!!.project.engine.id, "nothing was switched")
+    }
+
+    @Test fun aFormatOneEngineCannotMakeIsSaidBeforeStartingAndNamesIt() = runBlocking {
+        val (_, c) = twoEngines(6) { formats = { if (it.engine == EngineKind.ADOBE) setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG) else null } }
+        c.choosePhotoFormat(PhotoFormat.TIFF16)
+        val problem = c.summary.value.problems.single { "cannot make" in it }
+        assertTrue(problem.startsWith("Adobe cannot make 16-bit TIFF"), problem)
+        assertFalse(c.summary.value.canStart)
+        assertFalse(c.summary.value.formatChoices.first { it.format == PhotoFormat.TIFF16 }.available)
+        c.choosePhotoFormat(PhotoFormat.TIFF8)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+    }
+
+    @Test fun anExistingOutputOfOneEngineStopsTheStart() = runBlocking {
+        val (r, c) = twoEngines(6)
+        Files.writeString(r.root.resolve("out").resolve("clip-adobe.mov"), "x")
+        c.recompute()
+        assertTrue(c.summary.value.problems.any { "clip-adobe.mov already exists" in it }, c.summary.value.problems.toString())
+        assertFalse(c.summary.value.canStart)
+    }
+
+    @Test fun editsAndEngineSwitchesDuringAnExportChangeNothingInIt() = runBlocking {
+        val seen = HashMap<String, HashMap<Int, SettingValue?>>()
+        val gate = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var hold = false
+        val (r, c) = twoEngines(30) {
+            onJobsBy = { id, jobs -> if (jobs.first().index > 0) synchronized(seen) { jobs.forEach { seen.getOrPut(id) { HashMap() }[it.index] = it.settings[FakeEngine.EXPOSURE_KEY] } } }
+            encoder.beforeEncode = { if (hold) { hold = false; gate.complete(Unit); release.await() } }
+        }
+        // The same export without any edit, for comparison.
+        c.start()!!.join()
+        assertTrue(assertIs<ExportRun.Results>(c.run.value).allFinished)
+        val baseline = synchronized(seen) { seen.mapValues { HashMap(it.value) } }
+        synchronized(seen) { seen.clear() }
+
+        c.dismissResult()
+        c.update { it.copy(fileName = "again") }
+        hold = true
+        val job = c.start()!!
+        gate.await()
+        // While the first engine runs: an edit to it, a switch to the other engine, an edit to that one, a keyframe deleted.
+        r.app.execute(EditCommand.ChangeBaseValue(exposure, SettingValue.Numeric(3.0)))
+        r.engines.choose(EngineKind.ADOBE)
+        r.app.execute(EditCommand.ChangeBaseValue(exposure, SettingValue.Numeric(-2.0)))
+        r.app.execute(EditCommand.DeleteKeyframe("exposure", 2))
+        release.complete(Unit)
+        job.join()
+        assertTrue(assertIs<ExportRun.Results>(c.run.value).allFinished, c.diagnostics())
+        assertEquals(baseline, synchronized(seen) { seen.mapValues { HashMap(it.value) } })
+        assertEquals(adobe, r.app.sequence.value!!.project.engine.id, "the switch itself stays")
+    }
+
+    @Test fun theProgressNamesTheEngineAndWhichOfHowMany() = runBlocking {
+        var current = ""
+        val gate = CompletableDeferred<Unit>()
+        val (_, c) = twoEngines(30) {
+            onJobsBy = { id, _ -> current = id }
+            encoder.beforeEncode = { if (current == adobe) { gate.complete(Unit); awaitCancellation() } }
+        }
+        val job = c.start()!!
+        gate.await()
+        until("the second engine's progress") { (c.run.value as? ExportRun.Running)?.engine == adobe }
+        val running = c.run.value as ExportRun.Running
+        assertEquals(2, running.engineNumber)
+        assertEquals(2, running.engineCount)
+        assertEquals("Adobe, engine 2 of 2: 0 of 30 frames", ExportController.progressLine(running).substringBefore(", about"))
+        OffscreenRenderer.render("export-two-engines-progress", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        c.cancel()
+        job.join()
     }
 }
