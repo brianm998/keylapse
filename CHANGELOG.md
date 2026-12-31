@@ -9,6 +9,7 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 ### Added
 
 - Coloured slider tracks: blue to yellow for Temperature, green to magenta for Tint (magenta to green in RawTherapee, direction not yet checked against a render), and grey to multicolour for Vibrance and Saturation. The neutral point sits at the default value.
+- Tiles in the grid and the thumbnail strip keep their last picture until the new one is loaded, with Boost on or off.
 - A new look for every slider: a thin recessed track with ticks and a small grip, with hover, drag and disabled states.
 - With Boost on, the boosted picture stays on screen while a new one is calculated, and a slider drag no longer shows the normal or the pre-drag picture in between.
 - Export accepts big-endian 16-bit TIFFs (`rgb48be`, as Photoshop on macOS writes them) as well as little-endian ones. 8-bit TIFFs are still refused.
