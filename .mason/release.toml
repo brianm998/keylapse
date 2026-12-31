@@ -1,0 +1,68 @@
+# Keylapse release train. Private builds only: MASON builds into a draft GitHub release and the
+# owner publishes it. No trigger lives here: triggers are in the machine registration, and stay off.
+schema = 1
+
+[[train]]
+name = "keylapse"
+tag = "v{version}-{build}"
+# Older tags without a build number count as history only.
+legacy_tags = ["v{version}"]
+annotated = true
+# scripts/bump-version.sh writes VERSION and BUILD_NUMBER; the bump commit lands on develop, then is tagged.
+branch_model = "bump-commit"
+provider = "github-actions"
+destinations = [{ kind = "github-draft" }]
+
+# Release signing secrets are read by package.yml from the repository's secrets. They are not listed
+# here: a listed name is checked at `releasable`, and the owner has not yet decided to gate on them.
+
+[train.scope]
+paths = ["**"]
+exclude = [
+  ".mason/**",
+  "docs/**",
+  "**/*.md",
+  "**/src/test/**",
+  "packaging/test_*.py",
+  "packaging/test-support/**",
+  "scripts/spikes/**",
+]
+
+[train.version]
+scheme = "semver"
+files = [
+  { path = "VERSION", pattern = '^(\d+\.\d+\.\d+)$' },
+]
+
+[train.build]
+files = [
+  { path = "BUILD_NUMBER", pattern = '^(\d+)$' },
+]
+
+# package.yml is dispatch only. Its `tag` input is v<version>-<build>; it is needed when dry_run is false.
+[train.github]
+workflows = [{ file = ".github/workflows/package.yml", required = true }]
+version = "version"
+build = "build"
+dry_run = "dry_run"
+
+# Names as docs/technical-guide.md "Release assets" gives them. The msi has no build number.
+# Fallback for the macOS asset when the runner is down, run by the owner on an Apple silicon Mac:
+#   scripts/release-mac-local.sh <version> <build> <tag>
+[train.assets]
+patterns = [
+  "Keylapse-{version}-{build}-arm64.dmg",
+  "keylapse_{version}-{build}_amd64.deb",
+  "keylapse-{version}-{build}-linux-x86_64.tar.gz",
+  "Keylapse-{version}.msi",
+  "SHA256SUMS",
+]
+
+# A draft written by MASON from the tasks and commits since the last public release; the owner
+# edits it. Nothing reads the body in the app.
+[train.notes]
+style = "changelog"
+
+# Superseded drafts are kept: 50 is the highest cap MASON allows.
+[train.drafts]
+keep = 50
