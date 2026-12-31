@@ -2,10 +2,26 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def bash_command():
+    """Plain bash, except on Windows where a bare bash is the System32 WSL stub: use Git Bash."""
+    if sys.platform != "win32":
+        return "bash"
+    git = shutil.which("git")
+    candidates = []
+    if git:
+        candidates.append(Path(git).resolve().parents[1] / "bin" / "bash.exe")
+    candidates.append(Path("C:/Program Files/Git/bin/bash.exe"))
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    raise RuntimeError("Git Bash (bash.exe) was not found")
 
 
 class BumpVersionTest(unittest.TestCase):
@@ -20,12 +36,13 @@ class BumpVersionTest(unittest.TestCase):
         (self.copy / "other.txt").write_text("untouched\n")
 
     def bump(self, version, build):
-        return subprocess.run(["bash", str(self.copy / "scripts/bump-version.sh"), version, build],
+        return subprocess.run([bash_command(), (self.copy / "scripts/bump-version.sh").as_posix(), version, build],
                               capture_output=True, text=True)
 
     def assert_rejected(self, version, build):
         result = self.bump(version, build)
         self.assertNotEqual(result.returncode, 0, (version, build, result.stdout))
+        self.assertIn("bump-version:", result.stderr, (version, build, result.stdout))
         self.assertEqual((self.copy / "VERSION").read_text(), "1.2.3\n")
         self.assertEqual((self.copy / "BUILD_NUMBER").read_text(), "5\n")
 
