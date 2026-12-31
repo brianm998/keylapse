@@ -42,11 +42,14 @@ class RawTherapeeEngine internal constructor(
     /** RawTherapee's exposure compensation is linear light, so the gain is 1.0; green is a multiplier. */
     override fun boostControls() = BoostControls("Vibrance/Pastels", "Exposure/Saturation")
 
+    /** Fitted against real renders by `scripts/real-checks.sh --gain-fit`; Green is a multiplier, so its axis is a log. */
     override fun approximatePreview(): ApproximatePreview = LinearGainApproximation(
         "Compensation", "Temperature", "Green",
         mapOf("Compensation" to 0.0, "Temperature" to 5500.0, "Green" to 1.0),
         exposureGain = 1.0,
-        tintGain = { rendered, current -> current / rendered },
+        tintAxis = { Math.log(it) },
+        temperature = ColourResponse(LogSlopes(-0.0037, -0.0011, 0.0052), LogSlopes(-0.0047, -0.0006, 0.0043)),
+        tint = ColourResponse(LogSlopes(-0.79, 0.39, -0.73), LogSlopes(-0.84, 0.34, -0.77)),
     )
 
     override fun candidateControls(version: String) = RawTherapeeControls.entries.forVersion(version, includeUntested = true)

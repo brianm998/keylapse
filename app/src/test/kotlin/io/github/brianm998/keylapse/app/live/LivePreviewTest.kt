@@ -1,7 +1,9 @@
 package io.github.brianm998.keylapse.app.live
 
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.ColourResponse
 import io.github.brianm998.keylapse.engine.LinearGainApproximation
+import io.github.brianm998.keylapse.engine.LogSlopes
 import kotlinx.coroutines.*
 import androidx.compose.ui.graphics.asSkiaBitmap
 import java.nio.file.Files
@@ -12,7 +14,7 @@ class LivePreviewTest {
     private fun n(v: Double) = SettingValue.Numeric(v)
     private val approx = LinearGainApproximation(
         "Compensation", "Temperature", "Green",
-        mapOf("Compensation" to 0.0, "Temperature" to 5500.0, "Green" to 1.0), 1.0, { r, c -> c / r },
+        mapOf("Compensation" to 0.0, "Temperature" to 5500.0, "Green" to 1.0), 1.0, tintAxis = { Math.log(it) }, tint = ColourResponse(LogSlopes(0.0, 1.0, 0.0)),
     )
     private fun picture(value: Int, size: Int = 4) = Argb(size, size, IntArray(size * size) { (0xFF shl 24) or (value shl 16) or (value shl 8) or value })
     private fun grey(p: Argb) = p.pixels[0] and 255

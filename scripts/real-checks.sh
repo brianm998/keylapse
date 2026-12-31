@@ -30,6 +30,11 @@
 #                                            --photoshop is also given (it then appears on screen, for the owner only). Writes
 #                                            docs/results/multiple-engines.md; with --photoshop it writes
 #                                            app/build/engines/multiple-engines-photoshop.md instead, to be read first
+#   ./scripts/real-checks.sh --gain-fit      only the fit of the instant estimate: raws a quarter, half and three quarters through the test sequence (and each
+#                                            folder in KEYLAPSE_FIT_EXTRA_SEQUENCES, path-separated, for other cameras) rendered at several
+#                                            exposure, temperature and tint values by RawTherapee and DNG Converter's 8-bit route; fits
+#                                            the gains and judges the shipped estimate on values not fitted. Nothing opens on screen.
+#                                            Writes cli/build/gainfit/gain-fit.md; paste it into docs/results/controls.md
 #   ./scripts/real-checks.sh --drag          only the slider-drag check (task 4833): a few frames of the test sequence copied, their proxies
 #                                            built, and Exposure, Temperature, Tint and one more control dragged offscreen with each
 #                                            engine (RawTherapee, Adobe through DNG Converter). Step times, first real picture, release
@@ -49,13 +54,14 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 drag=0 ladder=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
         --sliders) sliders=1 ;;
         --formats) formats=1 ;;
         --engines) engines=1 ;;
+        --gain-fit) gainfit=1 ;;
         --drag) drag=1 ;;
         --ladder) ladder=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
@@ -63,7 +69,7 @@ while [ $# -gt 0 ]; do
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,46p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,49p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -93,6 +99,12 @@ if [ "$sliders" = 1 ]; then
     fi
     ./gradlew :cli:slidersReal
     echo "Table written to cli/build/sliders/sliders.md. Paste it into docs/results/controls.md."
+    exit 0
+fi
+
+if [ "$gainfit" = 1 ]; then
+    ./gradlew :cli:gainFitReal
+    echo "Report written to cli/build/gainfit/gain-fit.md. Read it for personal paths before pasting it into docs/results/controls.md."
     exit 0
 fi
 

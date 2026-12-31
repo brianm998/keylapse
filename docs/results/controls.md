@@ -97,3 +97,68 @@ The frame was not classified by hand; that Highlights, Blacks and Black point al
 ## Live estimate in Boost mode (removed)
 
 The estimate of Boost made during a drag (task 4495: gains, then our own saturation and vibrance model) was removed: with Boost on, the Frame view shows real boosted renders while a slider is dragged, and nothing is estimated. Its model parameters were never fitted to real renders, and that fit is no longer planned.
+
+## Instant estimate fitted to real renders (task 4836)
+
+[TESTED] 2026-12-31 with `./scripts/real-checks.sh --gain-fit` on Mac17,15, macOS 27.2, aarch64, JDK 21.0.13.1, ExifTool 13.68,
+RawTherapee 5.13, Adobe DNG Converter 19.1 (2837) (its 8-bit route; RawTherapee wrote 16-bit). Frames: full-size raws a
+quarter, half and three quarters of the way through two sequences, one from a Sony ILCE-9 and one from a Sony ILCE-7M4 (different
+days and light), six frames in all, every 7th pixel. The Mac was busy with other work. The check renders each frame at several values of one control with the others
+at their defaults, reads the TIFFs in linear light (sRGB curve), and fits the natural-log gain of each channel on pixels that are
+neither clipped (>= 0.98) nor near black (<= 0.004) in either picture (median ratio, then a slope through the origin).
+Errors are mean absolute differences of 255 over all sampled pixels, the shipped estimate against the real render, and
+leaving the picture unchanged against the real render. Each value is judged from the default and from the first fitted value.
+
+Values fitted: exposure -1, +0.5, +1; temperature 4000 and 7000 K; Adobe tint -80 and +30;
+RawTherapee Green 0.8 and 1.25. Values judged, never fitted: exposure +1.25, -0.5, -2, +2; temperature 3300, 4800, 7300 K;
+Adobe tint -40 and +55; RawTherapee Green 0.9, 1.1, 1.4.
+
+What the data showed:
+
+- Adobe's tint direction was right (positive tint lowers green, raises red and blue), but the old estimate moved green alone, and
+  both engines move all three channels, so it was worse than doing nothing. RawTherapee's Green multiplier raises green by about 0.4 and lowers red and blue by about 0.8 per ln unit.
+- Neither engine is symmetric around its default, so each side is fitted apart (`ColourResponse.below` and `above`), and the
+  gain is a function of each setting's distance from its default, so a value to itself, or out and back, changes nothing.
+- Temperature moves green a little as well; the old model left it alone.
+- Adobe's exposure is 1.4 EV of picture per EV below zero and 1.3 above it (not the guessed 1.25 both ways); RawTherapee's is 1.000.
+- Three gains were enough for every control: no matrix or extra term was added.
+
+Fitted numbers (log gain of red, green, blue per unit; mean over the six frames; `engine-adobe/.../AdobeEngine.kt`, `engine-rawtherapee/.../RawTherapeeEngine.kt`):
+
+| Engine | Control (unit) | Below default | Above default |
+|---|---|---|---|
+| Adobe | Exposure (log2 gain per EV) | 1.40 | 1.30 |
+| Adobe | Temperature (per mired, cooler positive) | -0.0056, -0.0016, 0.0049 | -0.0067, -0.0008, 0.0049 |
+| Adobe | Tint (per tint unit, signed) | 0.0043, -0.0022, 0.0053 | 0.0043, -0.0043, 0.0051 |
+| RawTherapee | Exposure | 1.00 | 1.00 |
+| RawTherapee | Temperature (per mired) | -0.0037, -0.0011, 0.0052 | -0.0047, -0.0006, 0.0043 |
+| RawTherapee | Green (per ln of the multiplier) | -0.79, 0.39, -0.73 | -0.84, 0.34, -0.77 |
+
+Tint is a signed number for Adobe and a multiplier for RawTherapee, so the two are kept apart (the multiplier is measured on a log axis).
+
+Error on the judged values, mean over all frames (estimate against unchanged, ratio), and the worst single row:
+
+| Engine | Control | Estimate | Unchanged | Ratio | Worst row ratio |
+|---|---|---|---|---|---|
+| Adobe | Exposure | 6.55 | 49.88 | 0.13 | 0.27 |
+| Adobe | Temperature | 3.49 | 10.75 | 0.32 | 0.53 |
+| Adobe | Tint | 2.73 | 10.43 | 0.26 | 0.36 |
+| RawTherapee | Exposure | 0.05 | 34.27 | 0.00 | 0.01 |
+| RawTherapee | Temperature | 0.71 | 7.08 | 0.10 | 0.23 |
+| RawTherapee | Tint | 0.62 | 5.11 | 0.12 | 0.20 |
+
+Per camera (estimate against unchanged): Adobe ILCE-9 exposure 8.68 against 56.74, temperature 4.59 against 13.98, tint 3.53 against 13.14;
+Adobe ILCE-7M4 4.43 against 43.03, 2.37 against 7.53, 1.94 against 7.72. RawTherapee ILCE-9 0.07 against 41.62, 0.83 against 8.86, 0.84 against 6.20;
+RawTherapee ILCE-7M4 0.03 against 26.92, 0.57 against 5.32, 0.41 against 4.02. All 228 judged rows (Adobe 108, RawTherapee 120) are better than leaving the picture unchanged (none has a ratio above 1).
+
+How much the fit differs between the cameras (per-frame slopes, spread over frames of one camera; the report has every frame):
+
+- RawTherapee exposure: none (0.6932 everywhere). Temperature blue below the default is 0.0044 to 0.0053 on the ILCE-9 and 0.0056 to 0.0057 on the ILCE-7M4. Tint green is 0.26 on the ILCE-7M4 and 0.40 to 0.56 on the ILCE-9; red and blue are -0.62 to -0.93.
+- Adobe exposure: above the default 0.73 to 0.86 (red), 0.81 to 0.89 (green) on the ILCE-9 but 0.94 to 1.00 on the ILCE-7M4 (log gain per EV in natural-log units; 0.693 would be 1.0); below the default 0.88 to 1.01. This is the largest difference, and depends on how bright the frame is.
+- Adobe temperature red is -0.0045 to -0.0093 per mired on the ILCE-9 frames and -0.0053 to -0.0056 on the ILCE-7M4; tint green -0.0013 to -0.0063.
+- One set of numbers per engine is shipped, the mean of both cameras. A first run with numbers taken from the ILCE-9 alone and judged on all six frames gave the same
+  picture (Adobe ratios 0.13, 0.34, 0.27; RawTherapee 0.00, 0.14, 0.12), so the numbers hold on a camera they were not taken from. The final numbers above include both cameras, so that comparison is the out-of-sample one.
+- Only two cameras, both Sony, and 12 and 24 megapixel frames, were measured. Other makes are [UNTESTED].
+
+[DESIGN] The estimate still covers only the moments before a real picture or ladder is ready. It is a per-channel gain on the picture, so it cannot follow a change that depends on
+colour or brightness (Adobe's highlight handling above +1 EV is the main case).
