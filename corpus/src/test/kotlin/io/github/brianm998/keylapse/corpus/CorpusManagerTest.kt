@@ -70,7 +70,7 @@ class CorpusManagerTest {
     }
 
     private fun names(dir: Path): List<String> =
-        if (!Files.exists(dir)) emptyList() else Files.walk(dir).use { s -> s.filter { Files.isRegularFile(it) }.map { dir.relativize(it).toString() }.sorted().toList() }
+        if (!Files.exists(dir)) emptyList() else Files.walk(dir).use { s -> s.filter { Files.isRegularFile(it) }.map { dir.relativize(it).joinToString("/") }.sorted().toList() }
 
     private val two = listOf(CorpusCase(1, 6), CorpusCase(6, 12))
 
