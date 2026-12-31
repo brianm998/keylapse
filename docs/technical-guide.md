@@ -580,3 +580,5 @@ The read-back may be served by the system's file cache, so it proves the content
 - Similar free tools: [Purelapse](https://github.com/Purelapse/purelapse), [GlideLapse](https://github.com/a15600712/glidelapse)
 
 **Exports per engine.** [DESIGN] `RenderJournal.runDirectory(segments, source, engine)` names the chunk directory from the source folder and engine id; the app's request file is `export-request-<engine>.properties` and records the engine. Work left by the old scheme (`final-<hash of source>`, `export-request.properties`) is used only by the engine its journal names and is otherwise left alone. [TESTED, fake engine, macOS]
+
+Drag renders (decisions 4531, 4607) come from the 4x proxy through their own `ProxyInputProvider` that skips the accuracy check; resting previews still need the check.

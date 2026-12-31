@@ -22,10 +22,10 @@ class DragRendersTest {
 
     private fun n(v: Double) = SettingValue.Numeric(v)
 
-    /** Every frame has an 8x proxy; opening it gives a path (the fake engine does not read it). */
+    /** Every frame has an 4x proxy; opening it gives a path (the fake engine does not read it). */
     private class Proxies(val dir: Path, val has: (FrameJob) -> Boolean = { true }, val opens: Boolean = true) : PreviewInputProvider {
         override fun inputFor(job: FrameJob, detail: PreviewDetail): PreviewInput =
-            if (detail != PreviewDetail.FULL && has(job)) PreviewInput.Proxy(8) else PreviewInput.Full
+            if (detail != PreviewDetail.FULL && has(job)) PreviewInput.Proxy(4) else PreviewInput.Full
         override fun open(job: FrameJob, input: PreviewInput): PreviewSource? =
             if (input is PreviewInput.Proxy && opens) PreviewSource(dir.resolve("proxy-${job.index}.dng"), input) else null
     }
@@ -71,9 +71,9 @@ class DragRendersTest {
         val src = dir.resolve("src.raw").also { Files.write(it, byteArrayOf(1)) }
         val engine = Gated(dir.resolve("out"))
         val cache = PreviewCache(dir.resolve("cache"), 100_000_000)
-        val queue = PreviewQueue(scope, engine, "1.0", cache, 32, 1, inputs = proxies, detail = PreviewDetail.EIGHTH, fallbackToOriginal = false)
+        val queue = PreviewQueue(scope, engine, "1.0", cache, 32, 1, inputs = proxies, detail = PreviewDetail.QUARTER, fallbackToOriginal = false)
         val got = Collections.synchronizedList(ArrayList<Double>())
-        val renders = DragRenders(scope, queue, 1, { proxies.inputFor(it, PreviewDetail.EIGHTH) is PreviewInput.Proxy },
+        val renders = DragRenders(scope, queue, 1, { proxies.inputFor(it, PreviewDetail.QUARTER) is PreviewInput.Proxy },
             decode = { Argb(1, 1, intArrayOf(0)) }) { _, settings -> got += (settings[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value }
         return Rig(renders, queue, engine, got).also { jobSource = src }
     }
@@ -130,7 +130,7 @@ class DragRendersTest {
 
     @Test
     fun aPictureThatDidNotComeFromTheProxyIsNotShown(@TempDir dir: Path) = runBlocking {
-        // The proxy file has gone: the queue would use the original, which is not an 8x picture.
+        // The proxy file has gone: the queue would use the original, which is not a 4x picture.
         val r = rig(dir, Proxies(dir, opens = false))
         r.engine.gating = false
         r.renders.request(job(jobSource, 1, 1.0))
