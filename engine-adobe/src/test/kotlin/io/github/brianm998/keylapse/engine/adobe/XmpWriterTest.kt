@@ -111,6 +111,15 @@ class XmpWriterTest {
         assertTrue("Whites2012" in AdobeEngine(null, dir).candidateControls("1.0").map { it.key })
     }
 
+    @Test fun declaresItsTrackColours() {
+        val colours = AdobeControls.entries.associate { it.spec.key to it.spec.trackColour }
+        assertEquals(io.github.brianm998.keylapse.engine.TrackColour.BLUE_YELLOW, colours["Temperature"])
+        assertEquals(io.github.brianm998.keylapse.engine.TrackColour.GREEN_MAGENTA, colours["Tint"])
+        assertEquals(io.github.brianm998.keylapse.engine.TrackColour.GREY_MULTICOLOUR, colours["Vibrance"])
+        assertEquals(io.github.brianm998.keylapse.engine.TrackColour.GREY_MULTICOLOUR, colours["Saturation"])
+        assertTrue(colours.filterKeys { it !in setOf("Temperature", "Tint", "Vibrance", "Saturation") }.values.all { it == io.github.brianm998.keylapse.engine.TrackColour.NEUTRAL })
+    }
+
     @Test fun toneAndPresenceControlsAreGrouped() {
         val specs = AdobeEngine(null, Files.createTempDirectory("keylapse-xmp-tone")).controls("19.1")
         assertEquals(listOf("contrast", "highlights", "shadows", "whites", "blacks"), specs.filter { it.group == "Tone" }.map { it.cliName })

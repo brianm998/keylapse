@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.shell.Label
+import io.github.brianm998.keylapse.engine.TrackColour
+import androidx.compose.ui.graphics.Brush
 
 /** What a slider can ask for. Dragging is one gesture: [begin] before the first [set], [end] after the last. */
 internal class SliderActions(
@@ -38,6 +40,24 @@ private fun SmallButton(name: String, text: String, enabled: Boolean = true, cli
             .clickable(enabled = enabled, role = Role.Button, onClick = click)
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) { Label(text, dim = !enabled) }
+}
+
+/** The track fill for [colour]; a two-colour track turns neutral grey at [neutralAt] (0 to 1 along the track). */
+internal fun trackBrush(colour: TrackColour, neutralAt: Float): Brush {
+    val grey = KeylapseColors.TrackGrey
+    val at = neutralAt.coerceIn(0f, 1f)
+    fun twoColour(low: Color, high: Color) =
+        Brush.horizontalGradient(0f to low, at to grey, 1f to high)
+    return when (colour) {
+        TrackColour.NEUTRAL -> SolidColor(KeylapseColors.SliderTrack)
+        TrackColour.BLUE_YELLOW -> twoColour(KeylapseColors.TrackBlue, KeylapseColors.TrackYellow)
+        TrackColour.GREEN_MAGENTA -> twoColour(KeylapseColors.TrackGreen, KeylapseColors.TrackMagenta)
+        TrackColour.MAGENTA_GREEN -> twoColour(KeylapseColors.TrackMagenta, KeylapseColors.TrackGreen)
+        TrackColour.GREY_MULTICOLOUR -> Brush.horizontalGradient(
+            0f to grey, 0.2f to KeylapseColors.TrackRed, 0.4f to KeylapseColors.TrackYellow,
+            0.6f to KeylapseColors.TrackGreen, 0.8f to KeylapseColors.TrackCyan, 1f to KeylapseColors.TrackMagenta,
+        )
+    }
 }
 
 @Composable
@@ -60,6 +80,7 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
             onValueChangeFinished = { dragging = false; actions.end() },
             valueRange = spec.min.toFloat()..spec.max.toFloat(),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${spec.label} slider" },
+            trackBrush = trackBrush(spec.trackColour, ((spec.default - spec.min) / (spec.max - spec.min)).toFloat()),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             SmallButton("Previous ${spec.label} keyframe", "◂", state.previousKeyframe != null) {

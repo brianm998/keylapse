@@ -5,6 +5,9 @@ import io.github.brianm998.keylapse.core.InterpolationKind
 /** The only controls every engine must map: the ones a time-lapse ramps most. */
 enum class SharedControl { EXPOSURE, TEMPERATURE, TINT }
 
+/** The colours a slider track is drawn in. The names say colours, never which control uses them. */
+enum class TrackColour { NEUTRAL, BLUE_YELLOW, GREEN_MAGENTA, MAGENTA_GREEN, GREY_MULTICOLOUR }
+
 /** One slider an engine offers for a given engine version. */
 data class ControlSpec(
     /** Engine-native key, e.g. "Exposure2012". */
@@ -21,6 +24,8 @@ data class ControlSpec(
     val cliName: String = shared?.name?.lowercase() ?: label.lowercase().replace(' ', '-'),
     /** The panel group this slider belongs to; controls with the same name share a collapsible group. Null means the default group. */
     val group: String? = null,
+    /** The colours of the slider track, from the low end to the high end. */
+    val trackColour: TrackColour = TrackColour.NEUTRAL,
 ) {
     init {
         require(key.isNotBlank()) { "control key must not be blank" }

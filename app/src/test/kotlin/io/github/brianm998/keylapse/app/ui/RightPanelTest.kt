@@ -159,6 +159,34 @@ class RightPanelTest {
         assertTrue(render(5f, false).takeWhile { it >= 0 }.isEmpty(), "disabled grip should be dimmer")
     }
 
+    @Test fun colouredTracksRenderOffscreen() {
+        fun row(colour: io.github.brianm998.keylapse.engine.TrackColour, neutralAt: Float): List<Color> {
+            val scene = ImageComposeScene(200, 40, Density(1f)) {
+                KeylapseTheme { KeylapseSlider(5f, {}, Modifier.fillMaxWidth(), true, 0f..10f, trackBrush = trackBrush(colour, neutralAt)) }
+            }
+            try {
+                repeat(3) { scene.render().close() }
+                val image = scene.render()
+                val map = image.toComposeImageBitmap().toPixelMap()
+                image.close()
+                // Sample the track away from the grip at the middle.
+                return listOf(8, 100 - 20, 192).map { map[it, 20] }
+            } finally {
+                scene.close()
+            }
+        }
+        val blueYellow = row(io.github.brianm998.keylapse.engine.TrackColour.BLUE_YELLOW, 0.5f)
+        assertTrue(blueYellow[0].blue > blueYellow[0].red && blueYellow[2].red > blueYellow[2].blue, "$blueYellow")
+        val magentaGreen = row(io.github.brianm998.keylapse.engine.TrackColour.MAGENTA_GREEN, 0.5f)
+        assertTrue(magentaGreen[0].red > magentaGreen[0].green && magentaGreen[2].green > magentaGreen[2].red, "$magentaGreen")
+        val greenMagenta = row(io.github.brianm998.keylapse.engine.TrackColour.GREEN_MAGENTA, 0.5f)
+        assertTrue(greenMagenta[0].green > greenMagenta[0].red && greenMagenta[2].red > greenMagenta[2].green, "$greenMagenta")
+        val neutral = row(io.github.brianm998.keylapse.engine.TrackColour.NEUTRAL, 0.5f)
+        assertTrue(neutral.all { kotlin.math.abs(it.red - it.blue) < 0.02f }, "$neutral")
+        val multi = row(io.github.brianm998.keylapse.engine.TrackColour.GREY_MULTICOLOUR, 0.5f)
+        assertTrue(multi.map { (it.red * 100).toInt() * 10000 + (it.green * 100).toInt() * 100 + (it.blue * 100).toInt() }.distinct().size == 3, "$multi")
+    }
+
     @Test fun interfaceCodeNamesNoControl() {
         val names = Regex("exposure|temperature|tint|contrast|highlights|shadows|vibrance|saturation|clarity", RegexOption.IGNORE_CASE)
         val root = Path.of("src/main/kotlin/io/github/brianm998/keylapse/app/ui")

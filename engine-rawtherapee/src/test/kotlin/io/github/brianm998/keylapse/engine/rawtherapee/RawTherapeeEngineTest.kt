@@ -50,6 +50,17 @@ class RawTherapeeEngineTest {
         }
     }
 
+    @Test fun declaresItsTrackColours() {
+        val colours = RawTherapeeControls.entries.associate { it.spec.key to it.spec.trackColour }
+        assertEquals(TrackColour.BLUE_YELLOW, colours["Temperature"])
+        // Green is a multiplier: more of it means greener, so the track runs magenta to green. [UNTESTED] against a render.
+        assertEquals(TrackColour.MAGENTA_GREEN, colours["Green"])
+        assertEquals(TrackColour.GREY_MULTICOLOUR, colours["Vibrance/Pastels"])
+        assertEquals(TrackColour.GREY_MULTICOLOUR, colours["Exposure/Saturation"])
+        val coloured = setOf("Temperature", "Green", "Vibrance/Pastels", "Exposure/Saturation")
+        assertTrue(colours.filterKeys { it !in coloured }.values.all { it == TrackColour.NEUTRAL })
+    }
+
     @Test fun detection() = runBlocking {
         assertEquals(Detection.NotInstalled, engine(installed = false).detect())
         assertTrue(assertIs<Detection.Broken>(engine("unrelated 2.0").detect()).reason.isNotBlank())
