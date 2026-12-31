@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import io.github.brianm998.keylapse.app.ui.curves.CurvesStrip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import io.github.brianm998.keylapse.app.ui.right.HoveredValue
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
 import io.github.brianm998.keylapse.app.thumbs.rememberPreviews
@@ -104,8 +106,14 @@ fun Workspace(
         val queues = previews?.active?.collectAsState()?.value
         val queue = queues?.normal
         val browser = app?.let { rememberBrowser(it, queue, metadata, queues?.boosted, previews?.let { p -> p::setView }) }
+        val hover = remember { HoveredValue() }
+        // The preview handler runs before the frame browser sees Up and Down.
         val navigation = if (browser == null) Modifier else Modifier.focusRequester(browser.focus)
-            .onKeyEvent(browser::navigate).focusable()
+            .onPreviewKeyEvent(hover::handle).onKeyEvent(browser::navigate).focusable()
+        // With nothing focused no key arrives: take the focus when the pointer comes to a value, unless the user is typing.
+        LaunchedEffect(browser, hover.hovered?.cliName) {
+            if (hover.hovered != null && !hover.typing) runCatching { browser?.focus?.requestFocus() }
+        }
         val status = shell?.session?.engines?.status?.collectAsState()?.value
         val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
         LaunchedEffect(app, status?.installed, status?.option) {
@@ -142,7 +150,7 @@ fun Workspace(
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
                         val current = shell?.session?.app?.currentFrame?.collectAsState()?.value ?: 1
                         val preview = viewer?.picture(current)?.bitmap
-                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer) })
+                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer, hover) })
                     }
                 }
                 val engineSwitch = if (shell == null || app == null) null else remember(shell, app, previews) {

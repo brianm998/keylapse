@@ -65,6 +65,9 @@ class LayoutTest {
             assertEquals(KeyShortcut(Key.Z, meta = meta, ctrl = !meta), commands.single { it.label == "Undo" }.keys)
             assertEquals(KeyShortcut(Key.O, meta = meta, ctrl = !meta), openFolderShortcut(meta))
             assertTrue(commands.none { it.keys == openFolderShortcut(meta) })
+            val copy = commands.single { it.label == "Copy settings to next keyframe" }
+            assertEquals("Edit", copy.menu)
+            assertEquals(KeyShortcut(Key.C, meta = meta, ctrl = !meta, alt = true), copy.keys)
             commands.single { it.label == "Compare" }.invoke()
             assertEquals(ViewMode.COMPARE, app.viewMode.value)
             assertTrue(commands.none { it.keys == KeyShortcut(Key.Four, meta = meta, ctrl = !meta) })

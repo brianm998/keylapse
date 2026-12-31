@@ -38,6 +38,11 @@ internal class LivePreview(
      * boosted from them (gains first, then the boost), so no unboosted picture is shown during the drag.
      */
     private val boost: BoostModel? = null,
+    /**
+     * Boost is on and the pictures are real boosted renders: nothing is estimated. Nothing is shown until the first
+     * picture from [setRendered], and each one is shown unchanged (marked approximate) until the next.
+     */
+    private val proxyOnly: Boolean = false,
     /** Called with each real picture so the caller can cache it. Never called for approximate ones. */
     private val onReal: (Argb, Map<String, SettingValue>) -> Unit = { _, _ -> },
 ) {
@@ -86,6 +91,10 @@ internal class LivePreview(
         cancelPending()
         current = settings
         val base = real ?: return
+        if (proxyOnly) {
+            if (rendered) state.value = LiveFrame(base, LiveMark.APPROXIMATE)
+            return
+        }
         val changed = (settings.keys + realSettings.keys).filter { settings[it] != realSettings[it] }
         if (changed.isEmpty()) {
             // A picture from the proxy is never the real thing, even for the settings it was made from.

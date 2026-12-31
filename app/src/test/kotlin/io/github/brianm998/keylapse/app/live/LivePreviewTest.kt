@@ -265,4 +265,20 @@ class LivePreviewTest {
         live.drag(mapOf("Contrast2012" to n(40.0)))
         assertSame(real, live.frame.value.picture)
     }
+
+    @Test
+    fun proxyOnlyShowsNothingEstimatedAndEachRenderedPictureUnchanged() {
+        val live = LivePreview(CoroutineScope(Job()), null, render = { picture(0) }, proxyOnly = true)
+        live.drag(mapOf("Compensation" to n(1.0)))
+        assertNull(live.frame.value.picture)
+        val first = picture(100)
+        live.setRendered(first, mapOf("Compensation" to n(0.5)), mapOf("Compensation" to n(1.0)))
+        assertSame(first, live.frame.value.picture)
+        assertEquals(LiveMark.APPROXIMATE, live.frame.value.mark)
+        live.drag(mapOf("Compensation" to n(2.0)))
+        assertSame(first, live.frame.value.picture, "no gains on a boosted picture")
+        val second = picture(150)
+        live.setRendered(second, mapOf("Compensation" to n(1.5)), mapOf("Compensation" to n(2.0)))
+        assertSame(second, live.frame.value.picture)
+    }
 }

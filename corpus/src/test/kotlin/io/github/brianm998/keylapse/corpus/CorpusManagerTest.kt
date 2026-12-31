@@ -265,6 +265,21 @@ class CorpusManagerTest {
     }
 
     @Test
+    fun aCaseAddedAfterTheAppsUploadIsSentAndIsNoConflict() {
+        val root = tmp().resolve("a")
+        val seq = addSequence(root, emptyList())
+        // What Export Test Data does: upload, then record it. No corpus sync has run yet.
+        remote().upload(seq, store(root).frameFiles(seq), tmp(), null)
+        store(root).markSynced(seq)
+        val m = manager(root, true)
+        m.addCase(seq.id, 1, 6)
+        val report = m.sync()
+        assertEquals(0, report.conflicts, report.lines.toString())
+        assertEquals(1, report.sent)
+        assertEquals(listOf(1 to 12, 1 to 6), remote().remoteManifest(seq.id)!!.cases.map { it.start to it.end })
+    }
+
+    @Test
     fun fetchDownloadsOnlyWhatIsMissing() {
         val a = tmp().resolve("a")
         val b = tmp().resolve("b")

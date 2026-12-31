@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import kotlinx.coroutines.flow.toList
@@ -13,6 +14,8 @@ import java.nio.file.Path
 /**
  * Runs the bit-depth check and the settings check for one engine version and keeps the result in a
  * [VerificationStore]. Four finals of [sample] are rendered: 0 EV, +1 EV, a cool and a warm temperature.
+ * They are 16-bit TIFFs, or 8-bit ones from an engine that makes no 16-bit: its settings can then still pass, which
+ * allows 8-bit renders, while the bit-depth check fails, so it is never called 16-bit.
  */
 class EngineVerifier(private val store: VerificationStore, private val bitDepthBorder: Int = BitDepthCheck.BORDER) {
 
@@ -47,7 +50,7 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
             FrameJob(sample, i, defaults(controls) + (exposure.key to num(ev)) + (temperature.key to num(k)))
         }
         val results = try {
-            engine.renderFinals(jobs).toList()
+            engine.renderFinals(jobs, checkFormat(engine)).toList()
         } catch (e: Exception) {
             return failed("The engine stopped while rendering: ${e.message}")
         }
@@ -66,6 +69,11 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
         val settings = SettingsCheck.check(files[0], files[1], files[2], files[3])
         val preview = checkPreviews(engine, sample, controls, exposure, temperature)
         return Triple(bitDepth, settings, preview)
+    }
+
+    /** Uncompressed samples are needed, so a JPEG is never used. */
+    private fun checkFormat(engine: RawEngine): PhotoFormat = engine.supportedFormats().let {
+        if (PhotoFormat.TIFF16 !in it && PhotoFormat.TIFF8 in it) PhotoFormat.TIFF8 else PhotoFormat.TIFF16
     }
 
     private fun defaults(controls: List<ControlSpec>): Map<String, SettingValue> =
@@ -90,7 +98,7 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
             FrameJob(sample, i, defaults(controls) + (exposure.key to num(ev)) + (temperature.key to num(temperature.default)))
         }
         val (finals, previews) = try {
-            engine.renderFinals(jobs).toList() to engine.renderPreviews(jobs, PREVIEW_EDGE).toList()
+            engine.renderFinals(jobs, checkFormat(engine)).toList() to engine.renderPreviews(jobs, PREVIEW_EDGE).toList()
         } catch (e: Exception) {
             return notChecked("the engine stopped while rendering: ${e.message}")
         }
