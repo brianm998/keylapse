@@ -214,4 +214,55 @@ class LivePreviewTest {
             }
         }
     }
+
+
+    @Test
+    fun renderedPictureReplacesWaitingForAControlWithoutAnEstimate() {
+        val live = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) })
+        live.setReal(picture(100), base)
+        live.drag(mapOf("Contrast2012" to n(30.0)))
+        assertEquals(LiveMark.WAITING, live.frame.value.mark)
+        // The first real picture of the drag: the picture changes, and it is "approximate", not "waiting".
+        val first = picture(140)
+        live.setRendered(first, mapOf("Contrast2012" to n(10.0)), mapOf("Contrast2012" to n(30.0)))
+        assertSame(first, live.frame.value.picture)
+        assertEquals(LiveMark.APPROXIMATE, live.frame.value.mark)
+        // Later steps keep the newest real picture, still approximate, never waiting.
+        live.drag(mapOf("Contrast2012" to n(50.0)))
+        assertSame(first, live.frame.value.picture)
+        assertEquals(LiveMark.APPROXIMATE, live.frame.value.mark)
+        val second = picture(160)
+        live.setRendered(second, mapOf("Contrast2012" to n(50.0)), mapOf("Contrast2012" to n(50.0)))
+        assertSame(second, live.frame.value.picture)
+        assertEquals(LiveMark.APPROXIMATE, live.frame.value.mark, "a proxy picture is never marked as the real one")
+    }
+
+    @Test
+    fun estimateIsMadeFromTheNewestRealPictureAndItsSettings() {
+        val live = LivePreview(CoroutineScope(Job()), approx, render = { picture(0) })
+        live.setReal(picture(100), base)
+        val rendered = picture(100)
+        live.setRendered(rendered, mapOf("Compensation" to n(1.0)), mapOf("Compensation" to n(1.0)))
+        assertSame(rendered, live.frame.value.picture, "the settings of the picture are the settings shown")
+        // Moving exposure on from there is estimated against 1.0 (not against the start of the drag).
+        live.drag(mapOf("Compensation" to n(2.0)))
+        val up = grey(live.frame.value.picture!!)
+        assertTrue(up > 100)
+        live.drag(mapOf("Compensation" to n(0.0)))
+        assertTrue(grey(live.frame.value.picture!!) < 100)
+        assertEquals(LiveMark.APPROXIMATE, live.frame.value.mark)
+    }
+
+    @Test
+    fun renderedPicturesUnderBoostAreNotBoostedAgain() {
+        val live = LivePreview(CoroutineScope(Job()), approx, boost = boost, render = { picture(0) })
+        live.setReal(picture(100), base)
+        live.drag(mapOf("Contrast2012" to n(30.0)))
+        assertEquals(LiveMark.WAITING, live.frame.value.mark)
+        val real = picture(100)
+        live.setRendered(real, mapOf("Contrast2012" to n(30.0)), mapOf("Contrast2012" to n(30.0)))
+        assertSame(real, live.frame.value.picture, "a boosted render is shown as it is")
+        live.drag(mapOf("Contrast2012" to n(40.0)))
+        assertSame(real, live.frame.value.picture)
+    }
 }
