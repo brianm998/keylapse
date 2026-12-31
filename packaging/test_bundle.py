@@ -1,5 +1,6 @@
 import io
 import subprocess
+import sys
 from pathlib import Path
 import tarfile
 import tempfile
@@ -370,6 +371,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn(f"::release-step {marker} {state}", self.text)
 
 
+@unittest.skipIf(
+    sys.platform == "win32",
+    "release-mac-local.sh is a macOS release fallback (gh, package-mac.sh); "
+    "Windows bash resolves to the WSL stub. Runs on macOS and Linux.",
+)
 class LocalMacReleaseTest(unittest.TestCase):
     """scripts/release-mac-local.sh with a fake gh and a stub package script."""
 
