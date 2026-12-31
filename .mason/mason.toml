@@ -20,7 +20,8 @@ next = "test"
 [step.test]
 type = "test"
 category = "testing"
-suites = ["gradle", "native-bundle", "corpus-small"]
+suites = ["gradle", "corpus-small"]
+# `native-bundle` is not here: it runs once, on the tree that lands, in the `batch` tier of landing.toml.
 # An agent's `run_check` runs `test` (projects/keylapse.toml) under the step's `uses`.
 uses = { jvm-build = 1 }
 max_rounds = 3
@@ -55,7 +56,9 @@ min_tests = 1
 level = "unit"
 
 # The native tools and the app image on a Mac (scripts/native-bundle.sh): the steps of the `native`
-# job of .github/workflows/ci.yml, whose macOS leg now runs only by hand. Needs a JDK 21 for Apple
+# job of .github/workflows/ci.yml, whose macOS leg now runs only by hand. It runs in the landing
+# batch, not in the test step; a change to packaging/**, scripts/native-bundle.sh or a *.gradle.kts
+# file is checked first with `run_check` and `suite: "native-bundle"` (AGENTS.md). Needs a JDK 21 for Apple
 # silicon that is not Homebrew's. The native tools are built from pinned sources on every run.
 [suite.native-bundle]
 remote = false

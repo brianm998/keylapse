@@ -33,6 +33,10 @@ class BundleToolsTest(unittest.TestCase):
         for glob, line in definition["impact"].items():
             self.assertIn("gradle", line["suites"] if isinstance(line, dict) else line, glob)
         self.assertIn("native-bundle", definition["impact"]["**"])
+        # It runs once, in the landing batch, not in every task's test step.
+        self.assertNotIn("native-bundle", definition["step"]["test"]["suites"])
+        landing = tomllib.loads((bundle.HERE.parent / ".mason/landing.toml").read_text(encoding="utf-8"))
+        self.assertIn("native-bundle", landing["batch"]["suites"])
         # The cap on Gradle builds, which also stops the two suites sharing the checkout at once.
         for suite in ("gradle", "native-bundle"):
             self.assertIn("jvm-build", definition["suite"][suite]["uses"], suite)
