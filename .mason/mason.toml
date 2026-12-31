@@ -123,3 +123,8 @@ uses = { jvm-build = 1, corpus-run = 1 }
 "*/src/test/**" = { suites = ["gradle"], override = true }
 # testBundledVideo runs these.
 "video/src/test/**" = { suites = ["gradle", "native-bundle", "corpus-small"], override = true }
+
+[watch.ci]
+enabled = true
+gate = "ci.yml"
+freeze_on_gate = false
