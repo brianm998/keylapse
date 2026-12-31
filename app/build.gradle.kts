@@ -39,7 +39,7 @@ val packageVersionNumber = providers.gradleProperty("keylapse.version").getOrEls
 check(Regex("""[1-9]\d*\.\d+\.\d+""").matches(packageVersionNumber)) {
     "keylapse.version must be MAJOR.MINOR.PATCH with a major version of 1 or more: $packageVersionNumber"
 }
-val packageBuildNumber = providers.gradleProperty("keylapse.build").getOrElse(rootFileLine("BUILD"))
+val packageBuildNumber = providers.gradleProperty("keylapse.build").getOrElse(rootFileLine("BUILD_NUMBER"))
 check(Regex("""[1-9]\d*""").matches(packageBuildNumber)) {
     "keylapse.build must be a whole number of 1 or more: $packageBuildNumber"
 }

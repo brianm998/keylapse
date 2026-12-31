@@ -567,9 +567,9 @@ The read-back may be served by the system's file cache, so it proves the content
 
 ## Versions and build numbers
 
-- [DESIGN] `VERSION` (one line, `MAJOR.MINOR.PATCH`, major 1 or more) and `BUILD` (one whole number, starts at 1) at the repository root are the only place the version and build number are kept.
+- [DESIGN] `VERSION` (one line, `MAJOR.MINOR.PATCH`, major 1 or more) and `BUILD_NUMBER` (one whole number, starts at 1) at the repository root are the only place the version and build number are kept.
 - [DESIGN] `scripts/bump-version.sh <version> <build>` writes both files and nothing else. It refuses a malformed version, a version below the current one and a build number that does not grow. It runs under `bash` on all three systems.
-- [DESIGN] `app/build.gradle.kts` reads `VERSION` and `BUILD`; `-Pkeylapse.version` and `-Pkeylapse.build` win. `./gradlew -q :app:keylapseVersion` prints `<version> <build>`. The CLI's `keylapse --version` is generated from `VERSION` at build time and ignores `-Pkeylapse.version`.
+- [DESIGN] `app/build.gradle.kts` reads `VERSION` and `BUILD_NUMBER`; `-Pkeylapse.version` and `-Pkeylapse.build` win. `./gradlew -q :app:keylapseVersion` prints `<version> <build>`. The CLI's `keylapse --version` is generated from `VERSION` at build time and ignores `-Pkeylapse.version`.
 - [DESIGN] The build number is in the dmg name (`Keylapse-<version>-<build>-arm64.dmg`), the portable Linux archive, the deb file name and macOS `CFBundleVersion` (Compose `packageBuildVersion`). MSI and deb internal versions stay `MAJOR.MINOR.PATCH`, and the MSI file name stays jpackage's `Keylapse-<version>.msi`.
 - [UNTESTED] `CFBundleVersion` in a packaged app: checked by the `native-bundle` suite step `bundle_build_number`.
 

@@ -16,7 +16,7 @@ class BumpVersionTest(unittest.TestCase):
         (self.copy / "scripts").mkdir()
         shutil.copy(ROOT / "scripts/bump-version.sh", self.copy / "scripts")
         (self.copy / "VERSION").write_text("1.2.3\n")
-        (self.copy / "BUILD").write_text("5\n")
+        (self.copy / "BUILD_NUMBER").write_text("5\n")
         (self.copy / "other.txt").write_text("untouched\n")
 
     def bump(self, version, build):
@@ -27,7 +27,7 @@ class BumpVersionTest(unittest.TestCase):
         result = self.bump(version, build)
         self.assertNotEqual(result.returncode, 0, (version, build, result.stdout))
         self.assertEqual((self.copy / "VERSION").read_text(), "1.2.3\n")
-        self.assertEqual((self.copy / "BUILD").read_text(), "5\n")
+        self.assertEqual((self.copy / "BUILD_NUMBER").read_text(), "5\n")
 
     def test_lower_version_is_rejected(self):
         for version in ("1.2.2", "1.1.9", "1.0.99"):
@@ -46,19 +46,19 @@ class BumpVersionTest(unittest.TestCase):
     def test_success_writes_both_files_and_nothing_else(self):
         for version in ("1.2.3", "1.10.0", "2.0.0"):
             (self.copy / "VERSION").write_text("1.2.3\n")
-            (self.copy / "BUILD").write_text("5\n")
+            (self.copy / "BUILD_NUMBER").write_text("5\n")
             result = self.bump(version, "6")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.copy / "VERSION").read_text(), version + "\n")
-            self.assertEqual((self.copy / "BUILD").read_text(), "6\n")
+            self.assertEqual((self.copy / "BUILD_NUMBER").read_text(), "6\n")
             self.assertEqual((self.copy / "other.txt").read_text(), "untouched\n")
-        self.assertEqual(sorted(p.name for p in self.copy.iterdir()), ["BUILD", "VERSION", "other.txt", "scripts"])
+        self.assertEqual(sorted(p.name for p in self.copy.iterdir()), ["BUILD_NUMBER", "VERSION", "other.txt", "scripts"])
 
 
 class ShippedFilesTest(unittest.TestCase):
     def test_files_are_valid(self):
         self.assertRegex((ROOT / "VERSION").read_text(), r"^[1-9]\d*\.\d+\.\d+\n$")
-        self.assertRegex((ROOT / "BUILD").read_text(), r"^[1-9]\d*\n$")
+        self.assertRegex((ROOT / "BUILD_NUMBER").read_text(), r"^[1-9]\d*\n$")
 
 
 if __name__ == "__main__":

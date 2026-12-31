@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 source scripts/find-jdk.sh
 ENT=packaging/macos/entitlements.plist
 VERSION=$(tr -d '\r' < VERSION | head -n 1)
-BUILD=$(tr -d '\r' < BUILD | head -n 1)
+BUILD=$(tr -d '\r' < BUILD_NUMBER | head -n 1)
 IDENTITY="${KEYLAPSE_SIGN_IDENTITY:-}"
 if [ -n "$IDENTITY" ]; then NAME="Keylapse-$VERSION-$BUILD-arm64.dmg"; else NAME="Keylapse-$VERSION-$BUILD-arm64-UNSIGNED-test.dmg"; fi
 if [ -z "$IDENTITY" ] && [ "${KEYLAPSE_NOTARIZE:-}" = 1 ]; then
