@@ -37,3 +37,6 @@ private const val ENGINE_SLOT = 4_000_000
 
 /** The ring slot of [slot] (frame or boosted slot) for the engine with ring index [index]; index 0 leaves it unchanged. */
 internal fun engineSlot(index: Int, slot: Int) = slot + index * ENGINE_SLOT
+
+/** Whether ring slot [slot], of any engine, holds a boosted picture. Frames stay well below a million. */
+internal fun isBoostSlot(slot: Int): Boolean = kotlin.math.abs(Math.floorMod(slot + ENGINE_SLOT / 2, ENGINE_SLOT) - ENGINE_SLOT / 2) >= BOOST_SLOT_DISTANCE
