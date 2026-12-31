@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.engine.ControlEntry
 import io.github.brianm998.keylapse.engine.ControlProof
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.engine.TrackColour
 import io.github.brianm998.keylapse.engine.VersionRange
 
 /** Where a control goes in the PP3 file: `[section]` and `field`. [enabler] is the section's `Enabled` switch, if it has one. */
@@ -21,8 +22,8 @@ internal object RawTherapeeControls {
 
     val shared = listOf(
         ControlEntry(ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR, trackColour = TrackColour.MAGENTA_GREEN), proof = ControlProof.PASSED),
     )
 
     /** Spec key (unique, "Section/Field") to its PP3 place. */
@@ -36,14 +37,14 @@ internal object RawTherapeeControls {
         "Vibrance/Pastels" to Pp3Field("Vibrance", "Pastels", true),
     )
 
-    private fun scalar(key: String, label: String, cli: String, min: Double, max: Double, group: String? = null, proof: ControlProof = ControlProof.UNTESTED) =
-        ControlEntry(ControlSpec(key, null, label, min, max, 0.0, 1.0, InterpolationKind.LINEAR, cli, group), VersionRange(), proof)
+    private fun scalar(key: String, label: String, cli: String, min: Double, max: Double, group: String? = null, proof: ControlProof = ControlProof.UNTESTED, track: TrackColour = TrackColour.NEUTRAL) =
+        ControlEntry(ControlSpec(key, null, label, min, max, 0.0, 1.0, InterpolationKind.LINEAR, cli, group, track), VersionRange(), proof)
 
     val entries: List<ControlEntry> = shared + listOf(
         scalar("Exposure/Brightness", "Brightness", "rt-brightness", -100.0, 100.0, TONE, ControlProof.PASSED),
         scalar("Exposure/Contrast", "Contrast", "rt-contrast", -100.0, 100.0, TONE, ControlProof.PASSED),
-        scalar("Vibrance/Pastels", "Vibrance", "rt-vibrance", -100.0, 100.0, COLOR, ControlProof.PASSED),
-        scalar("Exposure/Saturation", "Saturation", "rt-saturation", -100.0, 100.0, COLOR, ControlProof.PASSED),
+        scalar("Vibrance/Pastels", "Vibrance", "rt-vibrance", -100.0, 100.0, COLOR, ControlProof.PASSED, TrackColour.GREY_MULTICOLOUR),
+        scalar("Exposure/Saturation", "Saturation", "rt-saturation", -100.0, 100.0, COLOR, ControlProof.PASSED, TrackColour.GREY_MULTICOLOUR),
         scalar("Exposure/Black", "Black point", "rt-black", 0.0, 2000.0, TONE, ControlProof.PASSED),
         scalar("Shadows & Highlights/Highlights", "Shadows/Highlights: highlights", "rt-highlights", 0.0, 100.0, TONE, ControlProof.PASSED),
         scalar("Shadows & Highlights/Shadows", "Shadows/Highlights: shadows", "rt-shadows", 0.0, 100.0, TONE, ControlProof.PASSED),
