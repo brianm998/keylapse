@@ -20,7 +20,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -46,47 +49,76 @@ private fun SmallButton(name: String, text: String, enabled: Boolean = true, cli
     ) { Label(text, dim = !enabled) }
 }
 
+/** Below this width the slider cannot share a line with the label and the value and still be usable. */
+private val INLINE_MIN_WIDTH = 196.dp
+private val LABEL_WIDTH = 64.dp
+
 @Composable
 internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: SliderActions, hover: HoveredValue? = null) {
     val spec = state.spec
     var dragging by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Label(spec.label, dim = false) }
-            NumberField(state, actions.set, hover)
-            Spacer(Modifier.width(4.dp))
-            SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault, click = actions.reset)
-        }
-        KeylapseSlider(
-            value = state.value.toFloat().coerceIn(spec.min.toFloat(), spec.max.toFloat()),
-            onValueChange = {
-                if (!dragging) { dragging = true; actions.begin() }
-                actions.set(model.snap(spec, it.toDouble()))
-            },
-            onValueChangeFinished = { dragging = false; actions.end() },
-            valueRange = spec.min.toFloat()..spec.max.toFloat(),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${spec.label} slider" },
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SmallButton("Previous ${spec.label} keyframe", "◂", state.previousKeyframe != null) {
-                state.previousKeyframe?.let(actions.goTo)
+    @Composable
+    fun slider(modifier: Modifier) = KeylapseSlider(
+        value = state.value.toFloat().coerceIn(spec.min.toFloat(), spec.max.toFloat()),
+        onValueChange = {
+            if (!dragging) { dragging = true; actions.begin() }
+            actions.set(model.snap(spec, it.toDouble()))
+        },
+        onValueChangeFinished = { dragging = false; actions.end() },
+        valueRange = spec.min.toFloat()..spec.max.toFloat(),
+        modifier = modifier.semantics { contentDescription = "${spec.label} slider" },
+    )
+    @Composable
+    fun labelText(modifier: Modifier, align: TextAlign) = Text(
+        spec.label, color = KeylapseColors.Text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        textAlign = align, modifier = modifier.semantics { contentDescription = spec.label },
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        val inline = maxWidth >= INLINE_MIN_WIDTH
+        Column(Modifier.fillMaxWidth()) {
+            if (inline) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    labelText(Modifier.width(LABEL_WIDTH), TextAlign.End)
+                    Spacer(Modifier.width(6.dp))
+                    slider(Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    NumberField(state, actions.set, hover)
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    labelText(Modifier.weight(1f), TextAlign.Start)
+                    Spacer(Modifier.width(4.dp))
+                    NumberField(state, actions.set, hover)
+                }
+                slider(Modifier.fillMaxWidth())
             }
-            Spacer(Modifier.width(4.dp))
-            // Filled diamond: this frame is a keyframe. Click adds or deletes it.
-            SmallButton(
-                if (state.isKeyframe) "Delete ${spec.label} keyframe at this frame" else "Add ${spec.label} keyframe at this frame",
-                if (state.isKeyframe) "◆" else "◇",
-                click = actions.toggleKeyframe,
-            )
-            Spacer(Modifier.width(4.dp))
-            SmallButton("Next ${spec.label} keyframe", "▸", state.nextKeyframe != null) {
-                state.nextKeyframe?.let(actions.goTo)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (inline) Spacer(Modifier.width(LABEL_WIDTH + 6.dp))
+                SmallButton("Previous ${spec.label} keyframe", "◂", state.previousKeyframe != null) {
+                    state.previousKeyframe?.let(actions.goTo)
+                }
+                Spacer(Modifier.width(4.dp))
+                // Filled diamond: this frame is a keyframe. Click adds or deletes it.
+                SmallButton(
+                    if (state.isKeyframe) "Delete ${spec.label} keyframe at this frame" else "Add ${spec.label} keyframe at this frame",
+                    if (state.isKeyframe) "◆" else "◇",
+                    click = actions.toggleKeyframe,
+                )
+                Spacer(Modifier.width(4.dp))
+                SmallButton("Next ${spec.label} keyframe", "▸", state.nextKeyframe != null) {
+                    state.nextKeyframe?.let(actions.goTo)
+                }
+                if (inline) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f)) { Label(state.keyframeText) }
+                } else Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(4.dp))
+                SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault, click = actions.reset)
             }
-            Spacer(Modifier.width(6.dp))
-            Label(state.keyframeText)
-        }
-        state.clampText?.let {
-            Label("⚠ $it", dim = false)
+            if (!inline) Label(state.keyframeText)
+            state.clampText?.let {
+                Text("⚠ $it", color = KeylapseColors.Text, fontSize = 13.sp)
+            }
         }
     }
 }
@@ -114,7 +146,7 @@ private fun NumberField(state: SliderState, set: (Double) -> Unit, hover: Hovere
         singleLine = true,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),
         cursorBrush = SolidColor(Color.White),
-        modifier = Modifier.width(64.dp)
+        modifier = Modifier.width(52.dp)
             // The hand overrides the field's own text cursor, except while typing.
             .pointerHoverIcon(PointerIcon(valueCursor), overrideDescendants = !focused)
             .hoverable(source)

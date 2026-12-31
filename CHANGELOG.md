@@ -8,6 +8,7 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 
 ### Added
 
+- Compact slider rows: label, slider and value share one line, with the keyframe buttons and reset on a slim line below. In a narrow right panel the slider moves to a line of its own.
 - Over a slider's number the cursor is a hand with up and down arrows, and the Up and Down keys change the value by one step (Shift: ten) without a click. The look of the cursor on a real screen is [UNTESTED].
 - Tiles in the grid and the thumbnail strip keep their last picture until the new one is loaded, with Boost on or off.
 - A new look for every slider: a thin recessed track with ticks and a small grip, with hover, drag and disabled states.
