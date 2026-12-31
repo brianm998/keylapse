@@ -26,9 +26,27 @@ application {
     mainClass = "io.github.brianm998.keylapse.cli.MainKt"
 }
 
+// The command's version is the VERSION file at the repository root, written into a generated constant.
+val generatedVersionDir = layout.buildDirectory.dir("generated/version")
+val generateVersion = tasks.register("generateVersion") {
+    val source = rootProject.layout.projectDirectory.file("VERSION")
+    val target = generatedVersionDir.map { it.file("io/github/brianm998/keylapse/cli/Version.kt") }
+    inputs.file(source)
+    outputs.file(target)
+    doLast {
+        val version = source.asFile.readLines().first().trim()
+        check(Regex("""[1-9]\d*\.\d+\.\d+""").matches(version)) { "VERSION is not MAJOR.MINOR.PATCH: $version" }
+        target.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("package io.github.brianm998.keylapse.cli\n\n/** Generated from the VERSION file at the repository root. */\nconst val VERSION = \"$version\"\n")
+        }
+    }
+}
+sourceSets["main"].kotlin.srcDir(generateVersion.map { generatedVersionDir })
+
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -71,6 +89,18 @@ tasks.register<Test>("photoFormatsReal") {
     useJUnitPlatform { includeTags("photo-formats-real") }
     outputs.upToDateWhen { false }
     systemProperty("keylapse.real.formats", layout.buildDirectory.dir("formats").get().asFile.resolve("photo-formats.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: fit the instant estimate to real renders (scripts/real-checks.sh --gain-fit).
+// The report goes to cli/build/gainfit/gain-fit.md.
+tasks.register<Test>("gainFitReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("gain-fit-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("keylapse.real.gainFit", layout.buildDirectory.dir("gainfit").get().asFile.resolve("gain-fit.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 

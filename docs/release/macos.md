@@ -4,11 +4,11 @@ Delivers STARTUP.md Milestone 5 (macOS build) and decisions D3, D4 and D9. Entit
 
 ## What the script does
 
-`scripts/package-mac.sh` builds `build/mac-release/Keylapse-<version>-arm64.dmg` on an Apple silicon Mac with JDK 21. Bundle ID `io.github.brianm998.keylapse`, minimum macOS 14, icon `packaging/macos/keylapse.icns` (drawn by `packaging/macos/make-icon.py`, our own artwork).
+`scripts/package-mac.sh` builds `build/mac-release/Keylapse-<version>-<build>-arm64.dmg` on an Apple silicon Mac with JDK 21. Bundle ID `io.github.brianm998.keylapse`, minimum macOS 14, icon `packaging/macos/keylapse.icns` (drawn by `packaging/macos/make-icon.py`, our own artwork).
 
 | Mode | How | Result |
 |---|---|---|
-| Test build | no credentials | `Keylapse-<version>-arm64-UNSIGNED-test.dmg`, ad-hoc signature, blocked on other Macs |
+| Test build | no credentials | `Keylapse-<version>-<build>-arm64-UNSIGNED-test.dmg`, ad-hoc signature, blocked on other Macs |
 | Signed | `KEYLAPSE_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)"` | every program and library signed with the hardened runtime |
 | Notarized | also `KEYLAPSE_NOTARIZE=1 KEYLAPSE_NOTARY_PROFILE=<profile>` | sent to Apple, ticket stapled, `spctl --assess` must accept the app |
 

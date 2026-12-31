@@ -12,8 +12,6 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import kotlin.system.exitProcess
 
-const val VERSION = "1.0.0"
-
 /** Exit code for unknown commands and options. */
 const val EXIT_USAGE = 2
 

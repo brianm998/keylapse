@@ -4,7 +4,7 @@
 
 **Not ready for release.** Nothing is tagged or published. The open items are in [docs/release/checklist.md](docs/release/checklist.md).
 
-The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-line tool (`keylapse --version`). Release builds pass the tag's number with `-Pkeylapse.version`.
+The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_NUMBER`). Installers and the command-line tool (`keylapse --version`) read it. Release builds can override it with `-Pkeylapse.version`. `scripts/bump-version.sh <version> <build>` writes both files.
 
 ### Added
 

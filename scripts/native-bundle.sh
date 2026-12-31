@@ -68,3 +68,13 @@ step bundle_tests "$KEYLAPSE_PYTHON" -B packaging/test_bundle.py
 step bundle_build gradle :app:createDistributable :cli:installDist -Pkeylapse.bundleTools
 step bundle_smoke "$KEYLAPSE_PYTHON" -B packaging/smoke.py
 step bundled_video gradle :video:testBundledVideo
+
+# The default version comes from VERSION and BUILD_NUMBER, and -P overrides it.
+version_default() { [ "$(gradle -q :app:keylapseVersion)" = "$(tr -d '\r' < VERSION | head -n 1) $(tr -d '\r' < BUILD_NUMBER | head -n 1)" ]; }
+version_override() { [ "$(gradle -q :app:keylapseVersion -Pkeylapse.version=2.3.4 -Pkeylapse.build=9)" = "2.3.4 9" ]; }
+step version_default version_default
+step version_override version_override
+bundle_build_number() {
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' app/build/compose/binaries/main/app/Keylapse.app/Contents/Info.plist)" = "$(tr -d '\r' < BUILD_NUMBER | head -n 1)" ]
+}
+step bundle_build_number bundle_build_number

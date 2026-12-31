@@ -146,3 +146,58 @@ class EngineApiTest {
         assertFalse(OutputProbe.probe(jpg) is ProbeResult.Invalid)
     }
 }
+
+class GainFitterTest {
+    private fun grid(n: Int, f: (Int) -> Float) = FloatArray(n * 3) { f(it) }
+
+    @Test fun recoversChannelGainsAndIgnoresClippedAndDarkPixels() {
+        val before = grid(3000) { 0.1f + 0.2f * ((it / 3) % 100) / 100f }
+        val gains = floatArrayOf(1.2f, 1.0f, 0.8f)
+        val after = FloatArray(before.size) { before[it] * gains[it % 3] }
+        // Poison some pixels: clipped in one picture, near black in the other.
+        for (c in 0..2) { before[c] = 0.999f; after[3 + c] = 0.0001f }
+        val fitted = GainFitter.toGains(GainFitter.logGains(before, after)!!)
+        for (c in 0..2) assertEquals(gains[c], fitted[c], 1e-4f)
+    }
+
+    @Test fun tooFewUsablePixelsGiveNoFit() {
+        val dark = grid(2000) { 0.001f }
+        assertNull(GainFitter.logGains(dark, dark))
+    }
+
+    @Test fun slopeAndErrorBehave() {
+        assertEquals(2.0, GainFitter.slopeThroughOrigin(doubleArrayOf(1.0, 2.0), doubleArrayOf(2.0, 4.0)), 1e-12)
+        val a = grid(10) { 0.2f }
+        assertEquals(0.0, GainFitter.meanError(a, a), 1e-9)
+        assertEquals(0.0, GainFitter.meanError(a, a, floatArrayOf(1f, 1f, 1f)), 1e-9)
+        val b = FloatArray(a.size) { a[it] * 2 }
+        assertTrue(GainFitter.meanError(a, b) > 1.0)
+        assertEquals(0.0, GainFitter.meanError(a, b, floatArrayOf(2f, 2f, 2f)), 1e-6)
+    }
+
+    @Test fun estimatingFromAValueBackToItselfChangesNothing() {
+        val approx = LinearGainApproximation(
+            "e", "t", "n", mapOf("e" to 0.0, "t" to 5500.0, "n" to 0.0), 1.1,
+            temperature = ColourResponse(LogSlopes(-0.0011, 0.0002, 0.0007), LogSlopes(-0.0026, 0.0, 0.003)),
+            tint = ColourResponse(LogSlopes(0.002, -0.002, 0.003), LogSlopes(0.004, -0.004, 0.004)),
+            exposureGainDown = 1.4,
+        )
+        val s = mapOf<String, SettingValue>("e" to SettingValue.Numeric(1.5), "t" to SettingValue.Numeric(3300.0), "n" to SettingValue.Numeric(-40.0))
+        for (g in approx.gains(s, s)) assertEquals(1f, g, 0f)
+        for (g in approx.gains(emptyMap(), emptyMap())) assertEquals(1f, g, 0f)
+    }
+
+    @Test fun gainsComposeAndFollowTheirSide() {
+        val approx = LinearGainApproximation(
+            "e", "t", "n", mapOf("e" to 0.0, "t" to 5500.0, "n" to 0.0), 1.0,
+            tint = ColourResponse(LogSlopes(0.0, -0.01, 0.0), LogSlopes(0.0, -0.02, 0.0)), exposureGainDown = 2.0,
+        )
+        fun at(ev: Double, tint: Double) = mapOf<String, SettingValue>("e" to SettingValue.Numeric(ev), "n" to SettingValue.Numeric(tint))
+        val out = approx.gains(at(0.0, 0.0), at(1.0, 10.0))
+        val back = approx.gains(at(1.0, 10.0), at(0.0, 0.0))
+        for (c in 0..2) assertEquals(1f, out[c] * back[c], 1e-5f)
+        // Exposure: one EV up doubles, one EV down quarters (gain 2 per EV below zero). Tint: 10 units over the default is 0.02 per unit.
+        assertEquals(2f * Math.exp(-0.2).toFloat(), approx.gains(at(0.0, 0.0), at(1.0, 10.0))[1], 1e-5f)
+        assertEquals(0.25f * Math.exp(0.1).toFloat(), approx.gains(at(0.0, 0.0), at(-1.0, -10.0))[1], 1e-5f)
+    }
+}

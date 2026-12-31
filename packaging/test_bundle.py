@@ -298,5 +298,17 @@ class NativeCacheTest(unittest.TestCase):
         self.assertEqual(self.builds, 2)
 
 
+class ArtifactNamesTest(unittest.TestCase):
+    def test_build_number_is_in_the_names(self):
+        names = finish_linux.artifact_names("1.2.3", "7")
+        self.assertEqual(names["deb"], "keylapse_1.2.3-7_amd64.deb")
+        self.assertEqual(names["portable"], "keylapse-1.2.3-7-linux-x86_64")
+
+    def test_without_a_build_number_the_names_are_unchanged(self):
+        names = finish_linux.artifact_names("1.2.3")
+        self.assertIsNone(names["deb"])
+        self.assertEqual(names["portable"], "keylapse-1.2.3-linux-x86_64")
+
+
 if __name__ == "__main__":
     unittest.main()

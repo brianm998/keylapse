@@ -4,7 +4,9 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ApproximatePreview
 import io.github.brianm998.keylapse.engine.BoostControls
 import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.ColourResponse
 import io.github.brianm998.keylapse.engine.LinearGainApproximation
+import io.github.brianm998.keylapse.engine.LogSlopes
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
@@ -59,11 +61,14 @@ class AdobeEngine(
     /** Adobe's exposure is not linear light: it reads stronger than its EV, so the gain is higher. Tint is magenta-positive. */
     override fun boostControls() = BoostControls("Vibrance", "Saturation")
 
+    /** Fitted against real renders by `scripts/real-checks.sh --gain-fit`; the numbers and their spread are in docs/results/controls.md. */
     override fun approximatePreview(): ApproximatePreview = LinearGainApproximation(
         "Exposure2012", "Temperature", "Tint",
         mapOf("Exposure2012" to 0.0, "Temperature" to 5500.0, "Tint" to 0.0),
-        exposureGain = 1.25,
-        tintGain = { rendered, current -> Math.exp(-0.004 * (current - rendered)) },
+        exposureGain = 1.30,
+        exposureGainDown = 1.40,
+        temperature = ColourResponse(LogSlopes(-0.0056, -0.0016, 0.0049), LogSlopes(-0.0067, -0.0008, 0.0049)),
+        tint = ColourResponse(LogSlopes(0.0043, -0.0022, 0.0053), LogSlopes(0.0043, -0.0043, 0.0051)),
     )
 
     override fun candidateControls(version: String) = AdobeControls.entries.forVersion(version, includeUntested = true)

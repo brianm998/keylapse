@@ -152,7 +152,7 @@ class TestRig(
                     val gains = LinearGainApproximation(
                         FakeEngine.EXPOSURE_KEY, FakeEngine.TEMPERATURE_KEY, FakeEngine.TINT_KEY,
                         mapOf(FakeEngine.EXPOSURE_KEY to 0.0, FakeEngine.TEMPERATURE_KEY to 5500.0, FakeEngine.TINT_KEY to 0.0),
-                        1.0, { _, _ -> 1.0 },
+                        1.0,
                     )
                     object : ApproximatePreview by gains {
                         override fun approximates(key: String) = key != FakeEngine.TINT_KEY && gains.approximates(key)
