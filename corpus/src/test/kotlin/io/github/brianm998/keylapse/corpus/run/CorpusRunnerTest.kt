@@ -335,4 +335,33 @@ class CorpusRunnerTest {
         assertEquals(1, report.failed)
         assertEquals(0, times.runs(times.key(sequence.id, 1, 6, "alpha", "1.0")))
     }
+
+    @Test
+    fun `a time group runs only its cases, and one long case per night`() {
+        val times = RunTimes(TimingHistory(base.resolve("times.json")), "local")
+        repeat(3) {
+            times.record(times.key(sequence.id, 1, 6, "alpha", "1.0"), 3000.0)
+            times.record(times.key(sequence.id, 6, 12, "alpha", "1.0"), 600.0)
+        }
+        val renderer = FakeRenderer(mapOf("alpha" to installed()))
+        fun names(group: TimeGroup, night: java.time.LocalDate? = null) =
+            timedRunner(renderer, longArrayOf(0), times).run(cases, RunOptions(engine = "alpha", group = group, night = night), out).results.map { it.name }
+
+        assertEquals(listOf("case 1-6 [alpha]"), names(TimeGroup.LONG))
+        assertEquals(listOf("case 6-12 [alpha]"), names(TimeGroup.MEDIUM))
+        // Nothing is small: skipped, never a pass.
+        val none = timedRunner(renderer, longArrayOf(0), times).run(cases, RunOptions(engine = "alpha", group = TimeGroup.SMALL), out)
+        assertEquals(0, none.passed)
+        // A second long case, so the nights alternate and both come up within two nights.
+        val both = RunTimes(TimingHistory(base.resolve("both.json")), "local")
+        repeat(3) {
+            both.record(both.key(sequence.id, 1, 6, "alpha", "1.0"), 3000.0)
+            both.record(both.key(sequence.id, 6, 12, "alpha", "1.0"), 3000.0)
+        }
+        val day = java.time.LocalDate.of(2027, 1, 1)
+        val seen = (0L..1L).flatMap {
+            timedRunner(renderer, longArrayOf(0), both).run(cases, RunOptions(engine = "alpha", group = TimeGroup.LONG, night = day.plusDays(it)), out).results.map { r -> r.name }
+        }
+        assertEquals(listOf("case 1-6 [alpha]", "case 6-12 [alpha]"), seen.sorted())
+    }
 }
