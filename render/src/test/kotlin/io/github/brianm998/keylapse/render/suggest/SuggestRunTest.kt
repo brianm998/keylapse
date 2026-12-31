@@ -107,7 +107,9 @@ class SuggestRunTest {
     @Test fun oneFrameWithoutAProxySendsTheWholeRunToFullRaws() = runBlocking {
         val engine = RecordingEngine(fake)
         val result = SuggestRun(engine, "1.0", cacheFor("p1"), proxies = FakeRunProxies(missing = setOf(416))).run(jobs)
-        assertTrue(engine.sourcesAreSeparated(), engine.renders.toString())
+        // The missing proxy is found before the first render, so nothing is rendered twice.
+        assertTrue(engine.renders.none { it.second }, engine.renders.toString())
+        assertEquals(guess.size, engine.renders.size, engine.renders.toString())
         assertEquals(guess.toSet(), engine.renders.filter { !it.second }.map { it.first }.toSet())
         assertEquals(guess, result.keyframes.map { it.frame })
     }

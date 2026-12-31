@@ -19,6 +19,14 @@ object KeylapseColors {
     val Pending = Color(0xFFCDACFF)
     val Failed = Color(0xFFFF7777)
     val Graph = Color(0xFF242424)
+    val SliderTrack = Color(0xFF181818)
+    val SliderTrackEdge = Color(0xFF0E0E0E)
+    val SliderTick = Color(0xFF5A5A5A)
+    val SliderThumb = Color(0xFFC4C4C4)
+    val SliderThumbHover = Color(0xFFE0E0E0)
+    val SliderThumbDragged = Color(0xFFFFFFFF)
+    val SliderThumbDisabled = Color(0xFF6A6A6A)
+    val SliderThumbOutline = Color(0xFF111111)
 }
 
 val KeylapseColorScheme = darkColorScheme(
