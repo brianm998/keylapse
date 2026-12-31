@@ -5,6 +5,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 ## Build and test
 
 - Run `./scripts/test.sh` before every merge. It needs JDK 21; on a Mac it rejects Intel builds.
+- `native-bundle` runs in the landing batch, not in the test step. For a change to `packaging/**`, `scripts/native-bundle.sh` or a `*.gradle.kts` file, run `run_check` with `suite: "native-bundle"` before submitting.
 - Code must run on macOS, Linux and Windows. Keep operating-system differences behind the platform interfaces, and use `Path`, never hand-built path strings.
 - Branch from `develop` and merge back to `develop`.
 - Tests must pass without raw engines or real photos. Tests that need them read `KEYLAPSE_TEST_SEQUENCE` and report themselves as skipped when it is unset.
