@@ -3,12 +3,18 @@ package io.github.brianm998.keylapse.app.ui.right
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,13 +47,13 @@ private fun SmallButton(name: String, text: String, enabled: Boolean = true, cli
 }
 
 @Composable
-internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: SliderActions) {
+internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: SliderActions, hover: HoveredValue? = null) {
     val spec = state.spec
     var dragging by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Label(spec.label, dim = false) }
-            NumberField(state, actions.set)
+            NumberField(state, actions.set, hover)
             Spacer(Modifier.width(4.dp))
             SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault, click = actions.reset)
         }
@@ -86,8 +92,19 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
 }
 
 @Composable
-private fun NumberField(state: SliderState, set: (Double) -> Unit) {
+private fun NumberField(state: SliderState, set: (Double) -> Unit, hover: HoveredValue?) {
     var text by remember(state.value) { mutableStateOf(format(state.value)) }
+    val source = remember { MutableInteractionSource() }
+    val over by source.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    val spec = state.spec
+    if (hover != null) {
+        LaunchedEffect(over, spec) { if (over) hover.enter(spec) else hover.leave(spec) }
+        // A row that leaves the panel (folded group, other engine) sends no exit event.
+        DisposableEffect(spec) { onDispose { hover.leave(spec) } }
+        LaunchedEffect(focused) { hover.typing = focused }
+        DisposableEffect(Unit) { onDispose { if (focused) hover.typing = false } }
+    }
     BasicTextField(
         value = text,
         onValueChange = {
@@ -97,7 +114,12 @@ private fun NumberField(state: SliderState, set: (Double) -> Unit) {
         singleLine = true,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),
         cursorBrush = SolidColor(Color.White),
-        modifier = Modifier.width(64.dp).border(1.dp, KeylapseColors.Border).background(KeylapseColors.Canvas)
+        modifier = Modifier.width(64.dp)
+            // The hand overrides the field's own text cursor, except while typing.
+            .pointerHoverIcon(PointerIcon(valueCursor), overrideDescendants = !focused)
+            .hoverable(source)
+            .onFocusChanged { focused = it.isFocused }
+            .border(1.dp, KeylapseColors.Border).background(KeylapseColors.Canvas)
             .padding(horizontal = 4.dp, vertical = 2.dp)
             .semantics { contentDescription = "${state.spec.label} value" },
     )
