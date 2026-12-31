@@ -2,7 +2,11 @@ package io.github.brianm998.keylapse.app.ui
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.Color
@@ -157,6 +161,104 @@ class RightPanelTest {
         assertTrue(min.average() < mid.average() && mid.average() < max.average(), "$min $mid $max")
         assertTrue(min.max() < 20 && max.min() > 180, "grip at the ends: $min $max")
         assertTrue(render(5f, false).takeWhile { it >= 0 }.isEmpty(), "disabled grip should be dimmer")
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun key(k: androidx.compose.ui.input.key.Key, down: Boolean = true, shift: Boolean = false, meta: Boolean = false) =
+        androidx.compose.ui.input.key.KeyEvent(
+            k, if (down) androidx.compose.ui.input.key.KeyEventType.KeyDown else androidx.compose.ui.input.key.KeyEventType.KeyUp,
+            isShiftPressed = shift, isMetaPressed = meta,
+        )
+
+    @Test fun steppedValueMovesByStepsAndStopsAtLimits() {
+        assertEquals(2.5, ControlsModel.stepped(glow, 2.0, 1))
+        assertEquals(1.5, ControlsModel.stepped(glow, 2.0, -1))
+        assertEquals(7.0, ControlsModel.stepped(glow, 2.0, 10))
+        assertEquals(10.0, ControlsModel.stepped(glow, 8.0, 10))
+        assertNull(ControlsModel.stepped(glow, 10.0, 1))
+        assertNull(ControlsModel.stepped(glow, 0.0, -10))
+        // Floating-point noise is removed, and an off-step value is not snapped first.
+        assertEquals(0.3, ControlsModel.stepped(haze, 0.2, 1))
+        assertEquals(-0.5, ControlsModel.stepped(haze, 0.2, -7))
+        assertEquals(2.3, ControlsModel.stepped(glow, 1.8, 1))
+        assertEquals(0.37, ControlsModel.stepped(ControlSpec("x", null, "X", 0.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR), 0.27, 1))
+    }
+
+    @Test fun hoveredValueKeysStepAndStayOutOfTheWayOtherwise() {
+        val hover = HoveredValue()
+        val calls = mutableListOf<Pair<String, Int>>()
+        hover.adjust = { spec, steps -> calls += spec.cliName to steps }
+        val up = androidx.compose.ui.input.key.Key.DirectionUp
+        val down = androidx.compose.ui.input.key.Key.DirectionDown
+        assertFalse(hover.handle(key(up)), "no value hovered: the key is left alone")
+        hover.enter(glow)
+        assertTrue(hover.handle(key(up)))
+        assertTrue(hover.handle(key(down)))
+        assertTrue(hover.handle(key(up, shift = true)))
+        assertTrue(hover.handle(key(down, shift = true)))
+        assertEquals(listOf("glow" to 1, "glow" to -1, "glow" to 10, "glow" to -10), calls)
+        assertFalse(hover.handle(key(up, meta = true)))
+        assertEquals(4, calls.size)
+        hover.leave(haze)
+        assertNotNull(hover.hovered)
+        hover.leave(glow)
+        assertFalse(hover.handle(key(up)))
+        assertEquals(4, calls.size)
+    }
+
+    @Test fun hoveredKeysChangeTheValueOnceAndQuickPressesMakeOneUndoStep() {
+        val app = rig()
+        val hover = HoveredValue()
+        hover.adjust = { spec, steps ->
+            val latest = app.sequence.value!!
+            val now = ControlsModel(latest.project, specs, 6)
+            ControlsModel.stepped(spec, now.state(spec).value, steps)?.let { app.execute(now.setValue(spec, it)) }
+        }
+        hover.enter(glow)
+        val up = androidx.compose.ui.input.key.Key.DirectionUp
+        repeat(3) { hover.handle(key(up)) }
+        hover.handle(key(androidx.compose.ui.input.key.Key.DirectionDown, shift = true))
+        assertEquals(0.0, app.model(6).state(glow).value) // 2 + 1.5 - 5 limited at 0
+        assertEquals(1, app.history.value!!.entries.size)
+        // At the limit nothing new is written.
+        hover.handle(key(androidx.compose.ui.input.key.Key.DirectionDown))
+        assertEquals(1, app.history.value!!.entries.size)
+        app.undo()
+        assertFalse(app.model(6).state(glow).isKeyframe)
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun hoveredValueGetsKeysBeforeTheFrameBrowser() {
+        val hover = HoveredValue()
+        var adjusted = 0
+        var browsed = 0
+        hover.adjust = { _, _ -> adjusted++ }
+        val focus = androidx.compose.ui.focus.FocusRequester()
+        val scene = ImageComposeScene(100, 100, Density(1f)) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent(hover::handle)
+                    .onKeyEvent { browsed++; true }.focusable(),
+            )
+            androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+        }
+        try {
+            repeat(2) { scene.render().close() }
+            scene.sendKeyEvent(key(androidx.compose.ui.input.key.Key.DirectionUp))
+            assertEquals(0 to 1, adjusted to browsed, "no value hovered: frames move")
+            hover.enter(glow)
+            scene.sendKeyEvent(key(androidx.compose.ui.input.key.Key.DirectionUp))
+            assertEquals(1 to 1, adjusted to browsed, "value hovered: the value moves, the frames do not")
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun valueCursorIsOurOwnDrawingAndFallsBackHeadless() {
+        val image = drawValueCursor()
+        assertEquals(32, image.width)
+        val opaque = (0 until 32).sumOf { x -> (0 until 32).count { y -> (image.getRGB(x, y) ushr 24) > 0 } }
+        assertTrue(opaque in 100..900, "cursor drawing: $opaque opaque pixels")
+        assertNotNull(valueCursor)
     }
 
     @Test fun interfaceCodeNamesNoControl() {
