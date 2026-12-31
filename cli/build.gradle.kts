@@ -28,7 +28,7 @@ application {
 
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -71,6 +71,18 @@ tasks.register<Test>("photoFormatsReal") {
     useJUnitPlatform { includeTags("photo-formats-real") }
     outputs.upToDateWhen { false }
     systemProperty("keylapse.real.formats", layout.buildDirectory.dir("formats").get().asFile.resolve("photo-formats.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: fit the instant estimate to real renders (scripts/real-checks.sh --gain-fit).
+// The report goes to cli/build/gainfit/gain-fit.md.
+tasks.register<Test>("gainFitReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("gain-fit-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("keylapse.real.gainFit", layout.buildDirectory.dir("gainfit").get().asFile.resolve("gain-fit.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
