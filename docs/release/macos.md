@@ -14,6 +14,8 @@ Delivers STARTUP.md Milestone 5 (macOS build) and decisions D3, D4 and D9. Entit
 
 `KEYLAPSE_SIGN_KEYCHAIN` names a non-default keychain. Create the notary profile once with `xcrun notarytool store-credentials <profile>`; the secret stays in the keychain. Never put credentials in the repository, logs or reports. Notarizing sends the build to Apple: run it only when the owner agrees.
 
+In CI (`package.yml`) notarization uses an App Store Connect API key instead of a profile: `KEYLAPSE_NOTARIZE=1 KEYLAPSE_NOTARY_KEY=<AuthKey.p8> KEYLAPSE_NOTARY_KEY_ID=<id> KEYLAPSE_NOTARY_ISSUER=<uuid>`. Without those variables the script behaves as before. **[UNTESTED]**
+
 The script checks, and stops on failure: every Mach-O file has an arm64 slice; (signed) every one has the hardened runtime flag; the app has the `com.apple.security.automation.apple-events` entitlement, `NSAppleEventsUsageDescription` and the right bundle ID; the dmg verifies. Compose Desktop's signing settings (`app/build.gradle.kts`) sign what Compose knows; the script then signs FFmpeg, ExifTool, Perl and all other programs itself, innermost first.
 
 Entitlements (`packaging/macos/entitlements.plist`): apple-events (Photoshop), plus allow-jit, allow-unsigned-executable-memory and disable-library-validation, which the Java runtime and the native libraries it unpacks at run time need. Nothing else.

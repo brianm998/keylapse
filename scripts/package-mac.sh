@@ -7,6 +7,9 @@
 #   ... KEYLAPSE_NOTARIZE=1 KEYLAPSE_NOTARY_PROFILE=<profile> ./scripts/package-mac.sh
 #                                                 also notarizes (sends the build to Apple) and staples
 #
+#   ... KEYLAPSE_NOTARIZE=1 KEYLAPSE_NOTARY_KEY=<AuthKey.p8> KEYLAPSE_NOTARY_KEY_ID=<id> KEYLAPSE_NOTARY_ISSUER=<uuid> ./scripts/package-mac.sh
+#                                                 the same with an App Store Connect API key (CI) instead of a profile
+#
 # Credentials stay in the keychain: create the profile once with
 #   xcrun notarytool store-credentials <profile>
 # Nothing secret is read from, or written to, the repository or the log.
@@ -87,8 +90,14 @@ hdiutil create -volname Keylapse -srcfolder "$STAGE" -ov -format UDZO "$OUT/$NAM
 
 # 5. Notarize and staple, only when asked.
 if [ "${KEYLAPSE_NOTARIZE:-}" = 1 ]; then
-    : "${KEYLAPSE_NOTARY_PROFILE:?Set KEYLAPSE_NOTARY_PROFILE to a notarytool keychain profile}"
-    xcrun notarytool submit "$OUT/$NAME" --keychain-profile "$KEYLAPSE_NOTARY_PROFILE" --wait
+    if [ -n "${KEYLAPSE_NOTARY_KEY:-}" ]; then
+        : "${KEYLAPSE_NOTARY_KEY_ID:?Set KEYLAPSE_NOTARY_KEY_ID with KEYLAPSE_NOTARY_KEY}"
+        : "${KEYLAPSE_NOTARY_ISSUER:?Set KEYLAPSE_NOTARY_ISSUER with KEYLAPSE_NOTARY_KEY}"
+        xcrun notarytool submit "$OUT/$NAME" --key "$KEYLAPSE_NOTARY_KEY" --key-id "$KEYLAPSE_NOTARY_KEY_ID" --issuer "$KEYLAPSE_NOTARY_ISSUER" --wait
+    else
+        : "${KEYLAPSE_NOTARY_PROFILE:?Set KEYLAPSE_NOTARY_PROFILE to a notarytool keychain profile, or KEYLAPSE_NOTARY_KEY}"
+        xcrun notarytool submit "$OUT/$NAME" --keychain-profile "$KEYLAPSE_NOTARY_PROFILE" --wait
+    fi
     xcrun stapler staple "$OUT/$NAME"
     xcrun stapler validate "$OUT/$NAME"
     MNT=$(mktemp -d)
