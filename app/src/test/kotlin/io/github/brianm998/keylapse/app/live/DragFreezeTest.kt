@@ -103,7 +103,7 @@ class DragFreezeTest {
     }
 
     @Test
-    fun withoutAProxyTheDragBeginsNothing(@TempDir dir: Path) = runBlocking {
+    fun withoutAProxyTheDragStillPausesAndHandsOverTheFinalValueOnce(@TempDir dir: Path) = runBlocking {
         val src = Files.createDirectory(dir.resolve("src"))
         Files.write(src.resolve("1.raw"), byteArrayOf(1))
         val start = Project(src.toString(), listOf(FrameRecord("1.raw", 1, 1)), EngineRef("fake", "1.0"), preview = PreviewSettings(64, 48))
@@ -121,8 +121,24 @@ class DragFreezeTest {
             previews.setViewer(Viewport(1, null, emptyList()))
             val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
             until("ready") { queues.normal.statuses.value.values.all { it is PreviewStatus.Ready } && queues.normal.statuses.value.isNotEmpty() }
-            assertNull(previews.beginDrag(scope, start, 1, false) { _, _ -> })
-            // Nothing is frozen: an edit goes to the queue as always.
+            val before = engine.calls.size
+            val session = assertNotNull(previews.beginDrag(scope, start, 1, false) { _, _ -> })
+            // Many steps: no engine call for any of them, nothing keyed again.
+            for (i in 1..20) {
+                projects.value = edited(start, i / 100.0)
+                session.request(projects.value)
+            }
+            delay(300)
+            assertEquals(before, engine.calls.size, "no engine call during the drag")
+            session.close()
+            session.close()
+            until("the final value is rendered") { engine.calls.size > before }
+            delay(300)
+            val after = engine.calls.drop(before)
+            assertEquals(1, after.size, "one call after release")
+            assertEquals(0.2, after.single().exposure)
+            assertTrue(!after.single().fromProxy)
+            // Normal previews continue after release.
             projects.value = edited(start, 0.5)
             until("the edit is rendered") { engine.calls.any { it.exposure == 0.5 && !it.fromProxy } }
         } finally { previews.close() }
