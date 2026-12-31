@@ -139,6 +139,25 @@ tasks.withType<Test>().configureEach {
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
 }
 
+// The real-engine check of several engines per sequence (task 4685) runs only through scripts/real-checks.sh --engines.
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("engines-real") }
+}
+
+// Deliberately outside check: RawTherapee and DNG Converter (Photoshop only with KEYLAPSE_ENGINES_PHOTOSHOP=1, which opens it on
+// screen) on a copy of 30 photos of KEYLAPSE_TEST_SEQUENCE. The report goes to app/build/engines/multiple-engines.md.
+tasks.register<Test>("enginesReal") {
+    val testTask = tasks.named<Test>("test").get()
+    testClassesDirs = testTask.testClassesDirs
+    classpath = testTask.classpath
+    useJUnitPlatform { includeTags("engines-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "2g"
+    systemProperty("keylapse.real.engines", layout.buildDirectory.dir("engines").get().asFile.resolve("multiple-engines.md").path)
+    System.getenv("KEYLAPSE_ENGINES_PHOTOSHOP")?.let { environment("KEYLAPSE_ENGINES_PHOTOSHOP", it) }
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
 // Regenerates the layout mock-ups in docs/design. Run: ./gradlew :app:renderMockups
 tasks.register<Test>("renderMockups") {
     val testTask = tasks.named<Test>("test").get()
