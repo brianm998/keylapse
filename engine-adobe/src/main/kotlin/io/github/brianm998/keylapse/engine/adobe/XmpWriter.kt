@@ -27,13 +27,14 @@ class XmpWriter(private val processVersion: String = DEFAULT_PROCESS_VERSION) {
 
     /**
      * Writes `<raw name without extension>.xmp` in [workFolder] and returns its path. [userSidecar], if it
-     * exists, is only read; the result is a new file in the working folder.
+     * exists, is only read; the result is a new file in the working folder. A DNG is accepted only when
+     * [isProxy] says it is a Keylapse proxy.
      */
-    fun write(rawName: String, workFolder: Path, settings: XmpFrameSettings, userSidecar: Path? = null): Path {
+    fun write(rawName: String, workFolder: Path, settings: XmpFrameSettings, userSidecar: Path? = null, isProxy: Boolean = false): Path {
         require(rawName.isNotBlank() && !rawName.contains('/') && !rawName.contains('\\') && rawName != "." && rawName != "..") {
             "Not a plain file name: $rawName"
         }
-        require(!isDng(rawName)) { DNG_UNSUPPORTED }
+        require(isProxy || !isDng(rawName)) { DNG_UNSUPPORTED }
         val stem = rawName.substringBeforeLast('.', rawName)
         val target = workFolder.resolve("$stem.xmp")
         if (userSidecar != null && Files.exists(userSidecar) && Files.exists(target) && Files.isSameFile(userSidecar, target)) {

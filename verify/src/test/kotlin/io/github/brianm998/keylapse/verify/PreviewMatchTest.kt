@@ -112,4 +112,20 @@ class PreviewMatchTest {
     @Test fun aPreviewLargerThanItsReferenceFails() {
         assertEquals(PreviewVerdict.FAIL, PreviewMatch.comparePreviews(preview(100, 50), preview(200, 100)).verdict)
     }
+
+    @Test fun aPreviewThatTrimmedAThinBorderStillMatchesTheSameArea() {
+        // 200x100 reference against a 200x98 preview of the same picture, 1 px trimmed top and bottom.
+        val ref = preview(200, 100)
+        val trimmed = BufferedImage(200, 98, BufferedImage.TYPE_INT_RGB)
+        val src = ImageIO.read(ref.toFile())
+        for (y in 0 until 98) for (x in 0 until 200) trimmed.setRGB(x, y, src.getRGB(x, y + 1))
+        val p = dir.resolve("trimmed.png")
+        ImageIO.write(trimmed, "png", p.toFile())
+        val r = PreviewMatch.comparePreviews(ref, p)
+        assertEquals(PreviewVerdict.PASS, r.verdict, r.message)
+    }
+
+    @Test fun aTrulyDifferentShapeIsStillRejected() {
+        assertEquals(PreviewVerdict.FAIL, PreviewMatch.comparePreviews(preview(200, 100), preview(200, 80)).verdict)
+    }
 }

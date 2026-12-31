@@ -65,7 +65,7 @@ data class ProxyMeasure(
 sealed interface ProxyCheckOutcome {
     data class Checked(val result: ProxyCheckResult, val measures: List<ProxyMeasure>, val frame: Path) : ProxyCheckOutcome
 
-    /** Nothing was decided (no frame that is neither clipped nor black, no proxies, a render that failed): full raws are used. */
+    /** Nothing was decided (no frame that is neither clipped nor black, no proxies, a render that failed, a proxy that does not render at the default settings): full raws are used. */
     data class NotChecked(val reason: String) : ProxyCheckOutcome
 }
 
@@ -171,35 +171,53 @@ object ProxyCheck {
         settings += Setting(null, null, emptyMap())
         for (c in controls) for (v in testValues(c)) settings += Setting(c, v, mapOf(c.key to SettingValue.Numeric(v)))
 
-        suspend fun render(source: Path, base: Int, fromProxy: Boolean): Map<Int, Path> {
+        class Rendered(val files: Map<Int, Path>, val reasons: Map<Int, String>)
+
+        suspend fun render(source: Path, base: Int, fromProxy: Boolean): Rendered {
             val jobs = settings.mapIndexed { i, s -> FrameJob(source, base + i, s.settings, fromProxy) }
             val results = engine.renderPreviews(jobs, PREVIEW_EDGE).toList().associateBy { it.index }
-            return buildMap {
-                for (i in settings.indices) {
-                    (results[base + i] as? FrameResult.Ok)?.file?.takeIf { Files.isRegularFile(it) }?.let { put(i, it) }
+            val files = HashMap<Int, Path>()
+            val reasons = HashMap<Int, String>()
+            for (i in settings.indices) {
+                when (val r = results[base + i]) {
+                    is FrameResult.Ok -> if (Files.isRegularFile(r.file)) files[i] = r.file else reasons[i] = "the output file is missing"
+                    is FrameResult.Failed -> reasons[i] = r.reason
+                    null -> reasons[i] = "the engine gave no result"
                 }
             }
+            return Rendered(files, reasons)
         }
 
         val full = render(frame, FULL_BASE, false)
-        if (full[0] == null) return ProxyCheckOutcome.NotChecked("The full raw did not render at the default settings.")
+        if (full.files[0] == null) return ProxyCheckOutcome.NotChecked("The full raw did not render at the default settings.")
         val measures = ArrayList<ProxyMeasure>()
         val sizes = ArrayList<ProxySizeResult>()
         for ((k, factor) in factors.withIndex()) {
             val proxy = proxyFor(frame, factor) ?: return ProxyCheckOutcome.NotChecked("The proxy for 1/$factor went missing.")
             val small = render(proxy, PROXY_BASE * (k + 1), true)
+            // A proxy that does not render at all is a fault of the proxy or the engine, not a measured difference.
+            if (small.files[0] == null) {
+                return ProxyCheckOutcome.NotChecked(
+                    "The 1/$factor proxy did not render at the default settings: ${small.reasons[0] ?: "no reason given"}",
+                )
+            }
             var defaultPassed = false
             val failed = LinkedHashSet<String>()
             val checked = LinkedHashSet<String>()
             val notes = ArrayList<String>()
             for ((i, s) in settings.withIndex()) {
-                val reference = full[i]
-                val candidate = small[i]
-                val report = when {
-                    reference == null && s.control != null -> PreviewMatchReport(PreviewVerdict.FAIL, "The full raw did not render with this control moved.")
-                    candidate == null -> PreviewMatchReport(PreviewVerdict.FAIL, "The proxy did not render.")
-                    reference == null -> PreviewMatchReport(PreviewVerdict.FAIL, "The full raw did not render.")
-                    else -> PreviewMatch.comparePreviews(reference, candidate)
+                val reference = full.files[i]
+                val candidate = small.files[i]
+                // A render that is missing is not a measurement: the control stays unchecked, so full raws are used for it.
+                if (s.control != null && (reference == null || candidate == null)) {
+                    val why = if (candidate == null) "the proxy did not render: ${small.reasons[i]}" else "the full raw did not render: ${full.reasons[i]}"
+                    notes += "${s.control.label} at ${s.value}: not checked, $why"
+                    continue
+                }
+                val report = if (reference == null || candidate == null) {
+                    PreviewMatchReport(PreviewVerdict.FAIL, "The full raw did not render.")
+                } else {
+                    PreviewMatch.comparePreviews(reference, candidate)
                 }
                 measures += ProxyMeasure(factor, s.control, s.value, report)
                 if (s.control == null) {

@@ -145,7 +145,7 @@ class AdobeEngine(
                         val raw = scratch.resolve("frame-$position.${job.source.extension.ifEmpty { "raw" }}")
                         try {
                             platform.cloner.clone(job.source.toAbsolutePath(), raw)
-                            xmp.write(raw.fileName.toString(), scratch, toXmp(job.settings))
+                            xmp.write(raw.fileName.toString(), scratch, toXmp(job.settings), isProxy = job.fromProxy)
                             frames += DngFrame(position, raw, job.fromProxy)
                         } catch (e: IOException) {
                             staged[position] = FrameResult.Failed(job.index, e.toString(), true)

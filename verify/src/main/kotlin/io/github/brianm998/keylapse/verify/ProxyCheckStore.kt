@@ -115,6 +115,6 @@ class ProxyCheckStore(private val folder: Path) {
 
     companion object {
         const val FILE = "proxy-check.properties"
-        private const val FORMAT = "keylapse-proxy-check-1"
+        private const val FORMAT = "keylapse-proxy-check-2"
     }
 }

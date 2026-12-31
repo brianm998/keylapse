@@ -144,6 +144,15 @@ class DngConverter(
         // One ExifTool start for the whole batch; a frame without a JPEG afterwards gets a call of its own in finish.
         val jpgDir = Files.createDirectories(work.resolve("jpg"))
         extractJpegs(ready.map { dngOf(it, dngDir) }, jpgDir, work, "$name-exiftool")
+        // From an 8x proxy the converter writes no JpgFromRaw; the picture is in PreviewImage [TESTED: 19.1, see the guide].
+        // Only a proxy preview may use it: for a full raw PreviewImage is a 1024 px picture, so that frame must fail.
+        // One more call for all such frames, not one each.
+        if (output is DngOutput.Preview) {
+            val missing = ready.filter { it.fromProxy && !Files.isRegularFile(jpgOf(dngOf(it, dngDir), jpgDir), NOFOLLOW_LINKS) }
+            if (missing.isNotEmpty()) {
+                extractJpegs(missing.map { dngOf(it, dngDir) }, jpgDir, work, "$name-exiftool-preview", tag = "PreviewImage")
+            }
+        }
         for (frame in batch) {
             val dng = dngOf(frame, dngDir)
             val raw = frame.raw.fileName.toString()
@@ -188,13 +197,6 @@ class DngConverter(
         if (!Files.isRegularFile(jpg, NOFOLLOW_LINKS)) {
             // The shared call left nothing for this frame: try it alone, so one bad DNG cannot fail its neighbours.
             if (!extractJpegs(listOf(dng), jpgDir, work, "$name-exiftool-${frame.index}")) {
-                return failed("ExifTool did not finish for ${dng.fileName}", true)
-            }
-        }
-        // From an 8x proxy the converter writes no JpgFromRaw; the picture is in PreviewImage [TESTED: 19.1, see the guide].
-        // Only a proxy preview may use it: for a full raw PreviewImage is a 1024 px picture, so that frame must fail.
-        if (!Files.isRegularFile(jpg, NOFOLLOW_LINKS) && frame.fromProxy && output is DngOutput.Preview) {
-            if (!extractJpegs(listOf(dng), jpgDir, work, "$name-exiftool-preview-${frame.index}", tag = "PreviewImage")) {
                 return failed("ExifTool did not finish for ${dng.fileName}", true)
             }
         }

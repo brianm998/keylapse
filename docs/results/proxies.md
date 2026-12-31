@@ -17,6 +17,18 @@ from `app/build/proxy-accuracy.md` here with the versions and the machine. A fai
 the engine, version and camera it applies to. If the default settings fail the median limit on noisy frames, write that
 here; proxies then stay off for that case and the limit stays as it is.
 
+## First renders from proxies (task 4830)
+
+[TESTED: Adobe DNG Converter 19.1 (2837), RawTherapee 5.13, Apple M5 Ultra, macOS 27.2, 12-megapixel Sony ILCE-7SM2 frames and Sony ILCE-9 frames, 2026-12-30; the Mac was busy with other work] With the refusal of DNG sources lifted for proxies, four frames from each of two cameras gave:
+
+- Adobe, 4x: default settings passed; Exposure failed at +1.67, and more controls failed on the ILCE-9 frames.
+- Adobe, 8x: failed at default settings.
+- These are results, not faults to fix here. Proxies stay off wherever the default fails.
+- RawTherapee rendered every proxy, but each comparison failed without numbers: at 640 px a full raw gave 640x428, its 4x proxy 640x423 and its 8x proxy 528x348. That RawTherapee trims a border from the small raw is an inference [UNTESTED]. `PreviewMatch.comparePreviews` now compares the centred area of the reference that has the preview's shape, when no more than 3% of the reference has to go; the median and bias limits are unchanged and a larger difference in shape still fails.
+- ExifTool calls for 25 frames: from the 4x proxy 2.4 s, from the 8x proxy 11.0 s (one call per frame for `PreviewImage`). `DngConverter` now fetches `PreviewImage` for all such frames of a batch in one call.
+
+The measured table from the real-tools test (`ProxyAccuracyRealTest`, which now also asserts that every proxy job renders in each installed engine) is still to be pasted below by whoever runs it with `KEYLAPSE_TEST_SEQUENCE`: [UNTESTED] by this change.
+
 ## Earlier measurement (mean, not median) [TESTED]
 
 [TESTED: Adobe DNG Converter 19.1, RawTherapee 5.13, Apple M5 Ultra, macOS 27.2, 24-megapixel Sony ILCE-9 compressed ARW, 2026-12-29; the Mac was busy with other work] Previews from proxies against previews from the full raw, both reduced to 640 px, four frames (two at dusk, two at night).

@@ -99,6 +99,14 @@ class DngConverterTest {
         assertIs<FrameResult.Failed>(converter().render(listOf(final), DngOutput.EightBitFinal, scratch, dir.resolve("finals")).single())
     }
 
+    @Test fun `a batch of 8x proxies without JpgFromRaw costs two ExifTool starts`() = runBlocking {
+        val scratch = Files.createDirectories(dir.resolve("scratch"))
+        val f = (0 until 4).map { DngFrame(it, Files.writeString(scratch.resolve("frame-$it.dng"), "previewonly"), fromProxy = true) }
+        val results = countingConverter(4).render(f, DngOutput.Preview(100), scratch, dir.resolve("results"))
+        results.forEach { assertIs<FrameResult.Ok>(it) }
+        assertEquals(listOf(4, 4), exifToolStarts())
+    }
+
     @Test fun `missing, empty and previewless outputs fail the frame`() {
         val results = run("empty", "nopreview")
         assertTrue(results.all { it is FrameResult.Failed })
