@@ -24,6 +24,7 @@ fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, toggle:
         Shortcut("Edit", "Redo", chord(Key.Z, shift = true)) { app.redo() },
         Shortcut("Edit", "Previous keyframe", chord(Key.DirectionLeft, alt = true)) { app.jumpToPreviousKeyframe() },
         Shortcut("Edit", "Next keyframe", chord(Key.DirectionRight, alt = true)) { app.jumpToNextKeyframe() },
+        Shortcut("Edit", "Copy settings to next keyframe", chord(Key.C, alt = true)) { app.copySettingsToNextKeyframe() },
         Shortcut("View", "Frame", chord(Key.One)) { app.setViewMode(ViewMode.FRAME) },
         Shortcut("View", "Grid", chord(Key.Two)) { app.setViewMode(ViewMode.GRID) },
         Shortcut("View", "Compare", chord(Key.Three)) { app.setViewMode(ViewMode.COMPARE) },

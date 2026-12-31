@@ -65,6 +65,26 @@ sealed interface EditCommand {
         }
     }
 
+    /** Gives frame [to] a keyframe on every keyed slider, with the value the slider has at frame [from]. */
+    data class CopySettings(val from: Int, val to: Int) : EditCommand {
+        override val name get() = "Copy settings from frame $from to $to"
+
+        override fun apply(project: Project): Project {
+            requireFrame(project, from)
+            requireFrame(project, to)
+            require(from != to) { "cannot copy settings from frame $from to itself" }
+            var changed = false
+            val tracks = project.keyframes.byControl.values.map { track ->
+                if (track.frames.isEmpty()) return@map track
+                val value = track.valueAt(from)
+                if (track.frames.any { it.frame == to && it.value == value }) return@map track
+                changed = true
+                Keyframes(track.control, track.frames.filter { it.frame != to } + Keyframe(to, value))
+            }
+            return if (changed) project.withKeyframes(KeyframeLayer(tracks)) else project
+        }
+    }
+
     data class ChangeKeyframe(val controlId: String, val frame: Int, val value: SettingValue) : EditCommand {
         override val name get() = "Change $controlId at frame $frame"
         override val mergeKey get() = "keyframe:$controlId:$frame"
@@ -225,7 +245,7 @@ data class KeyframeSync(val project: Project, val otherEnginesRemoved: Boolean)
 /** True for the edits that can add, move or remove keyframe frames of the active engine. */
 fun EditCommand.changesKeyframeFrames(): Boolean = when (this) {
     is EditCommand.AddKeyframe, is EditCommand.MoveKeyframe, is EditCommand.DeleteKeyframe,
-    is EditCommand.ApplySuggestedKeyframes -> true
+    is EditCommand.ApplySuggestedKeyframes, is EditCommand.CopySettings -> true
     else -> false
 }
 
@@ -301,6 +321,7 @@ fun trackReviews(before: Project, after: Project, command: EditCommand): Project
         is EditCommand.ChangeKeyframe -> setOf(command.frame)
         is EditCommand.AddKeyframe -> setOf(command.frame)
         is EditCommand.ApplySuggestedKeyframes -> command.frames.toSet()
+        is EditCommand.CopySettings -> setOf(command.to)
         else -> emptySet()
     }
     val next = (moved - edited).filter { it in new }.toSet()
