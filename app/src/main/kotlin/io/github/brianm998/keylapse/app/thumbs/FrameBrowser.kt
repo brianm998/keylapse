@@ -121,17 +121,31 @@ internal class FrameBrowser(
     }
 }
 
+/** An open sequence compared by what the views are built from, not by its settings: a slider step is equal to the step before. */
+internal class SequenceShape(val sequence: OpenSequence) {
+    private val key = sequence.project.let { listOf(sequence.file, sequence.frameCount, it.sourceFolder, it.frames, it.preview) }
+    override fun equals(other: Any?) = other is SequenceShape && other.key == key
+    override fun hashCode() = key.hashCode()
+}
+
+/** The open sequence, replaced only when its file, frames or preview size change. Read the settings from [AppState.sequence]. */
+@Composable
+internal fun rememberShape(app: AppState): State<SequenceShape?> =
+    app.sequence.collectAsState().let { open -> remember(app) { derivedStateOf(structuralEqualityPolicy()) { open.value?.let(::SequenceShape) } } }
+
 /** The frames shown by the current filter. The same list drives the filmstrip, the grid and the curves. */
 @Composable
 internal fun rememberShown(app: AppState): State<ShownFrames> {
-    val sequence = app.sequence.collectAsState().value
-    val filter = app.frameFilter.collectAsState().value
-    val keys = sequence?.project?.keyframes
-    val count = sequence?.frameCount ?: 0
-    val sorted = remember(keys) { keys?.let { keyframeFrames(it) }.orEmpty() }
-    return rememberUpdatedState(remember(sorted, filter, count) {
-        if (filter == FrameFilter.ALL) ShownFrames.all(count) else ShownFrames.of(sorted, count)
-    })
+    val filter = app.frameFilter.collectAsState()
+    val open = app.sequence.collectAsState()
+    // Keyframe frames and the count change rarely; a slider step leaves them equal and so does not invalidate readers.
+    val sorted = remember(app) { derivedStateOf { open.value?.project?.keyframes?.let { keyframeFrames(it) }.orEmpty() } }
+    val count = remember(app) { derivedStateOf { open.value?.frameCount ?: 0 } }
+    return remember(app) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            if (filter.value == FrameFilter.ALL) ShownFrames.all(count.value) else ShownFrames.of(sorted.value, count.value)
+        }
+    }
 }
 
 @Composable
@@ -142,14 +156,13 @@ internal fun rememberBrowser(
     boosted: PreviewQueue? = null,
     onViewport: ((Int?, Set<Int>) -> Unit)? = null,
 ): FrameBrowser? {
-    val sequence = app.sequence.collectAsState().value ?: return null
+    val sequence = rememberShape(app).value?.sequence ?: return null
     if (sequence.frameCount == 0) return null
     val current = app.currentFrame.collectAsState()
     val selection = app.selection.collectAsState()
-    val keys = sequence.project.keyframes
-    val keyframes = rememberUpdatedState(remember(keys) { keyframeFrames(keys).toSet() })
-    val marks = sequence.project.unreviewed
-    val unreviewed = rememberUpdatedState(marks)
+    val open = app.sequence.collectAsState()
+    val keyframes = remember(app) { derivedStateOf { open.value?.project?.keyframes?.let { keyframeFrames(it).toSet() }.orEmpty() } }
+    val unreviewed = remember(app) { derivedStateOf { open.value?.project?.unreviewed.orEmpty() } }
     val shown = rememberShown(app)
     val boost = app.boost.collectAsState()
     val playback = app.playback.collectAsState()

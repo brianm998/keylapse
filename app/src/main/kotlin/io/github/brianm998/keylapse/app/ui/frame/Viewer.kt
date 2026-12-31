@@ -350,11 +350,25 @@ internal const val NO_BOOST_LABEL = "No Boost for this engine"
 /** How many frames after the current one are read ahead for an engine that is not shown. */
 private const val PREREAD_AHEAD = 2
 
+/** What a viewer depends on; equal for projects that differ only in their settings. */
+private class ViewerShape(val file: Any?, val frameCount: Int, val project: io.github.brianm998.keylapse.project.Project) {
+    private val key = listOf(file, frameCount, project.sourceFolder, project.frames, project.preview, project.engine,
+        project.setUpEngines, project.edge)
+    override fun equals(other: Any?) = other is ViewerShape && other.key == key
+    override fun hashCode() = key.hashCode()
+}
+
 @Composable
 internal fun rememberViewer(session: Session, mode: ViewMode, previews: SequencePreviews?): Viewer? {
     val app = session.app
-    val sequence by app.sequence.collectAsState()
-    val seq = sequence ?: return null
+    // Only what the viewer is built from is read here, so a slider step (a new project with other settings) does not recompose.
+    val open = app.sequence.collectAsState()
+    val shape by remember(app) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            open.value?.let { ViewerShape(it.file, it.frameCount, it.project) }
+        }
+    }
+    val seq = shape ?: return null
     val p = seq.project
     if (p.frames.isEmpty()) return null
     // Not keyed on the engine: switching engines keeps the viewer, with its frame, zoom, reference and player.
