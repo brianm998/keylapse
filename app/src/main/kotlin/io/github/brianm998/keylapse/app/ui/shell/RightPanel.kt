@@ -21,7 +21,8 @@ import io.github.brianm998.keylapse.app.ui.frame.Viewer
 internal class RightPanelContext(
     val session: Session,
     val controls: List<ControlSpec>,
-    val preview: ImageBitmap?,
+    /** The picture of the current frame; read where it is drawn, so its changes reach only that part. */
+    val preview: (() -> ImageBitmap?)?,
     /** Shows the live picture while a slider is dragged. */
     val viewer: Viewer? = null,
     /** Which value the pointer is over, for the Up and Down keys. */
@@ -31,7 +32,7 @@ internal class RightPanelContext(
 @Composable
 internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) -> Unit, context: RightPanelContext? = null) {
     Panel(width) {
-        Section(Group.Histogram, layout, update) { Histogram(context?.preview) }
+        Section(Group.Histogram, layout, update) { Histogram(context?.preview?.invoke()) }
         if (context != null) {
             val sequence by context.session.app.sequence.collectAsState()
             val frame by context.session.app.currentFrame.collectAsState()

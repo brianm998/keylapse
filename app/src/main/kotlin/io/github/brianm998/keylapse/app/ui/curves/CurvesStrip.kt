@@ -86,9 +86,11 @@ internal fun CurvesStrip(
     val options = app.deflicker.controls.collectAsState().value.options
     val luminance = rememberLuminance(if (project.analysis == null) queue else null, options.reference,
         maxOf(project.preview.width, project.preview.height))
-    val series = remember(project, controls, metadata, luminance, count, options.window) {
+    // The curves are made once on the UI thread, then again off it for each new project, so a slider step never waits for them.
+    // A step that arrives before the earlier one is done cancels it; the last project always gets its curves.
+    fun makeSeries(project: io.github.brianm998.keylapse.project.Project): List<Series> {
         val keyed = controls.filter { project.keyframes.byControl[it.cliName]?.frames?.isNotEmpty() == true }
-        curveSeries(
+        return curveSeries(
             count,
             project.frames.map { metadata[it.name] },
             luminance.filterValues { it.isFinite() },
@@ -97,6 +99,12 @@ internal fun CurvesStrip(
             keyed.associate { c -> c.cliName to project.keyframes.byControl.getValue(c.cliName).frames.map { it.frame }.toSet() },
             project.analysis, options.window,
         )
+    }
+    var series by remember { mutableStateOf(makeSeries(project)) }
+    val initial = remember { booleanArrayOf(true) }
+    LaunchedEffect(project, controls, metadata, luminance, count, options.window) {
+        if (initial[0]) { initial[0] = false; return@LaunchedEffect }
+        series = withContext(Dispatchers.Default) { makeSeries(project) }
     }
     val skipped = remember(project.analysis, luminance) {
         project.analysis?.skipped ?: luminance.filterValues { it.isNaN() }.keys

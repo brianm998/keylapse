@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import io.github.brianm998.keylapse.app.ui.right.HoveredValue
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
+import io.github.brianm998.keylapse.app.thumbs.rememberShape
 import io.github.brianm998.keylapse.app.thumbs.rememberPreviews
 import io.github.brianm998.keylapse.app.ui.strip.ThumbnailStrip
 import androidx.compose.foundation.background
@@ -100,7 +101,8 @@ fun Workspace(
     app: AppState? = shell?.session?.app,
 ) {
     KeylapseTheme {
-        val sequence = app?.sequence?.collectAsState()?.value
+        // Only what the views are built from: a slider step publishes a new project but leaves this equal, so nothing here recomposes.
+        val sequence = app?.let { rememberShape(it).value?.sequence }
         val metadata = shell?.session?.details?.collectAsState()?.value?.infos.orEmpty()
         val previews = shell?.session?.let { rememberPreviews(it, sequence) }
         val queues = previews?.active?.collectAsState()?.value
@@ -148,8 +150,8 @@ fun Workspace(
                     }
                     if (right > 0) {
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
-                        val current = shell?.session?.app?.currentFrame?.collectAsState()?.value ?: 1
-                        val preview = viewer?.picture(current)?.bitmap
+                        // The histogram reads the photo itself, so the photo's change reaches the panel and not this function.
+                        val preview = { viewer?.picture(shell?.session?.app?.currentFrame?.value ?: 1)?.bitmap }
                         RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer, hover) })
                     }
                 }

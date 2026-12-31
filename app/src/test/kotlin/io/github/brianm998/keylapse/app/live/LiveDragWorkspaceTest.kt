@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -166,6 +169,46 @@ class LiveDragWorkspaceTest {
             Files.writeString(dir.resolve("live-drag-latency.txt"), report)
         } finally {
             gates.values.forEach { it.complete(Unit) }
+            scene.close()
+        }
+        Unit
+    }
+
+    @Test
+    fun sliderStepsDoNotRecomposeTheFilmstripOrTheWorkspaceRoot() = runBlocking {
+        rig.photos(*(1..3).map { "f$it.ARW" }.toTypedArray())
+        rig.session.importFolder(rig.source).join()
+        val opened = assertNotNull(rig.app.sequence.value)
+        rig.app.open(opened.file, opened.project.copy(preview = PreviewSettings(320, 240)))
+        val controls = rig.engines.controls()
+        val exposure = controls.single { it.key == FakeEngine.EXPOSURE_KEY }
+        var roots = 0
+        var browser: io.github.brianm998.keylapse.app.thumbs.FrameBrowser? = null
+        var shown: Int? = null
+        val scene = ImageComposeScene(400, 300, Density(1f)) {
+            KeylapseTheme {
+                // What Workspace reads of the sequence: this scope must not be invalidated by a slider step.
+                val b = io.github.brianm998.keylapse.app.thumbs.rememberBrowser(rig.app)
+                val v = io.github.brianm998.keylapse.app.thumbs.rememberShape(rig.app).value
+                SideEffect { roots++; browser = b }
+                shown = v?.sequence?.frameCount
+                Box(Modifier.fillMaxSize().then(if (b == null) Modifier else Modifier.focusRequester(b.focus).focusable()))
+            }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            val before = roots
+            assertEquals(3, shown)
+            for (i in 1..20) {
+                val model = io.github.brianm998.keylapse.app.ui.right.ControlsModel(rig.app.sequence.value!!.project, controls, 1)
+                rig.app.execute(model.setValue(exposure, exposure.min + (exposure.max - exposure.min) * i / 40.0))
+                repeat(2) { scene.render().close() }
+            }
+            assertEquals(before, roots, "a slider step does not recompose the filmstrip's owner")
+            // After the drag the final value is in the project every view reads.
+            val model = io.github.brianm998.keylapse.app.ui.right.ControlsModel(rig.app.sequence.value!!.project, controls, 1)
+            assertEquals(model.snap(exposure, exposure.min + (exposure.max - exposure.min) / 2), model.state(exposure).value, 1e-6)
+        } finally {
             scene.close()
         }
         Unit
