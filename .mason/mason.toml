@@ -56,7 +56,7 @@ level = "unit"
 
 # The native tools and the app image on a Mac (scripts/native-bundle.sh): the steps of the `native`
 # job of .github/workflows/ci.yml, whose macOS leg now runs only by hand. Needs a JDK 21 for Apple
-# silicon that is not Homebrew's. The native tools are built from pinned sources on every run.
+# silicon that is not Homebrew's. The native tools are built from pinned sources only when those, their build scripts or the compiler change; otherwise copied from KEYLAPSE_NATIVE_CACHE.
 [suite.native-bundle]
 remote = false
 timeout = "45m"
