@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Slider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +51,7 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
             Spacer(Modifier.width(4.dp))
             SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault, click = actions.reset)
         }
-        Slider(
+        KeylapseSlider(
             value = state.value.toFloat().coerceIn(spec.min.toFloat(), spec.max.toFloat()),
             onValueChange = {
                 if (!dragging) { dragging = true; actions.begin() }

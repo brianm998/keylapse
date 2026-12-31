@@ -286,6 +286,18 @@ class AppState(
 
     fun jumpToNextKeyframe(): Boolean = lock.locked { nextKeyframe()?.also { setCurrentFrame(it) } != null }
 
+    /**
+     * Copies the current frame's slider values onto the next keyframe and jumps there. False when there is no
+     * open sequence or later keyframe, or the edit was rejected.
+     */
+    fun copySettingsToNextKeyframe(): Boolean = lock.locked {
+        if (_sequence.value == null) return@locked false
+        val target = nextKeyframe() ?: return@locked false
+        if (execute(EditCommand.CopySettings(_currentFrame.value, target)) is EditResult.Rejected) return@locked false
+        setCurrentFrame(target)
+        true
+    }
+
     fun setSelection(frames: Set<Int>) = lock.locked {
         val max = _sequence.value?.frameCount ?: 0
         val shown = shownFrames()
