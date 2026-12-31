@@ -22,6 +22,14 @@
 #                                            and jpeg with RawTherapee and with DNG Converter alone, one video each. Photoshop is
 #                                            never opened unless --photoshop is also given (it then appears on screen). Writes
 #                                            docs/results/photo-formats.md and leaves docs/results/milestone-2.md alone
+#   ./scripts/real-checks.sh --engines [--photoshop]
+#                                            only the several-engines check on a copy of 30 photos: RawTherapee, then Adobe
+#                                            through DNG Converter's 8-bit route (Re-create, one changed value, both engines'
+#                                            previews, one export of both with Cancel after the first chunk and Continue, the
+#                                            videos against the previews). No window opens. Photoshop is never started unless
+#                                            --photoshop is also given (it then appears on screen, for the owner only). Writes
+#                                            docs/results/multiple-engines.md; with --photoshop it writes
+#                                            app/build/engines/multiple-engines-photoshop.md instead, to be read first
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -31,18 +39,19 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
         --sliders) sliders=1 ;;
         --formats) formats=1 ;;
+        --engines) engines=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
         --photoshop) photoshop=1 ;;
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,27p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,36p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -73,6 +82,25 @@ if [ "$sliders" = 1 ]; then
     ./gradlew :cli:slidersReal
     echo "Table written to cli/build/sliders/sliders.md. Paste it into docs/results/controls.md."
     exit 0
+fi
+
+if [ "$engines" = 1 ]; then
+    unset KEYLAPSE_ENGINES_PHOTOSHOP
+    result=docs/results/multiple-engines.md
+    if [ "$photoshop" = 1 ]; then
+        export KEYLAPSE_ENGINES_PHOTOSHOP=1
+        result=app/build/engines/multiple-engines-photoshop.md
+        echo "Photoshop will open on this Mac's screen for several minutes. Do not quit it."
+    fi
+    rm -f app/build/engines/multiple-engines.md
+    status=0
+    ./gradlew :app:enginesReal || status=$?
+    if [ -f app/build/engines/multiple-engines.md ]; then
+        mkdir -p "$(dirname "$result")"
+        cp app/build/engines/multiple-engines.md "$result"
+        echo "Report written to $result. Read it for personal paths before committing."
+    fi
+    exit "$status"
 fi
 
 if [ "$formats" = 1 ]; then
