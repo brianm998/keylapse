@@ -29,7 +29,7 @@ The version is 1.0.0 in `app/build.gradle.kts` (installers) and in the command-l
 ### Changed
 
 - The Keyframes tab is gone from the top bar (Command/Ctrl+4 is unassigned). Choose **Keyframes** in the playback bar selector and open **Grid** instead: it fits the keyframed frames and shows their temperature and tint. A saved window layout that had Keyframes open now opens in Grid.
-- Dragging exposure, temperature or tint in Boost mode now shows an estimate made from the normal picture (gains first, then an approximate vibrance and saturation boost) instead of gains on the already clipped boosted picture. Its numbers are starting guesses, [UNTESTED] against real renders.
+- Dragging a slider in Boost mode now shows real boosted renders instead of an estimate.
 
 - On macOS, choosing a photo folder opens the system's own panel instead of Swing's file chooser; Linux and Windows keep the Swing dialog. The panel cannot take a button label or message from AWT. [TESTED] on screen by hand (2026-12-29, macOS 27.2, OpenJDK 21.0.13.1, arm64), with `make run` and with the app from the `.dmg`: the panels for opening a photo folder, choosing the export folder and picking a raw in the first-run guide each accepted a choice, and Cancel changed nothing. The export panel opened at the folder shown in the form, and unsupported files were greyed out in the raw panel. A photo folder on an external drive and a folder made with New Folder in the export panel were accepted. The panels were light against the dark interface, the title was shown, and the purpose of each was clear.
 

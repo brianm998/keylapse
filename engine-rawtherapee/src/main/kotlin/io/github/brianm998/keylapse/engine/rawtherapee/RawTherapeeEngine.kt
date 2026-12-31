@@ -47,8 +47,6 @@ class RawTherapeeEngine internal constructor(
         mapOf("Compensation" to 0.0, "Temperature" to 5500.0, "Green" to 1.0),
         exposureGain = 1.0,
         tintGain = { rendered, current -> current / rendered },
-        // [DESIGN] a starting guess, not yet fitted to RawTherapee renders; see docs/results/controls.md.
-        boost = BoostModel(saturation = 1.0, vibrance = 0.5),
     )
 
     override fun candidateControls(version: String) = RawTherapeeControls.entries.forVersion(version, includeUntested = true)
