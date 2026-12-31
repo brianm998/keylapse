@@ -219,7 +219,7 @@ class RightPanelTest {
             assertEquals(spec.max, ControlsModel.valueAt(spec, 1.0))
             assertEquals(0.0, ControlsModel.positionOf(spec, spec.min))
             assertEquals(1.0, ControlsModel.positionOf(spec, spec.max))
-            var last = -1.0
+            var last = Double.NEGATIVE_INFINITY
             for (i in 0..1000) {
                 val v = ControlsModel.valueAt(spec, i / 1000.0)
                 assertTrue(v >= last, "${spec.key} not monotonic at $i")
