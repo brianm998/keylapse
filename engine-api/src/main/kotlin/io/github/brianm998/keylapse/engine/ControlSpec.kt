@@ -8,6 +8,16 @@ enum class SharedControl { EXPOSURE, TEMPERATURE, TINT }
 /** The colours a slider track is drawn in. The names say colours, never which control uses them. */
 enum class TrackColour { NEUTRAL, BLUE_YELLOW, GREEN_MAGENTA, MAGENTA_GREEN, GREY_MULTICOLOUR }
 
+/** How a slider track maps values to positions. Only where the thumb sits; never the stored value or the interpolation. */
+enum class SliderScale {
+    /** Even steps of the value. */
+    LINEAR,
+    /** Even steps of 1,000,000 / value, with higher values to the right. For colour temperature in kelvin. */
+    MIRED,
+    /** Even steps of the logarithm of the value. */
+    LOGARITHMIC,
+}
+
 /** One slider an engine offers for a given engine version. */
 data class ControlSpec(
     /** Engine-native key, e.g. "Exposure2012". */
@@ -26,12 +36,15 @@ data class ControlSpec(
     val group: String? = null,
     /** The colours of the slider track, from the low end to the high end. */
     val trackColour: TrackColour = TrackColour.NEUTRAL,
+    /** How the track spaces values. */
+    val scale: SliderScale = SliderScale.LINEAR,
 ) {
     init {
         require(key.isNotBlank()) { "control key must not be blank" }
         require(min < max) { "control '$key' needs min < max" }
         require(default in min..max) { "control '$key' default $default is outside $min..$max" }
         require(step > 0.0) { "control '$key' needs a positive step" }
+        require(scale == SliderScale.LINEAR || min > 0.0) { "control '$key' needs min > 0 for a $scale scale" }
     }
 }
 

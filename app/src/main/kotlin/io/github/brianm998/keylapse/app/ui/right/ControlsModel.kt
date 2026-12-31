@@ -8,8 +8,11 @@ import io.github.brianm998.keylapse.core.SettingsLayers
 import io.github.brianm998.keylapse.core.resolveFrame
 import io.github.brianm998.keylapse.core.valueAt
 import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.SliderScale
 import io.github.brianm998.keylapse.project.Project
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.roundToLong
 
 /** Name of the group for controls whose spec names none. */
@@ -120,6 +123,34 @@ class ControlsModel(
     private fun ControlSpec.kind() = if (interpolation == io.github.brianm998.keylapse.core.InterpolationKind.MIRED) Kind.POSITIVE else Kind.ANY
 
     companion object {
+        private fun warp(spec: ControlSpec, v: Double): Double = when (spec.scale) {
+            SliderScale.LINEAR -> v
+            SliderScale.MIRED -> -1_000_000.0 / v
+            SliderScale.LOGARITHMIC -> ln(v)
+        }
+
+        /** The slider position (0 to 1) of [value]; the minimum is 0 and the maximum is 1. Never decreases as [value] rises. */
+        fun positionOf(spec: ControlSpec, value: Double): Double {
+            if (value <= spec.min) return 0.0
+            if (value >= spec.max) return 1.0
+            val lo = warp(spec, spec.min)
+            return ((warp(spec, value) - lo) / (warp(spec, spec.max) - lo)).coerceIn(0.0, 1.0)
+        }
+
+        /** The value at slider [position] (0 to 1), not yet snapped to the step; 0 gives exactly the minimum, 1 the maximum. */
+        fun valueAt(spec: ControlSpec, position: Double): Double {
+            if (!(position > 0.0)) return spec.min
+            if (position >= 1.0) return spec.max
+            val lo = warp(spec, spec.min)
+            val w = lo + position * (warp(spec, spec.max) - lo)
+            val v = when (spec.scale) {
+                SliderScale.LINEAR -> w
+                SliderScale.MIRED -> -1_000_000.0 / w
+                SliderScale.LOGARITHMIC -> exp(w)
+            }
+            return v.coerceIn(spec.min, spec.max)
+        }
+
         /**
          * The value after [steps] steps of the control from [shown] (negative steps go down), kept inside the range and
          * free of floating-point noise; null when it equals [shown], so nothing is written at a limit. [shown] is not

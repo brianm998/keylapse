@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.engine.ControlEntry
 import io.github.brianm998.keylapse.engine.ControlProof
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.engine.SliderScale
 import io.github.brianm998.keylapse.engine.TrackColour
 import io.github.brianm998.keylapse.engine.VersionRange
 
@@ -22,8 +23,8 @@ internal object RawTherapeeControls {
 
     val shared = listOf(
         ControlEntry(ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR, trackColour = TrackColour.MAGENTA_GREEN), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW, scale = SliderScale.MIRED), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR, trackColour = TrackColour.MAGENTA_GREEN, scale = SliderScale.LOGARITHMIC), proof = ControlProof.PASSED),
     )
 
     /** Spec key (unique, "Section/Field") to its PP3 place. */
