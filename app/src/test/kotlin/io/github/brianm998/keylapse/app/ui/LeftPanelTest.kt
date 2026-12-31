@@ -67,6 +67,7 @@ class LeftPanelTest {
         assertEquals(listOf(true, false), m.keyframes.map { it.isCurrent })
         assertEquals(listOf("Open", "Add exposure keyframe at frame 2", "Add exposure keyframe at frame 4"), m.history.map { it.label })
         assertTrue(m.history.last().isCurrent)
+        assertEquals(listOf("File", "Captured", "ISO", "Shutter", "Aperture"), m.metadata.map { it.first })
         val meta = m.metadata.toMap()
         assertEquals("b.ARW", meta["File"])
         assertEquals("1/100 s", meta["Shutter"])

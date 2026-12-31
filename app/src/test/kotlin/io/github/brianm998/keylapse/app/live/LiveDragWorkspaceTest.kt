@@ -124,25 +124,22 @@ class LiveDragWorkspaceTest {
             assertEquals("approximate", shown?.mark, "approximation before the engine returns")
             assertEquals(LiveMark.APPROXIMATE, v.live!!.frame.value.mark)
             assertNotEquals(calm.pixels.toList(), LiveImages.read(shown!!.bitmap!!.asSkiaBitmap(), calm.width, calm.height).pixels.toList())
-            // The queue works on other threads: wait until the engine has been asked for the new settings.
-            pump(scene) { gates.containsKey(first) && v.statuses[1] == PreviewStatus.Rendering }
-            // Nothing was cached or finalised for the approximation, and the real render is still held.
+            // The drag pauses the queues: no real render is asked for during it, and nothing is cached for the approximation.
+            repeat(10) { pump(scene) { true }; delay(10) }
+            assertTrue(gates.isEmpty(), "no real render is asked for during the drag")
             assertEquals(cacheBefore, jpegs())
-            assertNull(file(v, 1), "the real render for the new settings is still held")
+            assertNotNull(file(v, 1), "the picture the drag began with is still the queue's")
             move(830f)
             val second = value
             assertNotEquals(first[FakeEngine.EXPOSURE_KEY], second[FakeEngine.EXPOSURE_KEY])
             assertEquals("approximate", shown?.mark)
-            // Wait until the queue has the newer edit: rendering it, or waiting for the slot the older render holds.
-            pump(scene) { gates.containsKey(second) || v.statuses[1] == PreviewStatus.Waiting }
-            // The older render comes back after the newer edit and must not replace anything.
-            gates.getValue(first).complete(Unit)
-            pump(scene) { v.statuses[1] != PreviewStatus.Rendering || gates.containsKey(second) }
             repeat(10) { pump(scene) { true }; delay(10) }
-            assertEquals("approximate", shown?.mark)
-            assertNull(file(v, 1), "the older render must not be published for the newer settings")
+            assertTrue(gates.isEmpty(), "still no real render during the drag")
+            assertEquals(calmFile, file(v, 1), "nothing was published for the drag's settings")
             scene.sendPointerEvent(PointerEventType.Release, Offset(830f, slider.y))
-            pump(scene) { true }
+            // Only the final settings reach the engine, once release has handed them over.
+            pump(scene) { gates.containsKey(second) }
+            assertFalse(gates.containsKey(first), "the intermediate value is never rendered")
             assertEquals("approximate", shown?.mark, "the approximation stays until the real render is ready")
             // The matching real render clears the mark and the real picture is shown.
             gates.getOrPut(second) { CompletableDeferred() }.complete(Unit)
