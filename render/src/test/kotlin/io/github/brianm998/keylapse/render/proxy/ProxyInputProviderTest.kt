@@ -43,6 +43,12 @@ class ProxyInputProviderTest {
         assertEquals(PreviewInput.Full, provider { it == 8 }.inputFor(job, PreviewDetail.QUARTER))
     }
 
+    @Test fun `a provider that allows everything gives the 4x proxy for quarter detail, never the 8x one`() {
+        put(4)
+        put(8)
+        assertEquals(PreviewInput.Proxy(4), provider { true }.inputFor(job, PreviewDetail.QUARTER))
+    }
+
     @Test fun `opening holds the file until it is closed`() {
         put(4)
         val p = provider { true }
