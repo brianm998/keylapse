@@ -58,11 +58,12 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                             app.execute(model.setValue(spec, it))
                             app.sequence.value?.let { s -> context.viewer?.dragTo(s.project) }
                         },
-                        begin = { app.beginGesture(); context.viewer?.beginDrag() },
+                        begin = { app.beginGesture(); context.viewer?.beginDrag(spec) },
                         end = { app.endGesture(); context.viewer?.endDrag() },
                         reset = { app.execute(model.reset(spec)) },
                         toggleKeyframe = { app.execute(model.toggleKeyframe(spec)) },
                         goTo = app::setCurrentFrame,
+                        point = { context.viewer?.point(spec) },
                     )
                 }
                 Spacer(Modifier.height(6.dp))

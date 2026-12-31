@@ -50,6 +50,12 @@ internal class LivePreview(
     private var pending: Job? = null
 
     /**
+     * A picture blended from a prepared ladder (decision 4637) for the given settings, or null when they are not
+     * covered. Tried before the estimate; its picture is marked approximate, never waiting, and needs no real picture.
+     */
+    var ladder: ((Map<String, SettingValue>) -> Argb?)? = null
+
+    /**
      * True once a real picture of this drag (rendered from the frame's proxy, see [DragRenders]) has arrived through
      * [setRendered]. From then on the shown picture is always marked approximate, never waiting, and it is built
      * from the newest such picture.
@@ -82,6 +88,7 @@ internal class LivePreview(
     fun drag(settings: Map<String, SettingValue>) {
         cancelPending()
         current = settings
+        ladder?.invoke(settings)?.let { state.value = LiveFrame(it, LiveMark.APPROXIMATE); return }
         val base = real ?: return
         if (proxyOnly) {
             if (rendered) state.value = LiveFrame(base, LiveMark.APPROXIMATE)

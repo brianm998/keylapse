@@ -40,6 +40,11 @@
 #                                            engine (RawTherapee, Adobe through DNG Converter). Step times, first real picture, release
 #                                            to final preview, what each picture was made from, and its error against a real render.
 #                                            Fails if proxies are not used. No Photoshop, no window. Writes docs/results/slider-drag.md
+#   ./scripts/real-checks.sh --ladder        only the slider-ladder check (task 4834): three frames of the test sequence spread over its
+#                                            brightness copied, their proxies built, the ladders of Exposure, Temperature and Tint made with
+#                                            each engine, and the picture blended halfway between two rungs compared with a real render of
+#                                            the same 4x proxy. Fails above 2 of 255 mean error. No Photoshop, no window. Writes
+#                                            docs/results/slider-ladder.md
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -49,7 +54,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
@@ -58,12 +63,13 @@ while [ $# -gt 0 ]; do
         --engines) engines=1 ;;
         --gain-fit) gainfit=1 ;;
         --drag) drag=1 ;;
+        --ladder) ladder=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
         --photoshop) photoshop=1 ;;
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,47p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,49p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -110,6 +116,18 @@ if [ "$drag" = 1 ]; then
         mkdir -p docs/results
         cp app/build/drag/slider-drag.md docs/results/slider-drag.md
         echo "Report written to docs/results/slider-drag.md. Read it for personal paths before committing."
+    fi
+    exit "$status"
+fi
+
+if [ "$ladder" = 1 ]; then
+    rm -f app/build/ladder/slider-ladder.md
+    status=0
+    ./gradlew :app:ladderReal || status=$?
+    if [ -f app/build/ladder/slider-ladder.md ]; then
+        mkdir -p docs/results
+        cp app/build/ladder/slider-ladder.md docs/results/slider-ladder.md
+        echo "Report written to docs/results/slider-ladder.md. Read it for personal paths before committing."
     fi
     exit "$status"
 fi

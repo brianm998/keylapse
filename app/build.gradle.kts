@@ -154,7 +154,7 @@ tasks.withType<Test>().configureEach {
 
 // The real-engine check of several engines per sequence (task 4685) runs only through scripts/real-checks.sh --engines.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("engines-real", "drag-real") }
+    useJUnitPlatform { excludeTags("engines-real", "drag-real", "ladder-real") }
 }
 
 // Deliberately outside check: RawTherapee and DNG Converter (Photoshop only with KEYLAPSE_ENGINES_PHOTOSHOP=1, which opens it on
@@ -182,6 +182,20 @@ tasks.register<Test>("dragReal") {
     maxHeapSize = "3g"
     systemProperty("java.awt.headless", "true")
     systemProperty("keylapse.real.drag", layout.buildDirectory.dir("drag").get().asFile.resolve("slider-drag.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: slider ladders with RawTherapee and DNG Converter on a copy of a few photos of
+// KEYLAPSE_TEST_SEQUENCE (task 4834). The report goes to app/build/ladder/slider-ladder.md. No Photoshop, no window.
+tasks.register<Test>("ladderReal") {
+    val testTask = tasks.named<Test>("test").get()
+    testClassesDirs = testTask.testClassesDirs
+    classpath = testTask.classpath
+    useJUnitPlatform { includeTags("ladder-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "3g"
+    systemProperty("java.awt.headless", "true")
+    systemProperty("keylapse.real.ladder", layout.buildDirectory.dir("ladder").get().asFile.resolve("slider-ladder.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
