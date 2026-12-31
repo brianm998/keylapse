@@ -1,5 +1,6 @@
 """Release-only native build. Requires Python 3.12+ (tarfile data filter)."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -183,6 +184,92 @@ def documents(root, sources, assets, jdk):
     shutil.copyfile(assets / "SOURCES.txt", root / "SOURCES.txt")
 
 
+MANIFEST_NAME = "SHA256SUMS.json"
+
+
+def compiler_version():
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if compiler is None:
+        return "no compiler"
+    try:
+        out = subprocess.run([compiler, "--version"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "unknown compiler"
+    return out.splitlines()[0] if out else "unknown compiler"
+
+
+def cache_key(target):
+    """Names the built tools: the target, the pins of its sources, the build scripts and the compiler."""
+    parts = [target, compiler_version()]
+    for name in MANIFEST["targets"][target]:
+        pin = MANIFEST["sources"][name]
+        parts.append(f"{name} {pin['version']} {pin['sha256']}")
+    for file in ("ffmpeg.sh", "exiftool.cpp"):
+        parts.append(f"{file} {digest(HERE / file)}")
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
+
+
+def cache_root():
+    return Path(os.environ.get("KEYLAPSE_NATIVE_CACHE") or Path.home() / ".cache/keylapse/native-tools")
+
+
+def fingerprint(root):
+    """Maps every file under root to its SHA-256, and every link to its target."""
+    sums = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            sums[name] = "link:" + os.readlink(path)
+        elif path.is_file():
+            sums[name] = digest(path)
+    return sums
+
+
+def cache_fetch(key, tools):
+    """Copies the cached tools into tools and returns True. A damaged entry is deleted and gives False."""
+    entry = cache_root() / key
+    try:
+        if not entry.is_dir():
+            return False
+        recorded = json.loads((entry / MANIFEST_NAME).read_text())
+        built = entry / "tools"
+        if fingerprint(built) != recorded:
+            raise ValueError("checksum mismatch")
+    except (OSError, ValueError) as error:
+        print(f"native tools: cache entry {key} is unusable ({error}); deleting it", flush=True)
+        shutil.rmtree(entry, ignore_errors=True)
+        return False
+    shutil.copytree(built, tools, symlinks=True, dirs_exist_ok=True)
+    return True
+
+
+def cache_store(key, tools):
+    """Writes the built tools under a temporary name, then renames. Any failure only skips the cache."""
+    base = cache_root()
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(dir=base, prefix=".partial-"))
+    except OSError as error:
+        print(f"native tools: not cached ({error})", flush=True)
+        return
+    try:
+        shutil.copytree(tools, temporary / "tools", symlinks=True)
+        (temporary / MANIFEST_NAME).write_text(json.dumps(fingerprint(temporary / "tools")))
+        temporary.rename(base / key)
+    except OSError as error:
+        print(f"native tools: not cached ({error})", flush=True)
+    finally:
+        if temporary.exists():
+            make_writable(temporary)
+            shutil.rmtree(temporary, ignore_errors=True)
+
+
+def build_tools(bash, work, sources, tools, target):
+    subprocess.run([bash, (HERE / "ffmpeg.sh").as_posix(), sources["x265"].as_posix(),
+                    sources["ffmpeg"].as_posix(), tools.as_posix(), target], cwd=work, check=True)
+    build_exif(sources, tools, target)
+
+
 def main(jdk, offline):
     target = host()
     bash = use_host_tools(target)
@@ -203,9 +290,16 @@ def main(jdk, offline):
             archive = acquire(MANIFEST["sources"][name], cache, offline)
             sources[name] = unpack(archive, work / name)
             shutil.copyfile(archive, assets / archive.name)
-        subprocess.run([bash, (HERE / "ffmpeg.sh").as_posix(), sources["x265"].as_posix(),
-                        sources["ffmpeg"].as_posix(), tools.as_posix(), target], cwd=work, check=True)
-        build_exif(sources, tools, target)
+        # A release build never reads the cache.
+        use_cache = "KEYLAPSE_JDK_SOURCE" not in os.environ
+        key = cache_key(target) if use_cache else None
+        if use_cache and cache_fetch(key, tools):
+            print("native tools: cached", flush=True)
+        else:
+            build_tools(bash, work, sources, tools, target)
+            if use_cache:
+                cache_store(key, tools)
+            print("native tools: built", flush=True)
         documents(root, sources, assets, jdk)
         make_writable(root)
         from smoke import verify

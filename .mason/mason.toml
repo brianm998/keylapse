@@ -59,7 +59,7 @@ level = "unit"
 # job of .github/workflows/ci.yml, whose macOS leg now runs only by hand. It runs in the landing
 # batch, not in the test step; a change to packaging/**, scripts/native-bundle.sh or a *.gradle.kts
 # file is checked first with `run_check` and `suite: "native-bundle"` (AGENTS.md). Needs a JDK 21 for Apple
-# silicon that is not Homebrew's. The native tools are built from pinned sources on every run.
+# silicon that is not Homebrew's. The native tools are built from pinned sources only when those, their build scripts or the compiler change; otherwise copied from KEYLAPSE_NATIVE_CACHE.
 [suite.native-bundle]
 remote = false
 timeout = "45m"

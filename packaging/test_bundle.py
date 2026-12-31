@@ -205,5 +205,98 @@ class BundleToolsTest(unittest.TestCase):
             self.assertFalse((root / "escape").exists())
 
 
+class NativeCacheTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cache = self.root / "cache"
+        env = patch.dict(bundle.os.environ, {"KEYLAPSE_NATIVE_CACHE": str(self.cache)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.builds = 0
+
+    def run_main(self, here=None, manifest=None):
+        def fake_build(bash, work, sources, tools, target):
+            self.builds += 1
+            (tools / "ffmpeg").write_text("ffmpeg " + str(self.builds))
+
+        def fake_unpack(archive, destination):
+            destination.mkdir(parents=True)
+            return destination
+
+        patches = [patch.object(bundle, "BUILD", self.root / "build"),
+                   patch.object(bundle, "host", return_value="linux-x64"),
+                   patch.object(bundle, "use_host_tools", return_value="bash"),
+                   patch.object(bundle, "acquire", lambda pin, cache, offline=False: self.root / "a.tar"),
+                   patch.object(bundle, "unpack", fake_unpack),
+                   patch.object(bundle, "build_tools", fake_build),
+                   patch.object(bundle, "documents"), patch.object(bundle, "make_writable"),
+                   patch.object(smoke, "verify"),
+                   patch.object(bundle, "compiler_version", return_value="cc 1")]
+        if here:
+            patches.append(patch.object(bundle, "HERE", here))
+        if manifest:
+            patches.append(patch.object(bundle, "MANIFEST", manifest))
+        (self.root / "a.tar").write_text("x")
+        for each in patches:
+            each.start()
+        try:
+            with patch("builtins.print") as printed:
+                bundle.main(self.root / "jdk", True)
+        finally:
+            for each in patches:
+                each.stop()
+        return [call.args[0] for call in printed.call_args_list if call.args]
+
+    def entry(self):
+        entry, = [path for path in self.cache.iterdir() if not path.name.startswith(".")]
+        return entry
+
+    def test_second_run_is_a_hit(self):
+        self.assertIn("native tools: built", self.run_main())
+        self.assertIn("native tools: cached", self.run_main())
+        self.assertEqual(self.builds, 1)
+        self.assertEqual((self.root / "build/native-tools/resources/linux-x64/tools/ffmpeg").read_text(), "ffmpeg 1")
+
+    def test_changed_script_misses(self):
+        here = self.root / "here"
+        here.mkdir()
+        for file in ("ffmpeg.sh", "exiftool.cpp"):
+            (here / file).write_text("one")
+        self.run_main(here)
+        (here / "ffmpeg.sh").write_text("two")
+        self.assertIn("native tools: built", self.run_main(here))
+        self.assertEqual(self.builds, 2)
+
+    def test_changed_pin_misses(self):
+        self.run_main()
+        changed = {**MANIFEST, "sources": {**MANIFEST["sources"], "x265": {
+            **MANIFEST["sources"]["x265"], "sha256": "0" * 64}}}
+        self.assertIn("native tools: built", self.run_main(manifest=changed))
+        self.assertEqual(self.builds, 2)
+
+    def test_damaged_entry_is_rebuilt(self):
+        self.run_main()
+        (self.entry() / "tools/ffmpeg").write_text("tampered")
+        self.assertIn("native tools: built", self.run_main())
+        self.assertEqual(self.builds, 2)
+        self.assertIn("native tools: cached", self.run_main())
+
+    def test_release_build_ignores_the_cache(self):
+        self.run_main()
+        with patch.dict(bundle.os.environ, {"KEYLAPSE_JDK_SOURCE": "x"}):
+            self.assertIn("native tools: built", self.run_main())
+        self.assertEqual(self.builds, 2)
+
+    def test_unusable_cache_folder_builds(self):
+        blocker = self.root / "file"
+        blocker.write_text("x")
+        with patch.dict(bundle.os.environ, {"KEYLAPSE_NATIVE_CACHE": str(blocker / "sub")}):
+            self.assertIn("native tools: built", self.run_main())
+            self.assertIn("native tools: built", self.run_main())
+        self.assertEqual(self.builds, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
