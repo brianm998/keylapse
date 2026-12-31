@@ -32,6 +32,7 @@ import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import io.github.brianm998.keylapse.render.preview.Reach
 import io.github.brianm998.keylapse.render.proxy.ProxyBuilder
+import io.github.brianm998.keylapse.render.proxy.ProxyInputProvider
 import io.github.brianm998.keylapse.render.proxy.ProxyPause
 import io.github.brianm998.keylapse.render.proxy.ProxyStore
 import io.github.brianm998.keylapse.verify.EngineChoice
@@ -136,7 +137,7 @@ internal class SequencePreviews(
      * nothing is waiting for the user, playing or exporting. Without it every preview is rendered from the full raw.
      */
     accuracyFor: ((idle: Flow<Boolean>) -> ProxyAccuracy?)? = null,
-    /** For tests: the proxies of an engine that has no accuracy gate; used by the drag renders only, whatever the gate says. */
+    /** The proxies of an engine with no accuracy gate (decision 4607); used by the drag renders only, whatever the gate says or whether it has a result. */
     private val dragProxies: ((EngineRef) -> PreviewInputProvider?)? = null,
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
@@ -210,7 +211,7 @@ internal class SequencePreviews(
      * jobs and hold every frame but the current one (the edits of the drag are not handed to them); no job is
      * recomputed, no frame is keyed again, and the other engines, the proxy builder and the accuracy check wait.
      * This holds whether or not the drag can render. When the frame can use a proxy for [project]'s settings, the
-     * dragged frame is also rendered from its 8x proxy through [DragSession.request], one render at a time
+     * dragged frame is also rendered from its 4x proxy through [DragSession.request], one render at a time
      * ([published] gets the pictures on [scope]); otherwise the session only pauses. Null only when the engine has no
      * queues yet. [DragSession.close] ends the pause once and hands the settings of the project over once.
      */
@@ -228,7 +229,7 @@ internal class SequencePreviews(
         }
         var renders: DragRenders? = null
         if (queue != null && provider != null) {
-            fun usesProxy(job: FrameJob) = provider.inputFor(job, PreviewDetail.EIGHTH) is PreviewInput.Proxy
+            fun usesProxy(job: FrameJob) = provider.inputFor(job, PreviewDetail.QUARTER) is PreviewInput.Proxy
             if (usesProxy(jobFor(project))) renders = DragRenders(scope, queue, frame, ::usesProxy, published = published)
         }
         // A new drag over an open one: the old one ends first, so every pause has exactly one end.
@@ -365,9 +366,9 @@ internal class SequencePreviews(
         val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
         val boosted = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
         val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
-        // Renders of the dragged frame: always the 8x proxy, never the original, one at a time.
-        val dragProvider = gate?.provider ?: dragProxies?.invoke(ref)
-        val drag = dragProvider?.let { PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = it, detail = PreviewDetail.EIGHTH, fallbackToOriginal = false) }
+        // Renders of the dragged frame: always the 4x proxy, never the original, one at a time; no accuracy gate (decision 4607).
+        val dragProvider = dragProxies?.invoke(ref)
+        val drag = dragProvider?.let { PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = it, detail = PreviewDetail.QUARTER, fallbackToOriginal = false) }
         val q = EngineQueues(
             ref, normal, before, boosted, boostedBefore, controls, engine.boostValues(ref.version),
             engine.approximatePreview(), drag, dragProvider, unavailable, child,
@@ -476,6 +477,7 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             playing = app.playback.map { it == PlaybackState.PLAYING },
             proxies = proxies,
             exporting = app.exporting,
+            dragProxies = if (proxyStore == null || wiring.proxyConverter == null) null else { _ -> ProxyInputProvider(proxyStore, wiring.proxyConverter.version) { _, _ -> true } },
             accuracyFor = if (proxies == null || proxyStore == null || wiring.proxyConverter == null) null else fun(idle: Flow<Boolean>): ProxyAccuracy? {
                 val machine = try {
                     VerificationStore(wiring.verificationFolder).machineId
