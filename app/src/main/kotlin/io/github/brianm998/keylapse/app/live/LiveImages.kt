@@ -29,12 +29,17 @@ internal object LiveImages {
         return Argb(width, height, pixels)
     }
 
-    fun bitmap(picture: Argb): ImageBitmap {
+    private fun skiaBitmap(picture: Argb): Bitmap {
         val bytes = ByteArray(picture.pixels.size * 4)
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(picture.pixels)
         val bitmap = Bitmap()
         check(bitmap.installPixels(info(picture.width, picture.height), bytes, picture.width * 4)) { "Cannot install pixels" }
         bitmap.setImmutable()
-        return bitmap.asComposeImageBitmap()
+        return bitmap
     }
+
+    fun bitmap(picture: Argb): ImageBitmap = skiaBitmap(picture).asComposeImageBitmap()
+
+    /** The picture as a Skia image, for shaders. Made once per [Argb] (see [Argb.skia]); Skia keeps its texture while it lives. */
+    fun skiaImage(picture: Argb): Image = skiaBitmap(picture).use { Image.makeFromBitmap(it) }
 }

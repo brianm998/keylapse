@@ -120,7 +120,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         // With Boost on nothing is estimated: the held boosted picture stays until a real boosted render
         // (a proxy picture of the drag, or the queue's) arrives.
         val boosting = boostActive && hasBoost
-        val preview = LivePreview(scope, if (boosting) null else approximation, render = { error("Real renders come from the preview queue") }, proxyOnly = boosting)
+        val preview = LivePreview(scope, if (boosting) null else approximation, render = { error("Real renders come from the preview queue") }, proxyOnly = boosting, shaded = ShaderSupport.available)
         val settings = PreviewJobs(project, controls).job(frame).settings
         val mine = ++generation
         live = preview
@@ -131,6 +131,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         latest = settings
         val file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
         startFile = file
+        // The picture on screen is a sharp stand-in for the proxy only when it is a full one (not a draft from a proxy).
+        preview.sharpAtStart = !boosting && file != null && ((statuses[frame] as? PreviewStatus.Ready)?.draft == false)
         startSettings = settings
         ladderControl = control
         ladderRange = null
@@ -188,8 +190,20 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
 
     private fun attach(held: Rungs, preview: LivePreview) {
         ladderShown = true
+        val values = held.pictures.map { it.first }
         preview.ladder = { settings ->
             (settings[held.control.key] as? SettingValue.Numeric)?.let { SliderLadder.pictureAt(held.control, held.pictures, it.value) }
+        }
+        preview.ladderRungs = { settings ->
+            (settings[held.control.key] as? SettingValue.Numeric)?.let { v ->
+                SliderLadder.bracket(held.control, values, v.value)?.let { b ->
+                    RungPair(held.pictures.first { it.first == b.low }.second, held.pictures.first { it.first == b.high }.second, b.t)
+                }
+            }
+        }
+        // The proxy at the value the drag began at: the sharp picture is changed by the difference from it. Made once.
+        preview.ladderStart = (startSettings[held.control.key] as? SettingValue.Numeric)?.let { v ->
+            SliderLadder.pictureAt(held.control, held.pictures, v.value)
         }
     }
 
@@ -280,9 +294,15 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun shown(slot: Int): Picture {
         val preview = live
         val frame = preview?.frame?.collectAsState()?.value
-        val approx = frame?.picture
-        if (dragFrame != slot || frame == null || approx == null || frame.mark == LiveMark.REAL) return picture(slot)
-        val bitmap = remember(approx) { DragTiming.frame(); LiveImages.bitmap(approx) }
+        if (dragFrame != slot || frame == null || frame.mark == LiveMark.REAL) return picture(slot)
+        val approx = if (frame.draw != null) null else frame.picture
+        if (frame.draw == null && approx == null) return picture(slot)
+        // The graphics card draws the step from pictures it already holds; only the numbers change.
+        frame.draw?.let { draw ->
+            DragTiming.frame()
+            return Picture(null, frame.mark.text, if (dragBoost) BOOST_LABEL else null, aspect = draw.width.toFloat() / draw.height, live = draw)
+        }
+        val bitmap = remember(approx) { DragTiming.frame(); LiveImages.bitmap(checkNotNull(approx)) }
         return Picture(bitmap, frame.mark.text, if (dragBoost) BOOST_LABEL else null)
     }
 
