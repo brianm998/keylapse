@@ -93,6 +93,7 @@ class XmpWriterTest {
     @Test
     fun refusesDngAndOverwritingUserSidecar() {
         assertFailsWith<IllegalArgumentException> { XmpWriter().write("a.dng", dir, XmpFrameSettings(0.0)) }
+        assertTrue(Files.exists(XmpWriter().write("a.dng", dir, XmpFrameSettings(0.0), isProxy = true)), "a proxy DNG is accepted")
         val user = dir.resolve("a.xmp").also { Files.writeString(it, invented) }
         assertFailsWith<IllegalArgumentException> { XmpWriter().write("a.ARW", dir, XmpFrameSettings(0.0), userSidecar = user) }
         assertEquals(invented, Files.readString(user))

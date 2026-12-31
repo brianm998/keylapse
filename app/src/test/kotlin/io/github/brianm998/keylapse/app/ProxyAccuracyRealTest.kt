@@ -27,7 +27,7 @@ import kotlin.test.assertEquals
 /**
  * Measures how well previews from proxies match previews from the full raw, for both engines, on the frames in
  * `KEYLAPSE_TEST_SEQUENCE` (docs/results/proxies.md). It records the numbers and does not assert that they pass: a
- * failure is a result. The table goes to `build/proxy-accuracy.md` in the app folder and to the test output.
+ * failure is a result. What it does assert is that every proxy job renders in both engines. The table goes to `build/proxy-accuracy.md` in the app folder and to the test output.
  */
 class ProxyAccuracyRealTest {
     private val rawExtensions = setOf("arw", "nef", "cr2", "cr3", "raf", "dng", "rw2", "orf")
@@ -64,6 +64,7 @@ class ProxyAccuracyRealTest {
             val report = StringBuilder()
             report.appendLine("DNG Converter ${converter.version}, proxy format ${ProxyKey.FORMAT_VERSION}, ${raws.size} frames from the sequence folder.")
             var measured = 0
+            val notRendered = ArrayList<String>()
             for (kind in EngineKind.entries) {
                 val option = when (val s = EngineChoice.select(facts, kind)) {
                     is EngineSelection.Chosen -> s.option
@@ -84,7 +85,10 @@ class ProxyAccuracyRealTest {
                 })
                 report.appendLine("\n### ${kind.id} $version")
                 when (outcome) {
-                    is ProxyCheckOutcome.NotChecked -> report.appendLine("Not checked: ${outcome.reason}")
+                    is ProxyCheckOutcome.NotChecked -> {
+                        report.appendLine("Not checked: ${outcome.reason}")
+                        notRendered += "${kind.id}: ${outcome.reason}"
+                    }
                     is ProxyCheckOutcome.Checked -> {
                         measured++
                         for (s in outcome.result.sizes) {
@@ -100,6 +104,7 @@ class ProxyAccuracyRealTest {
             Files.createDirectories(Path.of("build"))
             Files.writeString(Path.of("build", "proxy-accuracy.md"), text)
             assertEquals(true, text.isNotBlank() && measured >= 0)
+            assertEquals(emptyList(), notRendered, "every proxy job must render in every engine that is installed")
         } finally {
             scope.cancel()
             work.toFile().deleteRecursively()

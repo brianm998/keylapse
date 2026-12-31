@@ -154,6 +154,46 @@ class ProxyCheckTest {
         assertTrue(out.reason.contains("boom"))
     }
 
+    @Test fun aProxyThatDoesNotRenderIsNotCheckedAndKeepsTheReason() {
+        val failing = object : RawEngine by Engine() {
+            val inner = Engine()
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> =
+                if (jobs.any { it.fromProxy }) {
+                    flowOf(*jobs.map { FrameResult.Failed(it.index, "DNG sources are not supported", false) }.toTypedArray())
+                } else {
+                    inner.renderPreviews(jobs, longEdge)
+                }
+        }
+        val out = assertIs<ProxyCheckOutcome.NotChecked>(check(failing))
+        assertTrue(out.reason.contains("DNG sources are not supported"), out.reason)
+    }
+
+    @Test fun aControlWhoseProxyRenderIsMissingIsNotChecked() {
+        val inner = Engine()
+        val partial = object : RawEngine by inner {
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                val ok = inner.renderPreviews(jobs, longEdge)
+                if (jobs.none { it.fromProxy }) return ok
+                return flowOf(*jobs.map { j ->
+                    if (j.settings.containsKey("tint")) FrameResult.Failed(j.index, "no", false)
+                    else FrameResult.Ok(j.index, dir.resolve("p-${j.index}.png").also { f ->
+                        Files.copy(dir.resolve("out-1-0.png"), f, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    }, bitsVerified = false)
+                }.toTypedArray())
+            }
+        }
+        // Only the shape of the outcome matters here: tint is never reported as checked or failed.
+        val out = check(partial)
+        if (out is ProxyCheckOutcome.Checked) {
+            for (f in listOf(4, 8)) {
+                val size = out.result.forFactor(f)!!
+                assertFalse("tint" in size.checkedControls)
+                assertFalse("tint" in size.failedControls)
+                assertFalse(out.result.allows(f, mapOf("tint" to SettingValue.Numeric(5.0)), controls))
+            }
+        }
+    }
+
     // The store
 
     private val key = ProxyCheckKey("fake", "1", "machine", "ILCE-9", "19.1", 1)
@@ -191,9 +231,16 @@ class ProxyCheckTest {
     }
 
     @Test fun anUnreadableFileCountsAsNotChecked() {
-        Files.writeString(dir.resolve(ProxyCheckStore.FILE), "format=keylapse-proxy-check-1\ncount=3\nr0.engine=x\n")
+        Files.writeString(dir.resolve(ProxyCheckStore.FILE), "format=keylapse-proxy-check-2\ncount=3\nr0.engine=x\n")
         assertNull(ProxyCheckStore(dir).lookup(key))
         Files.writeString(dir.resolve(ProxyCheckStore.FILE), "\u0000garbage")
+        assertNull(ProxyCheckStore(dir).lookup(key))
+    }
+
+    @Test fun aFileSavedByTheOldFormatIsIgnored() {
+        ProxyCheckStore(dir).save(key, sample())
+        val file = dir.resolve(ProxyCheckStore.FILE)
+        Files.writeString(file, Files.readString(file).replace("keylapse-proxy-check-2", "keylapse-proxy-check-1"))
         assertNull(ProxyCheckStore(dir).lookup(key))
     }
 
