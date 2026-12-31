@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.live.DragTiming
 import io.github.brianm998.keylapse.app.state.GithubEnvFile
 import io.github.brianm998.keylapse.app.state.Settings
 import io.github.brianm998.keylapse.app.state.SettingsStore
@@ -46,6 +47,11 @@ internal fun SettingsContent(
             if (view.showNotice) DebugNotice(enterKey = onNoticeDone, skip = onNoticeDone)
             view.message?.let { Text(it, color = KeylapseColors.Failed) }
             if (s.debugBehaviours) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Switch(checked = s.logDragTimes, onCheckedChange = { onChange(s.copy(logDragTimes = it)) })
+                    Spacer(Modifier.width(10.dp))
+                    Text("Log slider drag times")
+                }
                 Text("GitHub key", style = MaterialTheme.typography.titleSmall)
                 if (view.keySaved && !view.replacing) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,6 +95,7 @@ internal fun SettingsWindowContent(store: SettingsStore, env: GithubEnvFile) {
     fun persist(settings: Settings, update: (SettingsView) -> SettingsView = { it }) {
         view = try {
             store.save(settings)
+            DragTiming.enabled = settings.dragTimesLogged
             update(view).copy(settings = settings, message = null)
         } catch (e: IOException) {
             view.copy(message = "Could not save settings.")

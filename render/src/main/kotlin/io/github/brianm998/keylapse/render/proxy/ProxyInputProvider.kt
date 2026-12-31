@@ -11,7 +11,8 @@ import java.io.IOException
  * Gives a [io.github.brianm998.keylapse.render.preview.PreviewQueue] the proxies in [store]. A frame gets a proxy
  * only when [allows] says the accuracy check passed for it at that size (for the engine, version and camera in use)
  * and the proxy exists; otherwise it gets the full raw. The wanted detail is tried first; when that size is not
- * allowed for the frame, the next larger proxy is tried, then the full raw.
+ * allowed for the frame, the next larger proxy is tried, then the full raw. A provider whose [allows] always says yes
+ * (the drag renders, decision 4607) skips the accuracy check; it never gives a size larger than the one asked for.
  */
 class ProxyInputProvider(
     private val store: ProxyStore,
