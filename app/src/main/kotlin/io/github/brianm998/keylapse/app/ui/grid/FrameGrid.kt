@@ -10,7 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
-import androidx.compose.material3.Slider
+import io.github.brianm998.keylapse.app.ui.right.KeylapseSlider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -91,7 +91,7 @@ internal fun FrameGrid(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label("Thumbnail size")
-            Slider(browser.size, { browser.size = it; browser.setFit(filter, false) }, Modifier.padding(start = 12.dp).width(160.dp),
+            KeylapseSlider(browser.size, { browser.size = it; browser.setFit(filter, false) }, Modifier.padding(start = 12.dp).width(160.dp),
                 valueRange = 112f..280f, onValueChangeFinished = { browser.focus.requestFocus() })
             Box(Modifier.padding(start = 12.dp)
                 .background(if (fit) KeylapseColors.Selected else KeylapseColors.Panel, RoundedCornerShape(4.dp))
