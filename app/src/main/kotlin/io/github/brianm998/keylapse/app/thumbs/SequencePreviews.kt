@@ -24,6 +24,9 @@ import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.project.WorkingFolderException
 import io.github.brianm998.keylapse.app.live.Argb
 import io.github.brianm998.keylapse.app.live.DragRenders
+import io.github.brianm998.keylapse.app.live.LadderKey
+import io.github.brianm998.keylapse.app.live.SliderLadder
+import io.github.brianm998.keylapse.render.preview.BatchPolicy
 import io.github.brianm998.keylapse.render.preview.PreviewDetail
 import io.github.brianm998.keylapse.render.preview.PreviewInput
 import io.github.brianm998.keylapse.render.preview.PreviewInputProvider
@@ -49,6 +52,12 @@ import java.nio.file.Path
 
 /** The one preview cache of a sequence: the sum of the two it replaced (the Frame view's 8 GiB and the strip's 4 GiB). */
 internal const val PREVIEW_CACHE_BYTES = 12L * 1024 * 1024 * 1024
+
+/** How long the current frame must have rested before its slider ladders start. */
+internal const val LADDER_REST_MS = 600L
+
+/** Rungs of one engine call: the three shared controls and the pointed-at one. */
+private const val LADDER_BATCH = 4 * SliderLadder.RUNGS
 
 /** The most one sequence's proxies may take on disk; the least recently used go first. */
 internal const val PROXY_STORE_BYTES = 12L * 1024 * 1024 * 1024
@@ -76,6 +85,8 @@ internal class EngineQueues(
     /** Renders the dragged frame from its 8x proxy; null while previews are not allowed to come from proxies. Not part of [all]. */
     val drag: PreviewQueue? = null,
     val dragInputs: PreviewInputProvider? = null,
+    /** Renders the slider ladders (decision 4637) of the current frame from its 4x proxy; same inputs as [drag]. Not part of [all]. */
+    val ladder: PreviewQueue? = null,
     /** Why this engine cannot render, once a render found out; null while nothing is wrong. */
     val unavailable: StateFlow<String?>,
     private val job: Job,
@@ -101,6 +112,7 @@ internal class EngineQueues(
     fun close() {
         all().forEach { it.setFrames(emptyList()) }
         drag?.setFrames(emptyList())
+        ladder?.setFrames(emptyList())
         job.cancel()
     }
 }
@@ -139,6 +151,8 @@ internal class SequencePreviews(
     accuracyFor: ((idle: Flow<Boolean>) -> ProxyAccuracy?)? = null,
     /** The proxies of an engine with no accuracy gate (decision 4607); used by the drag renders only, whatever the gate says or whether it has a result. */
     private val dragProxies: ((EngineRef) -> PreviewInputProvider?)? = null,
+    /** How long the current frame and its edits must have rested before the slider ladders start rendering (decision 4637). */
+    private val ladderRestMs: Long = LADDER_REST_MS,
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
@@ -147,6 +161,9 @@ internal class SequencePreviews(
         val viewer: Viewport?, val view: View, val busy: Set<String>,
         /** A slider drag renders the dragged frame itself: the queues keep their jobs and hold all other frames. */
         val frozen: Boolean,
+        val exporting: Boolean,
+        /** The control the pointer is over: its ladder is prepared too. */
+        val pointed: ControlSpec?,
     )
 
     private val job = SupervisorJob(parent.coroutineContext[Job])
@@ -155,6 +172,10 @@ internal class SequencePreviews(
     private val view = MutableStateFlow(View(null, emptySet()))
     private val busy = MutableStateFlow<Set<String>>(emptySet())
     private val frozen = MutableStateFlow(false)
+    private val exportingNow = exporting.let { flow ->
+        MutableStateFlow(false).also { state -> scope.launch { flow.collect { state.value = it } } }
+    }
+    private val pointed = MutableStateFlow<ControlSpec?>(null)
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
     private var proxyFrames: List<Path>? = null
@@ -192,8 +213,8 @@ internal class SequencePreviews(
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
-                frozen,
-            ) { (p, b, pl), (v, w, bs), f -> Inputs(p, b, pl, v, w, bs, f) }
+                combine(frozen, exportingNow, pointed) { f, e, c -> Triple(f, e, c) },
+            ) { (p, b, pl), (v, w, bs), (f, e, c) -> Inputs(p, b, pl, v, w, bs, f, e, c) }
             inputs.conflate().collect { apply(it) }
         }
     }
@@ -241,6 +262,120 @@ internal class SequencePreviews(
     private val dragLock = Any()
     private var openDrag: Any? = null
 
+    /** The pointer is over the slider of [control] (null: over none): its ladder is prepared as well. */
+    fun setPointed(control: ControlSpec?) { pointed.value = control }
+
+    /** One ladder of a plan: the grid values and the queue slot of each (equal pictures share a slot). */
+    private class LadderSet(val key: LadderKey, val control: ControlSpec, val rungs: List<Double>, val slots: List<Int>)
+
+    private class LadderPlan(val sets: List<LadderSet>, val jobs: List<FrameJob>) {
+        /** What the plan renders; two plans with the same signature need no new work. */
+        val signature: Any = sets.map { it.key to it.rungs }
+    }
+
+    private val ladderLock = Any()
+    private var ladderApplied: Pair<String, LadderPlan>? = null
+    private var ladderTimer: Job? = null
+    private var ladderTimerFor: Any? = null
+
+    /** The ladders that [project] wants on [frame] for the controls [wanted]; sets whose pictures cannot all come from a proxy are left out. */
+    private fun planLadders(q: EngineQueues, project: Project, frame: Int, boost: Boolean, wanted: List<ControlSpec>): LadderPlan {
+        val provider = q.dragInputs
+        val base = PreviewJobs(project, q.controls).job(frame)
+        val boostValues = if (boost) q.boostValues else null
+        val jobs = ArrayList<FrameJob>()
+        val slots = HashMap<Map<String, SettingValue>, Int>()
+        val sets = ArrayList<LadderSet>()
+        for (c in wanted) {
+            val value = (base.settings[c.key] as? SettingValue.Numeric)?.value ?: continue
+            val rungs = SliderLadder.rungs(c, value)
+            val made = rungs.map { v ->
+                val j = base.copy(settings = base.settings + (c.key to SettingValue.Numeric(v)))
+                if (boostValues != null) j.boosted(boostValues) else j
+            }
+            if (provider == null || made.any { provider.inputFor(it, PreviewDetail.QUARTER) !is PreviewInput.Proxy }) continue
+            val mine = made.map { j ->
+                slots.getOrPut(j.settings) { jobs.size + 1 }.also { slot -> if (jobs.none { it.index == slot }) jobs += j.copy(index = slot) }
+            }
+            sets += LadderSet(LadderKey(frame, q.ref.id, q.ref.version, c.key, base.settings - c.key, boostValues != null), c, rungs, mine)
+        }
+        return LadderPlan(sets, jobs)
+    }
+
+    private fun ladderControls(q: EngineQueues, pointed: ControlSpec?): List<ControlSpec> {
+        val shared = q.controls.filter { it.shared != null }
+        val extra = pointed?.let { p -> q.controls.firstOrNull { it.key == p.key } }
+        // The pointed-at control comes first: it gets the lowest slots.
+        return if (extra == null) shared else listOf(extra) + shared.filter { it.key != extra.key }
+    }
+
+    /**
+     * Prepares the slider ladders of the current frame on the active engine (decision 4637). They start once the frame
+     * and its edits have rested for [ladderRestMs], with nothing playing, exported, dragged or waited for, and stop
+     * the moment any of that changes. Other engines have no ladder work.
+     */
+    private fun applyLadders(inputs: Inputs, activeId: String, current: Int?) {
+        val all = synchronized(queues) { queues.toMap() }
+        for ((id, q) in all) if (id != activeId && q.ladder != null) { q.ladder.setReach(Reach.NONE); q.ladder.setFrames(emptyList()) }
+        val q = all[activeId]
+        val queue = q?.ladder
+        if (q == null || queue == null) return
+        val quiet = !inputs.playing && !inputs.exporting && !inputs.frozen && activeId !in inputs.busy
+        if (current == null || current !in 1..inputs.project.frames.size) {
+            queue.setReach(Reach.NONE); queue.setFrames(emptyList())
+            synchronized(ladderLock) { ladderApplied = null; ladderTimer?.cancel(); ladderTimer = null; ladderTimerFor = null }
+            return
+        }
+        val plan = planLadders(q, inputs.project, current, inputs.boost, ladderControls(q, inputs.pointed))
+        synchronized(ladderLock) {
+            val applied = ladderApplied?.takeIf { it.first == activeId }?.second
+            if (applied != null && applied.signature == plan.signature) {
+                // The same ladders: carry on (or pause) where they are.
+                queue.setReach(if (quiet) Reach.ALL else Reach.NONE)
+                return
+            }
+            // Something the ladders depend on changed: what runs stops now, the new ladders wait for the rest.
+            queue.setReach(Reach.NONE)
+            if (!quiet) { ladderTimer?.cancel(); ladderTimer = null; ladderTimerFor = null; return }
+            if (ladderTimerFor == plan.signature) return
+            ladderTimer?.cancel()
+            ladderTimerFor = plan.signature
+            ladderTimer = scope.launch {
+                delay(ladderRestMs)
+                synchronized(ladderLock) {
+                    if (ladderTimerFor != plan.signature) return@launch
+                    ladderTimer = null
+                    ladderTimerFor = null
+                    ladderApplied = activeId to plan
+                    queue.setFrames(plan.jobs)
+                    queue.setReach(Reach.ALL)
+                }
+            }
+        }
+    }
+
+    /** The rungs of one prepared ladder: [key] says what they belong to, [files] are the pictures by value, ascending. */
+    internal class LadderFiles(val key: LadderKey, val control: ControlSpec, val files: List<Pair<Double, Path>>)
+
+    /**
+     * The ladder of [control] for [frame] and the settings of [project], when it is prepared (every rung rendered) and
+     * was made for exactly these settings, engine, version and Boost state; otherwise null.
+     */
+    internal fun ladderFiles(project: Project, frame: Int, boost: Boolean, control: ControlSpec): LadderFiles? {
+        val q = queuesOf(project.engine.id) ?: return null
+        val queue = q.ladder ?: return null
+        val plan = synchronized(ladderLock) { ladderApplied?.takeIf { it.first == project.engine.id }?.second } ?: return null
+        if (frame !in 1..project.frames.size) return null
+        val wanted = planLadders(q, project, frame, boost, listOf(control)).sets.firstOrNull() ?: return null
+        val set = plan.sets.firstOrNull { it.key == wanted.key && it.rungs == wanted.rungs } ?: return null
+        val statuses = queue.statuses.value
+        val files = set.rungs.indices.map { i ->
+            val ready = statuses[set.slots[i]] as? PreviewStatus.Ready ?: return null
+            set.rungs[i] to ready.file
+        }
+        return LadderFiles(set.key, set.control, files)
+    }
+
     private fun apply(inputs: Inputs) {
         val project = inputs.project
         val activeId = project.engine.id
@@ -258,6 +393,8 @@ internal class SequencePreviews(
             // A drag: the active engine's queues keep their jobs and render only what already runs and the current frame;
             // nothing else changes (no keys, no other engine, no proxies) until release.
             synchronized(queues) { queues[activeId] }?.all()?.forEach { it.setHold(true) }
+            synchronized(queues) { queues.values.toList() }.forEach { it.ladder?.setReach(Reach.NONE) }
+            ladderTimer?.cancel(); ladderTimer = null; ladderTimerFor = null
             _active.value = synchronized(queues) { queues[activeId] }
             return
         }
@@ -317,6 +454,7 @@ internal class SequencePreviews(
             q.boostedBefore.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
         }
+        applyLadders(inputs, activeId, current)
         _active.value = synchronized(queues) { queues[activeId] }
     }
 
@@ -369,9 +507,16 @@ internal class SequencePreviews(
         // Renders of the dragged frame: always the 4x proxy, never the original, one at a time; no accuracy gate (decision 4607).
         val dragProvider = dragProxies?.invoke(ref)
         val drag = dragProvider?.let { PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = it, detail = PreviewDetail.QUARTER, fallbackToOriginal = false) }
+        // The ladders of the current frame: the 4x proxy, one engine call for every rung, nothing from the original.
+        val ladder = dragProvider?.let {
+            PreviewQueue(
+                cs, locked, ref.version, cache, edge, maxParallel = 1, batches = BatchPolicy(userBatch = 1, backgroundBatch = LADDER_BATCH),
+                inputs = it, detail = PreviewDetail.QUARTER, fallbackToOriginal = false,
+            )
+        }
         val q = EngineQueues(
             ref, normal, before, boosted, boostedBefore, controls, engine.boostValues(ref.version),
-            engine.approximatePreview(), drag, dragProvider, unavailable, child,
+            engine.approximatePreview(), drag, dragProvider, ladder, unavailable, child,
         )
         queues[ref.id] = q
         if (gate != null) cs.launch { gate.detail.collect { d -> q.all().forEach { it.setDetail(d) } } }

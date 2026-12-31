@@ -40,6 +40,8 @@ internal class SliderActions(
     val reset: () -> Unit,
     val toggleKeyframe: () -> Unit,
     val goTo: (Int) -> Unit,
+    /** The pointer came over this slider: the viewer may prepare pictures for it in advance. */
+    val point: () -> Unit = {},
 )
 
 @Composable
@@ -95,7 +97,10 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
         spec.label, color = KeylapseColors.Text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
         textAlign = align, modifier = modifier.semantics { contentDescription = spec.label },
     )
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+    val rowSource = remember { MutableInteractionSource() }
+    val rowOver by rowSource.collectIsHoveredAsState()
+    LaunchedEffect(rowOver, spec) { if (rowOver) actions.point() }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp).hoverable(rowSource)) {
         val inline = maxWidth >= INLINE_MIN_WIDTH
         Column(Modifier.fillMaxWidth()) {
             if (inline) {

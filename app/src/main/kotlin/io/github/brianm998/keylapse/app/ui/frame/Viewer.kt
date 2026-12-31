@@ -76,6 +76,21 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     private var dragBoost = false
     private var boostSeen = false
     private var previous: String? = null
+
+    /** The decoded rungs of the last ladder used (decision 4637): one control of one frame; dropped when the frame or engine changes. */
+    private class Rungs(val key: LadderKey, val control: ControlSpec, val pictures: List<Pair<Double, Argb>>)
+    private var rungs: Rungs? = null
+    /** The values the running drag's ladder covers (its prepared rungs), whether decoded yet or not; null without a ladder. */
+    private var ladderRange: ClosedFloatingPointRange<Double>? = null
+    private var ladderControl: ControlSpec? = null
+    /** The ladder is prepared and still being decoded; steps inside its range wait for it instead of rendering. */
+    private var ladderPending = false
+    private var ladderShown = false
+
+    /** The pointer is over the slider of [control]: its ladder is prepared too. */
+    fun point(control: ControlSpec?) { previews?.setPointed(control) }
+
+    private fun dropRungs() { rungs = null }
     private val ringIndexes = LinkedHashMap<String, Int>()
 
     /** The ring index of [id]'s pictures; "" is 0, so a viewer that never meets an engine keeps plain slots. */
@@ -93,10 +108,11 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         engine = id
         statuses = emptyMap()
         boostStatuses = emptyMap()
+        dropRungs()
         if (dragFrame != 0) finish()
     }
 
-    fun beginDrag() {
+    fun beginDrag(control: ControlSpec? = null) {
         val project = app.sequence.value?.project ?: return
         session?.close()
         session = null
@@ -116,7 +132,12 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
         startFile = file
         startSettings = settings
-        // Every drag pauses the other preview work; real pictures from the 8x proxy come too where the frame has one.
+        ladderControl = control
+        ladderRange = null
+        ladderPending = false
+        ladderShown = false
+        if (control != null) prepareLadder(project, frame, control, preview, mine)
+        // Every drag pauses the other preview work; real pictures from the 4x proxy come too where the frame has one.
         DragTiming.begin()
         session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
             if (mine != generation) return@beginDrag
@@ -137,17 +158,64 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         }
     }
 
+    /**
+     * Uses the prepared ladder of [control] for this drag when there is one for exactly these settings: decoded here
+     * (off the UI thread) unless the last drag already did, then blended by [LivePreview] with no engine call.
+     */
+    private fun prepareLadder(project: Project, frame: Int, control: ControlSpec, preview: LivePreview, mine: Int) {
+        val found = previews?.ladderFiles(project, frame, boostActive, control) ?: return
+        ladderRange = found.files.first().first..found.files.last().first
+        val held = rungs?.takeIf { it.key == found.key }
+        if (held != null) return attach(held, preview)
+        ladderPending = true
+        scope.launch {
+            val pictures = try {
+                withContext(Dispatchers.Default) { SliderLadder.unify(found.files.map { (v, f) -> v to LiveImages.decode(f) }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (mine != generation) return@launch
+            ladderPending = false
+            if (pictures == null) { ladderRange = null; return@launch }
+            val decodedRungs = Rungs(found.key, found.control, pictures)
+            rungs = decodedRungs
+            attach(decodedRungs, preview)
+            preview.drag(latest)
+        }
+    }
+
+    private fun attach(held: Rungs, preview: LivePreview) {
+        ladderShown = true
+        preview.ladder = { settings ->
+            (settings[held.control.key] as? SettingValue.Numeric)?.let { SliderLadder.pictureAt(held.control, held.pictures, it.value) }
+        }
+    }
+
+    /** True when the running drag's ladder covers the slider's value, so that no render is asked for. */
+    private fun covered(settings: Map<String, SettingValue>): Boolean {
+        val control = ladderControl ?: return false
+        val range = ladderRange ?: return false
+        if (!ladderPending && !ladderShown) return false
+        val value = (settings[control.key] as? SettingValue.Numeric)?.value ?: return false
+        return value in range
+    }
+
     /** The slider moved; [project] holds the new value. */
     fun dragTo(project: Project) {
         val preview = live ?: return
         if (!dragging) return
         latest = PreviewJobs(project, controls).job(dragFrame).settings
+        val covers = covered(latest)
+        val show = decoded || (covers && ladderShown)
         if (DragTiming.enabled) {
             val t = System.nanoTime()
-            if (decoded) preview.drag(latest)
-            DragTiming.step(latest, if (decoded) System.nanoTime() - t else null)
-        } else if (decoded) preview.drag(latest)
-        session?.request(project)
+            if (show) preview.drag(latest)
+            DragTiming.step(latest, if (show) System.nanoTime() - t else null)
+        } else if (show) preview.drag(latest)
+        // Inside a prepared ladder nothing is rendered: the picture is blended from its rungs.
+        if (!covers) session?.request(project)
     }
 
     fun endDrag() {
@@ -162,6 +230,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
 
     /** Called when the queue's statuses, the loaded pictures or the current frame change. */
     fun settle() {
+        rungs?.let { if (it.key.frame != app.currentFrame.value) dropRungs() }
         if (dragFrame == 0) return
         if (app.currentFrame.value != dragFrame) return finish()
         if (dragging) return
@@ -194,6 +263,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun abandon() {
         session?.close()
         session = null
+        dropRungs()
     }
 
     private fun finish() {
