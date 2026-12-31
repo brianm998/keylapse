@@ -4,6 +4,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -65,7 +68,7 @@ class RightPanelTest {
     @Test fun sliderDragResponse(@org.junit.jupiter.api.io.TempDir dir: Path) = runBlocking {
         val app = AppState(this)
         app.open(dir.resolve("slider.keylapse"), project())
-        val scene = ImageComposeScene(320, 140, Density(1f)) {
+        val scene = ImageComposeScene(320, 80, Density(1f)) {
             KeylapseTheme {
                 val model = ControlsModel(app.sequence.collectAsState().value!!.project, specs, 1)
                 ControlSlider(model.state(glow), model, SliderActions(
@@ -76,19 +79,19 @@ class RightPanelTest {
         }
         try {
             repeat(4) { scene.render().close() }
-            scene.sendPointerEvent(PointerEventType.Press, Offset(65f, 52f))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(100f, 18f))
             val values = mutableSetOf<Double>()
             val samples = List(70) { i ->
-                val x = 40f + 24f * (i % 10)
+                val x = 80f + 16f * (i % 10)
                 val start = System.nanoTime()
-                scene.sendPointerEvent(PointerEventType.Move, Offset(x, 52f))
+                scene.sendPointerEvent(PointerEventType.Move, Offset(x, 18f))
                 // Charge both draws, including the one that picks up the state flow.
                 repeat(2) { scene.render().close() }
                 val elapsed = System.nanoTime() - start
                 values += ControlsModel(app.sequence.value!!.project, specs, 1).state(glow).value
                 elapsed / 1e6
             }.drop(10).sorted()
-            scene.sendPointerEvent(PointerEventType.Release, Offset(256f, 52f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(224f, 18f))
             assertTrue(values.size >= 8, "slider did not follow the drag: $values")
             println("Offscreen slider, pointer to redraw, median = ${samples[30]} ms, p95 = ${samples[56]} ms")
         } finally {
@@ -380,6 +383,49 @@ class RightPanelTest {
         job.start()
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
+    }
+
+    @Test fun compactRowsFitAtEveryPanelWidthWithBothEnginesControls() {
+        val dir = Files.createTempDirectory("keylapse-widths")
+        try {
+            val sets = mapOf(
+                "adobe" to io.github.brianm998.keylapse.engine.adobe.AdobeEngine(null, dir).controls("19.1"),
+                "rawtherapee" to io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine(dir).controls("5.13"),
+            )
+            for ((name, controls) in sets) for (panel in listOf(150, 250, 480)) {
+                val model = ControlsModel(project(), controls, 1)
+                // The panel's own padding and the group's border and padding take about 44 dp.
+                val inner = panel - 44
+                val r = OffscreenRenderer.render("controls-$name-$panel", panel, 1400) {
+                    KeylapseTheme {
+                        androidx.compose.foundation.layout.Box(Modifier.width(inner.dp)) {
+                            ControlsPanel(model) { SliderActions({}, {}, {}, {}, {}, {}) }
+                        }
+                    }
+                }
+                assertTrue(Files.size(r.file) > 0, "$name $panel")
+            }
+            // One row: label, slider and value share a line at the default width, and take less height.
+            val app = rig()
+            fun height(width: Int): Int {
+                var h = 0
+                val scene = ImageComposeScene(width, 400, Density(1f)) {
+                    KeylapseTheme {
+                        androidx.compose.foundation.layout.Box(Modifier.onSizeChanged { h = it.height }) {
+                            ControlSlider(app.model(1).state(glow), app.model(1), SliderActions({}, {}, {}, {}, {}, {}))
+                        }
+                    }
+                }
+                try { repeat(3) { scene.render().close() } } finally { scene.close() }
+                return h
+            }
+            val wide = height(206)
+            val narrow = height(106)
+            assertTrue(wide in 1 until 96, "inline row height $wide dp")
+            assertTrue(narrow > wide, "narrow row puts the slider on its own line: $narrow vs $wide")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     @Test fun rendersGroupsOffscreen() {
