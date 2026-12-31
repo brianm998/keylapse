@@ -15,9 +15,10 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || { echo "Needs an Apple silicon Mac." >&2; exit 1; }
 source scripts/find-jdk.sh
 ENT=packaging/macos/entitlements.plist
-VERSION=$(sed -n 's/.*getOrElse("\(.*\)").*/\1/p' app/build.gradle.kts | head -1)
+VERSION=$(tr -d '\r' < VERSION | head -n 1)
+BUILD=$(tr -d '\r' < BUILD | head -n 1)
 IDENTITY="${KEYLAPSE_SIGN_IDENTITY:-}"
-if [ -n "$IDENTITY" ]; then NAME="Keylapse-$VERSION-arm64.dmg"; else NAME="Keylapse-$VERSION-arm64-UNSIGNED-test.dmg"; fi
+if [ -n "$IDENTITY" ]; then NAME="Keylapse-$VERSION-$BUILD-arm64.dmg"; else NAME="Keylapse-$VERSION-$BUILD-arm64-UNSIGNED-test.dmg"; fi
 if [ -z "$IDENTITY" ] && [ "${KEYLAPSE_NOTARIZE:-}" = 1 ]; then
     echo "KEYLAPSE_NOTARIZE needs KEYLAPSE_SIGN_IDENTITY." >&2; exit 1
 fi
@@ -28,7 +29,7 @@ case "$JAVA_HOME" in
         echo "Warning: Homebrew's JDK may package badly; prefer Temurin or Corretto 21 for a release." >&2
         GRADLE_OPTS_EXTRA=(-Pcompose.desktop.packaging.checkJdkVendor=false) ;;
 esac
-./gradlew --no-daemon ${GRADLE_OPTS_EXTRA[@]+"${GRADLE_OPTS_EXTRA[@]}"} ${KEYLAPSE_GRADLE_ARGS:-} :app:createDistributable
+./gradlew --no-daemon ${GRADLE_OPTS_EXTRA[@]+"${GRADLE_OPTS_EXTRA[@]}"} ${KEYLAPSE_GRADLE_ARGS:-} -Pkeylapse.build="$BUILD" :app:createDistributable
 APP=$(ls -d app/build/compose/binaries/main/app/Keylapse.app)
 OUT=build/mac-release
 rm -rf "$OUT"; mkdir -p "$OUT"

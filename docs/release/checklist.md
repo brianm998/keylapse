@@ -110,6 +110,6 @@ Public result: **no finding of a kind that needs action.** Tracked files other t
 |---|---|
 | README | Status line says "in development"; the requirements, commands and licence are current. Change the status only when the release is ready. |
 | User guide | Install, engines, permissions and 8/16-bit are covered. Windows SmartScreen wording [UNTESTED]. |
-| Version number | 1.0.0 in `app/build.gradle.kts` and now in `keylapse --version`; endurance results were measured on 0.1.0-SNAPSHOT. |
+| Version number | 1.0.0 in `VERSION` (build number in `BUILD`), read by the installers and by `keylapse --version`; endurance results were measured on 0.1.0-SNAPSHOT. |
 | Changelog | `CHANGELOG.md`, 1.0.0 marked "not released". |
 | Evidence labels | Match the results above: nothing was upgraded to [TESTED] without a result file. STARTUP.md D1 still says the name check has not been done, which is true. |
