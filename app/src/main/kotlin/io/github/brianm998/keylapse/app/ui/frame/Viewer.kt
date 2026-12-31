@@ -116,14 +116,14 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
         startFile = file
         startSettings = settings
-        // Without a real picture there is nothing to approximate from; the queue's picture stays.
-        if (file == null && !boosting) return
-        // Real pictures from the 8x proxy while dragging, where the frame has one for these settings; else as without proxies.
+        // Every drag pauses the other preview work; real pictures from the 8x proxy come too where the frame has one.
         session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
             if (mine != generation) return@beginDrag
             preview.setRendered(picture, made, latest)
             decoded = true
         }
+        // Without a real picture there is nothing to approximate from; the queue's picture stays.
+        if (file == null && !boosting) return
         if (boosting || file == null) return
         scope.launch {
             val real = withContext(Dispatchers.Default) { LiveImages.decode(file) }
@@ -182,6 +182,12 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             boostSeen = false
             ring.drop(::isBoostSlot)
         }
+    }
+
+    /** The viewer goes away (sequence closed): a drag still open ends, so the queues are not left paused. */
+    fun abandon() {
+        session?.close()
+        session = null
     }
 
     private fun finish() {
@@ -299,7 +305,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             viewer.syncEngines()
             previews?.setViewer(Viewport(current, ref, ahead, versus.takeIf { mode == ViewMode.COMPARE }))
         }
-        DisposableEffect(viewer, previews) { onDispose { previews?.setViewer(null) } }
+        DisposableEffect(viewer, previews) { onDispose { viewer.abandon(); previews?.setViewer(null) } }
         // The queues belong to the sequence's one preview owner and outlive this viewer: only reading starts here.
         LaunchedEffect(viewer, previews, p.engine) {
             if (previews == null) return@LaunchedEffect
