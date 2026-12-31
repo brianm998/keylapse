@@ -587,6 +587,19 @@ The read-back may be served by the system's file cache, so it proves the content
 
 The workflow uploads with `gh release upload --clobber`, fails if the draft does not exist or is not a draft, and never creates, edits or publishes a release. [UNTESTED] on GitHub until the dry-run exit test (`scripts/exit/s4890-real.sh`) has run.
 
+#### Local fallback (macOS runner down)
+
+[DESIGN] When GitHub's macOS runner is not available, build the dmg on an Apple silicon Mac:
+
+```
+KEYLAPSE_SIGN_IDENTITY="<Developer ID Application: ...>" KEYLAPSE_NOTARY_PROFILE=<keychain profile> \
+    ./scripts/release-mac-local.sh <version> <build> <tag>
+```
+
+The identity and profile come only from the environment, never from the repository. The script checks the arguments against `VERSION` and `BUILD_NUMBER`, requires that the draft of `<tag>` exists (before the build starts), runs `package-mac.sh` signed and notarized, then uploads the dmg and `SHA256SUMS` with `gh release upload --clobber`. It keeps the other packages' lines of an existing `SHA256SUMS`, and reads the draft's assets back: it fails unless the dmg is listed with the local size. It prints `::release-step macos-local start|done|fail`.
+
+It replaces the CI `macos-package` job's asset for that build only. It never creates, edits or publishes a release. [TESTED, fake `gh` and stub package script, `packaging/test_bundle.py`]; the real run is [UNTESTED] until the first-release step has run it.
+
 ## 11. References
 
 - [DNG Converter command line](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf)
