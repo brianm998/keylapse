@@ -259,15 +259,18 @@ class SessionTest {
         val change = assertNotNull(r.engines.status.value.versionChange)
         assertTrue("locked to rawtherapee 1.0" in change.warning && "2.0" in change.warning, change.warning)
         r.engines.acceptVersionChange()
+        r.awaitVersionChange(false)
         assertNull(r.engines.status.value.versionChange)
         assertEquals("2.0", r.app.sequence.value!!.project.engine.version)
         // Declining closes the project.
         r.app.closeSequence()
         r.version = "1.0"
         r.session.openProject(file).join()
+        r.awaitVersionChange(true)
         assertNotNull(r.engines.status.value.versionChange)
         r.engines.declineVersionChange()
         assertNull(r.app.sequence.value)
+        r.awaitVersionChange(false)
         assertNull(r.engines.status.value.versionChange)
     }
 
@@ -333,6 +336,11 @@ class SessionTest {
     private suspend fun TestRig.statusEngine(id: String) = withTimeout(10_000) {
         while (engines.status.value.installed?.id != id) kotlinx.coroutines.delay(5)
         engines.status.value.installed!!.id
+    }
+
+    // A second refresh runs on the engine controller's scope, so the status can arrive after join() returns.
+    private suspend fun TestRig.awaitVersionChange(present: Boolean) = withTimeout(10_000) {
+        while ((engines.status.value.versionChange != null) != present) kotlinx.coroutines.delay(5)
     }
 
     private suspend fun TestRig.assertFollows() {
