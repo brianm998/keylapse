@@ -573,6 +573,20 @@ The read-back may be served by the system's file cache, so it proves the content
 - [DESIGN] The build number is in the dmg name (`Keylapse-<version>-<build>-arm64.dmg`), the portable Linux archive, the deb file name and macOS `CFBundleVersion` (Compose `packageBuildVersion`). MSI and deb internal versions stay `MAJOR.MINOR.PATCH`, and the MSI file name stays jpackage's `Keylapse-<version>.msi`.
 - [UNTESTED] `CFBundleVersion` in a packaged app: checked by the `native-bundle` suite step `bundle_build_number`.
 
+### Release assets
+
+[DESIGN] The one place asset names are written down. `.github/workflows/package.yml` (dispatch with `version`, `build`, `tag`, `dry_run`) attaches these to the existing draft release for the tag `v<version>-<build>`, and the locally built dmg uses the same name:
+
+| Asset | Name |
+|---|---|
+| macOS (Apple silicon) | `Keylapse-<version>-<build>-arm64.dmg` (unsigned test builds: `...-arm64-UNSIGNED-test.dmg`, never uploaded) |
+| Debian | `keylapse_<version>-<build>_amd64.deb` |
+| Linux portable | `keylapse-<version>-<build>-linux-x86_64.tar.gz` |
+| Windows | `Keylapse-<version>.msi` |
+| Checksums | `SHA256SUMS`, one file over the four packages, written by `packaging/checksums.py` in the upload job |
+
+The workflow uploads with `gh release upload --clobber`, fails if the draft does not exist or is not a draft, and never creates, edits or publishes a release. [UNTESTED] on GitHub until the dry-run exit test (`scripts/exit/s4890-real.sh`) has run.
+
 ## 11. References
 
 - [DNG Converter command line](https://community.adobe.com/havfw69955/attachments/havfw69955/camera-raw/23452/1/DNG%20Converter%20Command%20Line.pdf)

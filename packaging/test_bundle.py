@@ -310,5 +310,64 @@ class ArtifactNamesTest(unittest.TestCase):
         self.assertEqual(names["portable"], "keylapse-1.2.3-linux-x86_64")
 
 
+class ReleaseWorkflowTest(unittest.TestCase):
+    """package.yml is started by MASON as a release; it must never publish anything itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "package.yml").read_text()
+        head, _, rest = cls.text.partition("\njobs:\n")
+        cls.head, cls.jobs = head, {}
+        name = None
+        for line in rest.splitlines():
+            if line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+                name = line.strip()[:-1]
+                cls.jobs[name] = []
+            elif name:
+                cls.jobs[name].append(line)
+
+    def code(self):
+        return "\n".join(l for l in self.text.splitlines() if not l.lstrip().startswith("#"))
+
+    def test_nothing_publishes(self):
+        code = self.code()
+        for bad in ("draft: false", "make_latest", "--draft=false", "gh release create", "gh release edit",
+                    "gh release publish", "--notes", "publish-packages"):
+            self.assertNotIn(bad, code)
+        self.assertIn("--clobber", code)
+
+    def test_only_dispatch_with_inputs(self):
+        on = self.head.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", on)
+        self.assertNotIn("push:", on)
+        self.assertNotIn("tags:", on)
+        for name in ("version", "build", "tag", "dry_run"):
+            self.assertIn(f"      {name}:", on)
+
+    def test_check_secrets_is_first_and_everything_needs_it(self):
+        self.assertEqual(next(iter(self.jobs)), "check-secrets")
+        for name, lines in self.jobs.items():
+            if name != "check-secrets":
+                # The install jobs reach it through their package job.
+                needs = [l for l in lines if l.startswith("    needs:")]
+                self.assertEqual(len(needs), 1, name)
+                self.assertTrue("check-secrets" in needs[0] or "-package" in needs[0], name)
+        body = "\n".join(self.jobs["check-secrets"])
+        order = ["DEVELOPER_ID_CERT_P12", "DEVELOPER_ID_CERT_PASSWORD", "DEVELOPER_ID_IDENTITY", "ASC_KEY_P8",
+                 "ASC_KEY_ID", "ASC_ISSUER_ID"]
+        loop = body.split("for name in ", 1)[1].split(";", 1)[0].split()
+        self.assertEqual(loop, order)
+
+    def test_write_permission_only_on_publish(self):
+        for name, lines in self.jobs.items():
+            self.assertEqual("contents: write" in "\n".join(lines), name == "publish-assets", name)
+        self.assertIn("!inputs.dry_run", "\n".join(self.jobs["publish-assets"]))
+
+    def test_markers(self):
+        for marker in ("check-secrets", "linux", "windows", "macos", "upload"):
+            for state in ("start", "done", "fail"):
+                self.assertIn(f"::release-step {marker} {state}", self.text)
+
+
 if __name__ == "__main__":
     unittest.main()
