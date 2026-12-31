@@ -20,7 +20,7 @@ next = "test"
 [step.test]
 type = "test"
 category = "testing"
-suites = ["gradle", "native-bundle"]
+suites = ["gradle", "native-bundle", "corpus-small"]
 # An agent's `run_check` runs `test` (projects/keylapse.toml) under the step's `uses`.
 uses = { jvm-build = 1 }
 max_rounds = 3
@@ -38,6 +38,10 @@ on_red = "develop"
 # `mason resources limit jvm-build N`: after a restart the first project to ask sets the count.
 [resource.jvm-build]
 count = 2
+
+# Corpus runs share one timing file and this Mac's engines, so one at a time.
+[resource.corpus-run]
+count = 1
 
 [suite.gradle]
 uses = { jvm-build = 1 }
@@ -66,11 +70,47 @@ needs = ["cmake", "ninja", "pkg-config", "python3"]
 # `jvm-build` also keeps MASON from starting this beside `gradle` in the same checkout.
 uses = { jvm-build = 1 }
 
+# The corpus cases through the real render path (`keylapse corpus run`), by time group. Which group a case is in is
+# worked out by the runner from its measured run times (docs/technical-guide.md, "Corpus time groups"), so each suite
+# runs unfiltered. They need the local corpus and engines, so they stay on this Mac (remote = false). None of them
+# passes --photoshop, so Photoshop never starts and no window opens. A machine without a corpus, or where nothing
+# passes, is red: the command always passes --require-pass. corpus-small runs in the test step (and wherever that step's suites run);
+# corpus-medium and corpus-long run only from the owner's nightly registration, one long case per night.
+[suite.corpus-small]
+remote = false
+timeout = "60m"
+command = ". ./scripts/find-jdk.sh && ./gradlew :cli:corpusTest -Pkeylapse.corpus.group=small"
+parser = "junit"
+results_file = "cli/build/test-results/corpusTest/TEST-corpus-small.xml"
+min_tests = 1
+level = "unit"
+uses = { jvm-build = 1, corpus-run = 1 }
+
+[suite.corpus-medium]
+remote = false
+timeout = "6h"
+command = ". ./scripts/find-jdk.sh && ./gradlew :cli:corpusTest -Pkeylapse.corpus.group=medium"
+parser = "junit"
+results_file = "cli/build/test-results/corpusTest/TEST-corpus-medium.xml"
+min_tests = 1
+level = "unit"
+uses = { jvm-build = 1, corpus-run = 1 }
+
+[suite.corpus-long]
+remote = false
+timeout = "12h"
+command = ". ./scripts/find-jdk.sh && ./gradlew :cli:corpusTest -Pkeylapse.corpus.group=long"
+parser = "junit"
+results_file = "cli/build/test-results/corpusTest/TEST-corpus-long.xml"
+min_tests = 1
+level = "unit"
+uses = { jvm-build = 1, corpus-run = 1 }
+
 # Which suites a change needs. Every path runs both, except the ones below that cannot change the
 # bundle and run `gradle` alone: a path nobody thought of runs too much, not too little. Every line
 # names `gradle` (packaging/test_bundle.py checks that).
 [impact]
-"**" = ["gradle", "native-bundle"]
+"**" = ["gradle", "native-bundle", "corpus-small"]
 "docs/**" = { suites = ["gradle"], override = true }
 "README.md" = { suites = ["gradle"], override = true }
 "CHANGELOG.md" = { suites = ["gradle"], override = true }
@@ -82,4 +122,4 @@ uses = { jvm-build = 1 }
 "app/src/**" = { suites = ["gradle"], override = true }
 "*/src/test/**" = { suites = ["gradle"], override = true }
 # testBundledVideo runs these.
-"video/src/test/**" = { suites = ["gradle", "native-bundle"], override = true }
+"video/src/test/**" = { suites = ["gradle", "native-bundle", "corpus-small"], override = true }

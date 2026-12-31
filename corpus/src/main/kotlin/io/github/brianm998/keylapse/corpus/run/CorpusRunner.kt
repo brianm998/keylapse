@@ -7,7 +7,13 @@ import io.github.brianm998.keylapse.platform.DiskSpace
 import io.github.brianm998.keylapse.video.ExpectedVideo
 import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.VideoProfile
+import io.github.brianm998.keylapse.corpus.timing.RunTimes
+import io.github.brianm998.keylapse.corpus.timing.TimeCheck
 import java.io.IOException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -26,6 +32,8 @@ class CorpusRunner(
     private val nanoTime: () -> Long = System::nanoTime,
     /** Kept free besides what a run needs. */
     private val margin: Long = 256L * 1024 * 1024,
+    /** Expected run times: a time outside the range is a note and a warning, and a limit stops a run. Null: no timing. */
+    private val timing: RunTimes? = null,
 ) {
     fun run(cases: List<Pair<CorpusSequence, CorpusCase>>, options: RunOptions, outputRoot: Path): RunReport {
         val results = ArrayList<CaseResult>()
@@ -36,9 +44,16 @@ class CorpusRunner(
             results += CaseResult(SUITE, "corpus", Status.SKIPPED, 0.0, "no corpus cases on this machine")
             return RunReport(results, warnings, kept)
         }
-        val chosen = cases.filter { (s, c) ->
+        var chosen = cases.filter { (s, c) ->
             (options.size == null || s.sizeClass == options.size) &&
                 (options.selectors.isEmpty() || options.selectors.any { it.matches(s, c) })
+        }
+        if (options.group != null) {
+            chosen = chosen.filter { (s, c) -> groupOf(s, c) == options.group }
+            if (options.group == TimeGroup.LONG && options.night != null) {
+                val tonight = NightlyRotation.pick(chosen.map { (s, c) -> caseId(s, c) }, options.night)
+                chosen = chosen.filter { (s, c) -> caseId(s, c) == tonight }
+            }
         }
         if (chosen.isEmpty()) {
             warnings += "No active case matches what was asked for, so nothing was run."
@@ -75,6 +90,14 @@ class CorpusRunner(
         return RunReport(results, warnings, kept)
     }
 
+    private fun caseId(s: CorpusSequence, c: CorpusCase) = "${s.id}:${c.start}-${c.end}"
+
+    private fun groupOf(s: CorpusSequence, c: CorpusCase): TimeGroup {
+        val frames = c.end - c.start + 1
+        val mp = s.width.toDouble() * s.height / 1e6
+        return timing?.caseGroup(s.id, c.start, c.end, frames, mp) ?: TimeGroups.classify(emptyList(), frames, mp)
+    }
+
     private fun runOne(
         sequence: CorpusSequence,
         case: CorpusCase,
@@ -106,14 +129,16 @@ class CorpusRunner(
             return CaseResult(suite, name, Status.SKIPPED, elapsed(), "not enough free disk space: needs about ${needed / (1024 * 1024)} MB, has ${free / (1024 * 1024)} MB", notes)
         }
 
+        val key = timing?.key(sequence.id, case.start, case.end, settings.engine.id, engine.version)
+        val expectation = key?.let { timing!!.expectation(it, frames, sequence.width.toDouble() * sequence.height / 1e6) }
         val problems = ArrayList<String>()
         val log = ArrayList<String>()
         val photos = folder.resolve("photos")
         val video = folder.resolve("video.mov").takeIf { options.video }
         try {
             Files.createDirectories(folder.resolve("work"))
-            val job = RenderJob(sequence, case, settings, framesDir(sequence), photos, video, folder.resolve("work"), engine.finalBits)
-            val report = renderer.render(job)
+            val job = RenderJob(sequence, case, settings, framesDir(sequence), photos, video, folder.resolve("work"), engine.finalBits, expectation?.limitSeconds)
+            val report = renderWithin(job)
             log += report.log
             notes += report.notes
             if (report.exitCode != 0) problems += "the render ended with exit code ${report.exitCode}"
@@ -126,12 +151,35 @@ class CorpusRunner(
         }
 
         if (problems.isEmpty()) {
+            val seconds = elapsed()
+            if (key != null && expectation != null) {
+                // Slow but correct is a pass with a warning. Only passes are recorded.
+                TimeCheck.warning("$suite $name", expectation, seconds)?.let { notes += it }
+                timing!!.record(key, seconds)
+            }
             deleteTree(folder)
-            return CaseResult(suite, name, Status.PASSED, elapsed(), null, notes)
+            return CaseResult(suite, name, Status.PASSED, seconds, null, notes)
         }
         keepForInspection(folder, photos, log, problems)
         kept.add(folder)
         return CaseResult(suite, name, Status.FAILED, elapsed(), problems.joinToString("; "), notes)
+    }
+
+    /** Renders; with a time limit the render is stopped when it runs past it. */
+    private fun renderWithin(job: RenderJob): RenderReport {
+        val limit = job.timeLimitSeconds ?: return renderer.render(job)
+        val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "corpus-render").also { it.isDaemon = true } }
+        val future = pool.submit<RenderReport> { renderer.render(job) }
+        try {
+            return future.get((limit * 1000).toLong().coerceAtLeast(1), TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            throw IllegalStateException("the render ran past its time limit of ${TimeCheck.format(limit)}")
+        } catch (e: ExecutionException) {
+            throw e.cause as? Exception ?: e
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun checkVideo(video: Path?, sequence: CorpusSequence, settings: EngineSettings, frames: Int): List<String> {

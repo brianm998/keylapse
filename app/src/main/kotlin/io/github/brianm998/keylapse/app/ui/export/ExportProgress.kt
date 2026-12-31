@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.EngineResult
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -92,9 +93,31 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                     if (r.canContinue) "The finished chunks are kept. You can continue from them now or the next time you open this sequence."
                     else "Nothing was kept, and nothing was saved to the place you chose.",
                 )
+                r.results.forEach { Note(it.text, bright = it.state != EngineResult.State.FINISHED) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (r.canContinue) ActionButton("Continue") { controller.resume() }
                     ActionButton("Back to the choices", controller::dismissResult)
+                }
+            }
+            is ExportRun.Results -> {
+                Label(
+                    when {
+                        r.allFinished -> "All ${r.expected} exports are ready"
+                        r.results.any { it.state == EngineResult.State.FINISHED } -> "Not every export is ready: ${r.results.count { it.state == EngineResult.State.FINISHED }} of ${r.expected} finished"
+                        else -> "No export is ready"
+                    },
+                    dim = false,
+                )
+                if (r.results.size < r.expected) Note("This shows the ${r.results.size} engines made in this go; the others of the export are not listed here.")
+                r.results.forEach { res ->
+                    Note(res.text, bright = res.state != EngineResult.State.FINISHED)
+                    if (res.state == EngineResult.State.INCOMPLETE) FrameList(res.missing)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (r.canContinue) ActionButton("Continue from the last finished chunk") { controller.resume() }
+                    if (r.results.any { it.canRestart }) ActionButton("Start again from the beginning") { controller.restart() }
+                    ActionButton("Back to the choices", controller::dismissResult)
+                    ActionButton("Copy diagnostics") { copyDiagnostics(controller.diagnostics()) }
                 }
             }
         }

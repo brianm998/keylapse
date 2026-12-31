@@ -1,0 +1,130 @@
+package io.github.brianm998.keylapse.app.live
+
+import io.github.brianm998.keylapse.app.playback.Viewport
+import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
+import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.engine.*
+import io.github.brianm998.keylapse.project.*
+import io.github.brianm998.keylapse.render.preview.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.*
+
+/** While a slider is dragged the queues keep their jobs and render nothing for other frames; release hands over once. */
+class DragFreezeTest {
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    @AfterTest fun stop() { scope.cancel() }
+
+    private class Call(val index: Int, val exposure: Double, val fromProxy: Boolean)
+
+    private class Gated(private val out: Path) : RawEngine by FakeEngine(out) {
+        val calls: MutableList<Call> = Collections.synchronizedList(ArrayList())
+        val gates = ConcurrentHashMap<Double, CompletableDeferred<Unit>>()
+        private val runs = AtomicInteger()
+        fun gate(ev: Double) = gates.computeIfAbsent(ev) { CompletableDeferred() }
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flow {
+            for (j in jobs) calls += Call(j.index, (j.settings[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value, j.fromProxy)
+            if (jobs.all { it.fromProxy }) gate((jobs.first().settings[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value).await()
+            emitAll(FakeEngine(out.resolve("run-${runs.incrementAndGet()}")).renderPreviews(jobs, longEdge))
+        }
+    }
+
+    private object Proxies : PreviewInputProvider {
+        override fun inputFor(job: FrameJob, detail: PreviewDetail): PreviewInput =
+            if (detail == PreviewDetail.EIGHTH) PreviewInput.Proxy(8) else PreviewInput.Full
+        override fun open(job: FrameJob, input: PreviewInput) =
+            (input as? PreviewInput.Proxy)?.let { PreviewSource(Path.of("proxy-${job.index}.dng"), it) }
+    }
+
+    private suspend fun until(what: String, check: () -> Boolean) {
+        try {
+            withTimeout(20_000) { while (!check()) delay(5) }
+        } catch (e: TimeoutCancellationException) {
+            fail("timed out waiting for $what")
+        }
+    }
+
+    private fun edited(p: Project, ev: Double) = p.withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(ev))))
+
+    @Test
+    fun dragRendersTheCurrentFrameFromTheProxyAndNothingElseUntilRelease(@TempDir dir: Path) = runBlocking {
+        val src = Files.createDirectory(dir.resolve("src"))
+        for (i in 1..3) Files.write(src.resolve("$i.raw"), byteArrayOf(i.toByte()))
+        val start = Project(src.toString(), (1..3).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", "1.0"), preview = PreviewSettings(64, 48))
+        val projects = MutableStateFlow(start)
+        val engine = Gated(dir.resolve("out"))
+        val previews = SequencePreviews(
+            scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
+            MutableStateFlow(false), MutableStateFlow(false), dragProxies = { Proxies },
+        )
+        try {
+            previews.setViewer(Viewport(2, null, emptyList()))
+            val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
+            until("every frame ready") { queues.normal.statuses.value.values.count { it is PreviewStatus.Ready } == 3 }
+            val before = engine.calls.size
+            val got = Collections.synchronizedList(ArrayList<Double>())
+            val session = assertNotNull(previews.beginDrag(scope, start, 2, false) { _, s -> got += (s[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value })
+            // Every slider step edits the project; only the dragged frame is asked for, and from the proxy.
+            for (ev in listOf(0.1, 0.2, 0.3, 0.4)) {
+                projects.value = edited(projects.value, ev)
+                session.request(projects.value)
+                if (ev == 0.1) until("the first drag render runs") { engine.calls.size == before + 1 }
+            }
+            delay(200)
+            assertEquals(before + 1, engine.calls.size, "one drag render at a time, nothing for the other frames")
+            engine.gate(0.1).complete(Unit)
+            until("the newest value is rendered") { engine.calls.size == before + 2 }
+            engine.gate(0.4).complete(Unit)
+            until("both pictures") { got == listOf(0.1, 0.4) }
+            delay(200)
+            val during = engine.calls.drop(before)
+            assertTrue(during.all { it.index == 2 && it.fromProxy }, "only frame 2, only from the proxy")
+            assertEquals(listOf(0.1, 0.4), during.map { it.exposure })
+            // Release: the final settings go to the queues once, and all frames render from the original.
+            session.close()
+            until("all frames ready for the final settings") {
+                engine.calls.drop(before + 2).filter { !it.fromProxy }.map { it.index }.toSet() == setOf(1, 2, 3)
+            }
+            delay(200)
+            val after = engine.calls.drop(before + 2)
+            assertTrue(after.all { !it.fromProxy && it.exposure == 0.4 }, "only the final value is rendered after release")
+            assertEquals(3, after.size)
+        } finally {
+            engine.gates.values.forEach { it.complete(Unit) }
+            previews.close()
+        }
+    }
+
+    @Test
+    fun withoutAProxyTheDragBeginsNothing(@TempDir dir: Path) = runBlocking {
+        val src = Files.createDirectory(dir.resolve("src"))
+        Files.write(src.resolve("1.raw"), byteArrayOf(1))
+        val start = Project(src.toString(), listOf(FrameRecord("1.raw", 1, 1)), EngineRef("fake", "1.0"), preview = PreviewSettings(64, 48))
+        val projects = MutableStateFlow(start)
+        val engine = Gated(dir.resolve("out"))
+        val none = object : PreviewInputProvider {
+            override fun inputFor(job: FrameJob, detail: PreviewDetail) = PreviewInput.Full
+            override fun open(job: FrameJob, input: PreviewInput): PreviewSource? = null
+        }
+        val previews = SequencePreviews(
+            scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
+            MutableStateFlow(false), MutableStateFlow(false), dragProxies = { none },
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
+            until("ready") { queues.normal.statuses.value.values.all { it is PreviewStatus.Ready } && queues.normal.statuses.value.isNotEmpty() }
+            assertNull(previews.beginDrag(scope, start, 1, false) { _, _ -> })
+            // Nothing is frozen: an edit goes to the queue as always.
+            projects.value = edited(start, 0.5)
+            until("the edit is rendered") { engine.calls.any { it.exposure == 0.5 && !it.fromProxy } }
+        } finally { previews.close() }
+    }
+}

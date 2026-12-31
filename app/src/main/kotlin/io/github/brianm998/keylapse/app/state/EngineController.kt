@@ -109,6 +109,21 @@ class EngineController(
     private val _status = MutableStateFlow(EngineStatus())
     val status: StateFlow<EngineStatus> = _status
 
+    private val _all = MutableStateFlow<Map<String, EngineStatus>>(emptyMap())
+
+    /**
+     * The status of every engine that is set up for the open sequence, by engine id, as of the last refresh: the
+     * installed version, bit depth, problem and version change of each one, whether or not it is the active engine.
+     */
+    val all: StateFlow<Map<String, EngineStatus>> = _all
+
+    /** The status of engine [id] for the open sequence without switching to it; null when it is not known (yet). */
+    fun statusOf(id: String): EngineStatus? {
+        val active = _status.value
+        if (active.installed?.id == id || active.option?.engine?.id == id) return active
+        return _all.value[id]
+    }
+
     @Volatile
     private var requested: EngineKind? = null
 
@@ -159,7 +174,21 @@ class EngineController(
         val project = if (followProject) app.sequence.value?.project else null
         val want = if (project != null) EngineKind.parse(project.engine.id) else requested
         val next = evaluate(project, want).copy(switchProblem = switchProblem)
-        synchronized(generation) { if (generation.get() == mine) _status.value = next }
+        // The other engines that are set up are looked at too, each through its own record, without switching.
+        val others = LinkedHashMap<String, EngineStatus>()
+        if (project != null) {
+            for (ref in project.setUpEngines) {
+                val kind = EngineKind.parse(ref.id) ?: continue
+                if (ref.id == project.engine.id) continue
+                others[ref.id] = evaluate(project.withEngine(project.engineRef(ref.id)), kind)
+            }
+        }
+        synchronized(generation) {
+            if (generation.get() == mine) {
+                _status.value = next
+                _all.value = others
+            }
+        }
         next
     }
 
@@ -222,7 +251,8 @@ class EngineController(
     }
 
     private fun versionChange(project: Project?, ref: EngineRef): EngineLockStatus.VersionChanged? =
-        project?.checkEngine(ref) as? EngineLockStatus.VersionChanged
+        // An engine whose version is not known yet takes the installed one: that is no change.
+        if (project == null || project.engine.version.isBlank()) null else project.checkEngine(ref) as? EngineLockStatus.VersionChanged
 
     /**
      * Uses [kind] from now on: for the next import, and for the open project. Every way of switching comes here.

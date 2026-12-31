@@ -28,6 +28,8 @@ class RenderJob(
     /** An existing empty folder for the render's own working files. */
     val workDir: Path,
     val finalBits: Int,
+    /** A render that runs longer than this is stopped. Null: no limit besides the no-progress timeout. */
+    val timeLimitSeconds: Double? = null,
 )
 
 /** What a render says about itself. It is never believed: the output is checked. */
@@ -71,6 +73,10 @@ class RunOptions(
     val size: SizeClass? = null,
     /** Also make and check a video. */
     val video: Boolean = false,
+    /** Only the cases of this time group, from their measured times (the guess until there are enough). */
+    val group: TimeGroup? = null,
+    /** With group LONG: only the one long case whose night it is. Null: every long case. */
+    val night: java.time.LocalDate? = null,
 )
 
 enum class Status { PASSED, FAILED, SKIPPED }

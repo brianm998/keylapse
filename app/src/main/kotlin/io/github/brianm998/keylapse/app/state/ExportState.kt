@@ -66,6 +66,12 @@ data class ExportForm(
     /** The folder the new photo folder goes in, and the new folder's name. */
     val photosFolder: String = "",
     val photosName: String = "",
+    /**
+     * The engines ticked in the dialog, in the order they are made; null means the active engine only. Only engines
+     * that are set up for the sequence (have a keyframe) can be ticked. With several, [fileName] and [photosName] are
+     * base names and each output gets its engine id added.
+     */
+    val engines: List<String>? = null,
 )
 
 /** One of the photo formats in the dialog: the space one chunk needs, or why it cannot be chosen. */
@@ -81,6 +87,23 @@ data class FormatChoice(
 ) {
     val available: Boolean get() = unavailable == null
 }
+
+/** What one engine of the export will make: its bit depth, warnings, photo format and output names. */
+data class EngineSummary(
+    val id: String,
+    val name: String,
+    /** "16-bit", "8-bit final" or "not checked yet", with what it means. */
+    val bitDepthText: String,
+    val bitDepthWarning: String?,
+    val photoshopNotice: String?,
+    val photoFormat: PhotoFormat,
+    val estimatedBytes: Long,
+    val destination: Path?,
+    val photosDestination: Path?,
+)
+
+/** One line of the engine list in the dialog: shown when two or more engines are set up. */
+data class EngineTick(val id: String, val name: String, val ticked: Boolean)
 
 /** What the choices come to, worked out from the open sequence and the engine. [problems] stop the start. */
 data class ExportSummary(
@@ -106,7 +129,12 @@ data class ExportSummary(
     /** The new folder the photos will be saved in, when they are saved. */
     val photosDestination: Path? = null,
     val problems: List<String> = emptyList(),
+    /** The engines that will export, one after another; [estimatedBytes] is the total over all of them. */
+    val engines: List<EngineSummary> = emptyList(),
+    /** The set-up engines to tick from; empty unless two or more are set up. */
+    val engineChoices: List<EngineTick> = emptyList(),
 ) {
+    val multiple: Boolean get() = engines.size > 1
     val canStart: Boolean get() = problems.isEmpty()
 }
 
@@ -124,6 +152,10 @@ sealed interface ExportRun {
         val secondsLeft: Long?,
         val note: String?,
         val continued: Boolean,
+        /** The engine being made, which one of [engineCount] it is (from 1); with one engine there is nothing to say. */
+        val engine: String? = null,
+        val engineNumber: Int = 1,
+        val engineCount: Int = 1,
     ) : ExportRun {
         val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
     }
@@ -140,13 +172,52 @@ sealed interface ExportRun {
     /** [canContinue]: finished chunks are kept. [canRestart]: the earlier work does not fit and can be discarded. */
     data class Failed(val reason: String, val canContinue: Boolean = false, val canRestart: Boolean = false) : ExportRun
 
-    data class Cancelled(val canContinue: Boolean, val done: Int) : ExportRun
+    data class Cancelled(val canContinue: Boolean, val done: Int, val results: List<EngineResult> = emptyList()) : ExportRun
+
+    /**
+     * The end of an export with several engines: what each engine made. [expected] is how many engines the export
+     * had; fewer results are listed when a continued export made only the rest.
+     */
+    data class Results(val results: List<EngineResult>, val expected: Int) : ExportRun {
+        val allFinished: Boolean get() = results.size == expected && results.all { it.state == EngineResult.State.FINISHED }
+        val canContinue: Boolean get() = results.any { it.canContinue }
+    }
+}
+
+/** How one engine of an export ended. */
+data class EngineResult(
+    val engine: String,
+    val state: State,
+    val file: Path? = null,
+    val photos: Path? = null,
+    val total: Int = 0,
+    val missing: List<MissingFrame> = emptyList(),
+    val reason: String? = null,
+    val canContinue: Boolean = false,
+    val canRestart: Boolean = false,
+) {
+    enum class State { FINISHED, INCOMPLETE, FAILED, CANCELLED, NOT_STARTED }
+
+    /** A line for the end view: the engine and what became of it. */
+    val text: String
+        get() {
+            val name = ExportController.engineName(engine)
+            val made = listOfNotNull(file?.let { "video $it" }, photos?.let { "photos $it" }).joinToString(", ")
+            return when (state) {
+                State.FINISHED -> "$name: finished, $made"
+                State.INCOMPLETE -> "$name: INCOMPLETE, ${missing.size} of $total frames are missing" + if (made.isEmpty()) ", nothing kept" else " ($made, not a finished result)"
+                State.FAILED -> "$name: failed. ${reason.orEmpty()}"
+                State.CANCELLED -> "$name: stopped before it finished"
+                State.NOT_STARTED -> "$name: not started"
+            }
+        }
 }
 
 /** An export that stopped with finished chunks, found when the sequence is opened again. */
 data class ResumeOffer(val form: ExportForm, val chunks: Int, val frames: Int, val total: Int, val engine: String = "") {
     val text: String
         get() = "An export of $total frames with ${ExportController.engineName(engine)} was stopped after $frames of them ($chunks finished chunks). " +
+            (form.engines?.size?.takeIf { it > 1 }?.let { "It was one of $it engines; continuing also makes the ones not started. " } ?: "") +
             "Continue from there, or leave it?"
 }
 
@@ -202,6 +273,20 @@ class ExportController(
     @Volatile
     private var lastEngine: String? = null
 
+    /** The engines of the export that runs or ran last, in order, and those of them this run makes. */
+    @Volatile
+    private var groupIds: List<String> = emptyList()
+
+    @Volatile
+    private var plan: List<String> = emptyList()
+
+    /** How the engines of this export have ended so far, and (kept for Continue) of the last export. */
+    @Volatile
+    private var doneResults: List<EngineResult> = emptyList()
+
+    @Volatile
+    private var lastResults: List<EngineResult> = emptyList()
+
     /** The names the controller made itself, and what they were made from; a name equal to its own is not edited by the user. */
     private var autoFile: String? = null
     private var autoPhotos: String? = null
@@ -212,6 +297,7 @@ class ExportController(
     init {
         scope.launch { _run.collect { app.setExporting(isRunning) } }
         scope.launch { engines.status.collect { recompute() } }
+        scope.launch { engines.all.collect { recompute() } }
     }
 
     // ---- the dialog ----
@@ -271,7 +357,8 @@ class ExportController(
      * engine; an edited name is never changed.
      */
     private fun withDefaultNames(form: ExportForm, project: Project, fillBlank: Boolean = true): ExportForm {
-        val engine = currentEngine()
+        // With several engines ticked the name is a base: each output gets its engine id added.
+        val engine = if (ticked(project, form).size > 1) null else currentEngine()
         val base = baseName(project) + (engine?.let { "-$it" } ?: "")
         val key = (engine ?: "") to base
         var f = form
@@ -317,7 +404,36 @@ class ExportController(
             val named = withDefaultNames(_form.value, project, fillBlank = false)
             if (named != _form.value) _form.value = named
         }
-        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summarize(project, _form.value, engines.status.value)
+        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summaryOf(project, _form.value)
+    }
+
+    /** The set-up engines the form would export with, in order; just the active one unless two or more are set up. */
+    private fun ticked(project: Project, form: ExportForm): List<String> {
+        val setUp = project.setUpEngines.map { it.id }
+        if (setUp.size < 2) return listOf(project.engine.id)
+        val chosen = form.engines ?: return listOf(project.engine.id.takeIf { it in setUp } ?: setUp.first())
+        return setUp.filter { it in chosen }
+    }
+
+    private fun summaryOf(project: Project, form: ExportForm): ExportSummary {
+        val ids = ticked(project, form)
+        val status = engines.status.value
+        val targets = if (ids == listOf(project.engine.id)) {
+            listOf(Target(status.installed?.id ?: status.option?.engine?.id ?: project.engine.id, status))
+        } else {
+            ids.map { id -> Target(id, engines.statusOf(id) ?: EngineStatus(problem = "${engineName(id)} has not been looked at yet. Try again in a moment.")) }
+        }
+        val setUp = project.setUpEngines.map { it.id }
+        val choices = if (setUp.size < 2) emptyList() else setUp.map { EngineTick(it, engineName(it), it in ids) }
+        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices)
+    }
+
+    /** Ticks or unticks [id] in the engine list of the dialog. */
+    fun toggleEngine(id: String) {
+        val project = app.sequence.value?.project ?: return
+        val now = ticked(project, _form.value)
+        val next = if (id in now) now - id else project.setUpEngines.map { it.id }.filter { it in now || it == id }
+        update { it.copy(engines = next) }
     }
 
     private fun workRoot(project: Project): Path = wiring.workBase.toAbsolutePath().resolve(Session.workName(Path.of(project.sourceFolder)))
@@ -347,9 +463,26 @@ class ExportController(
         return p ?: path.toAbsolutePath().root ?: path
     }
 
+    /** One engine of an export, with the status it is looked at through. */
+    private data class Target(val id: String, val status: EngineStatus)
+
     /** Checks the choices against the sequence, the engine, the destination and the disk. Reads files, writes none. */
-    internal fun summarize(project: Project, form: ExportForm, status: EngineStatus): ExportSummary {
+    internal fun summarize(project: Project, form: ExportForm, status: EngineStatus): ExportSummary =
+        summarizeFor(project, form, listOf(Target(status.installed?.id ?: status.option?.engine?.id ?: project.engine.id, status)), names = false)
+
+    /**
+     * The summary for [targets], which are exported one after another. With [names] (several engines) each output name
+     * holds the engine id, and a problem names its engine. [formatOf] is the photo format chosen for an engine.
+     */
+    private fun summarizeFor(
+        project: Project,
+        form: ExportForm,
+        targets: List<Target>,
+        names: Boolean,
+        formatOf: (String) -> PhotoFormat? = { form.photoFormat },
+    ): ExportSummary {
         val problems = ArrayList<String>()
+        if (targets.isEmpty()) problems += "Tick at least one engine to export with."
         val count = project.frames.size
         val first = form.first
         val last = if (form.last <= 0) count else form.last
@@ -369,109 +502,142 @@ class ExportController(
         val seconds = frames.toDouble() * form.rate.denominator / form.rate.numerator
         val estimated = if (size != null) form.preset.estimatedBytes(size, frames) else 0L
 
-        // The photo format: what the engine can make, then the choice or the default.
-        val option = status.option
-        val unavailable = unavailableFormats(option)
-        val default = if (unavailable[PhotoFormat.TIFF16] == null) PhotoFormat.TIFF16 else PhotoFormat.TIFF8
-        val chosen = form.photoFormat
-        val format = chosen?.takeIf { unavailable[it] == null } ?: default
-        val formatNotice = if (chosen != null && unavailable[chosen] != null) {
-            "Your earlier choice, ${formatTitle(chosen)}, is not available with this engine (${unavailable[chosen]}), so ${formatTitle(default)} is used."
-        } else null
-        val sixteen = format.bitsPerSample == 16
-
-        // The final bit depth, and what the user must know before starting.
-        var depthText = ""
-        var depthWarning: String? = null
-        var photoshop: String? = null
-        if (option == null || status.installed == null) {
-            problems += status.problem ?: "No engine is ready yet."
-        } else {
-            val engine = if (option.engine == EngineKind.ADOBE) "Adobe" else "RawTherapee"
-            when (val depth = if (sixteen) status.bitDepth else BitDepth.EightBit) {
-                BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine ${status.installed.version} passed the check on this machine."
-                BitDepth.EightBit -> {
-                    depthText = "Final bit depth: 8-bit final" + if (format == PhotoFormat.JPEG) " (JPEG)." else " (TIFF)."
-                    depthWarning = "This is an 8-bit final: the photos are developed to 8 bits before the video is made, " +
-                        "so gradients such as skies can show banding." +
-                        // Only when the engine left no other choice; someone who chose 8-bit is not told to install Photoshop.
-                        if (chosen == null && option.isEightBitFinal) " Install Photoshop for 16-bit." else ""
-                }
-                BitDepth.Checking -> {
-                    depthText = "Final bit depth: being checked."
-                    problems += "The engine's 16-bit check is still running. Start the export when it has finished."
-                }
-                is BitDepth.CheckFailed -> {
-                    depthText = "Final bit depth: not 16-bit."
-                    problems += "$engine ${status.installed.version} did not pass the 16-bit check: ${depth.message}"
-                }
-                BitDepth.NotChecked, null -> {
-                    depthText = "Final bit depth: not checked yet."
-                    depthWarning = "$engine ${status.installed.version} has not been checked on this machine, so it is not called 16-bit yet. " +
-                        "Keylapse checks it on your first photo when the export starts, which takes a moment, and stops if it does not pass."
+        // Each engine: the photo format it can make, the final bit depth, and what the user must know before starting.
+        val engineSummaries = ArrayList<EngineSummary>()
+        val unavailableBy = LinkedHashMap<String, Map<PhotoFormat, String>>()
+        var formatNotice: String? = null
+        for (t in targets) {
+            val status = t.status
+            val label = engineName(t.id)
+            fun problem(text: String) { problems += if (names) "$label: $text" else text }
+            val option = status.option
+            val unavailable = unavailableFormats(option)
+            unavailableBy[t.id] = unavailable
+            val default = if (unavailable[PhotoFormat.TIFF16] == null) PhotoFormat.TIFF16 else PhotoFormat.TIFF8
+            val chosen = formatOf(t.id)
+            val format = chosen?.takeIf { unavailable[it] == null } ?: default
+            if (chosen != null && unavailable[chosen] != null) {
+                if (names) {
+                    problems += "$label cannot make ${formatTitle(chosen)} (${unavailable[chosen]}). Choose another photo format, or untick $label."
+                } else {
+                    formatNotice = "Your earlier choice, ${formatTitle(chosen)}, is not available with this engine (${unavailable[chosen]}), so ${formatTitle(default)} is used."
                 }
             }
-            if (option.engine == EngineKind.ADOBE && !option.isEightBitFinal) {
-                photoshop = "Keylapse will open Photoshop to render your frames and will keep it busy until the export ends." +
-                    if (mac) " macOS may ask for Automation access." else ""
+            val sixteen = format.bitsPerSample == 16
+            var depthText = ""
+            var depthWarning: String? = null
+            var photoshop: String? = null
+            if (option == null || status.installed == null) {
+                problem(status.problem ?: "No engine is ready yet.")
+            } else {
+                val engine = if (option.engine == EngineKind.ADOBE) "Adobe" else "RawTherapee"
+                when (val depth = if (sixteen) status.bitDepth else BitDepth.EightBit) {
+                    BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine ${status.installed.version} passed the check on this machine."
+                    BitDepth.EightBit -> {
+                        depthText = "Final bit depth: 8-bit final" + if (format == PhotoFormat.JPEG) " (JPEG)." else " (TIFF)."
+                        depthWarning = "This is an 8-bit final: the photos are developed to 8 bits before the video is made, " +
+                            "so gradients such as skies can show banding." +
+                            // Only when the engine left no other choice; someone who chose 8-bit is not told to install Photoshop.
+                            if (chosen == null && option.isEightBitFinal) " Install Photoshop for 16-bit." else ""
+                    }
+                    BitDepth.Checking -> {
+                        depthText = "Final bit depth: being checked."
+                        problem("The engine's 16-bit check is still running. Start the export when it has finished.")
+                    }
+                    is BitDepth.CheckFailed -> {
+                        depthText = "Final bit depth: not 16-bit."
+                        problems += "$engine ${status.installed.version} did not pass the 16-bit check: ${depth.message}"
+                    }
+                    BitDepth.NotChecked, null -> {
+                        depthText = "Final bit depth: not checked yet."
+                        depthWarning = "$engine ${status.installed.version} has not been checked on this machine, so it is not called 16-bit yet. " +
+                            "Keylapse checks it on your first photo when the export starts, which takes a moment, and stops if it does not pass."
+                    }
+                }
+                if (option.engine == EngineKind.ADOBE && !option.isEightBitFinal) {
+                    photoshop = "Keylapse will open Photoshop to render your frames and will keep it busy until the export ends." +
+                        if (mac) " macOS may ask for Automation access." else ""
+                }
             }
+            status.versionChange?.let {
+                problems += if (t.id == project.engine.id) {
+                    "The engine was updated to ${it.installed.version}. Accept or decline that in the Engine panel before exporting."
+                } else {
+                    "$label was updated to ${it.installed.version} since its settings were made with ${it.locked.version}. " +
+                        "Switch to $label and accept that in the Engine panel before exporting, or untick $label."
+                }
+            }
+            engineSummaries += EngineSummary(
+                t.id, label, depthText, depthWarning, photoshop, format, estimated, null, null,
+            )
         }
-        status.versionChange?.let { problems += "The engine was updated to ${it.installed.version}. Accept or decline that in the Engine panel before exporting." }
 
         // Destination: never the source folder, never an existing file.
-        var destination: Path? = null
         val source = runCatching { Path.of(project.sourceFolder).toRealPath() }.getOrNull()
         if (source == null) {
             problems += "The source folder is not there, so the photos cannot be rendered."
         }
+        val destinations = HashMap<String, Path>()
         if (!save.video) {
             // No video: nothing to choose here.
         } else if (form.folder.isBlank() || form.fileName.isBlank()) {
             problems += "Choose where to save the video."
         } else {
             val folder = runCatching { Path.of(form.folder).toAbsolutePath() }.getOrNull()
-            val name = form.fileName.trim().let { if (it.endsWith(".mov", ignoreCase = true)) it else "$it.mov" }
-            if (folder == null || runCatching { Path.of(name).fileName.toString() }.getOrNull() != name) {
+            val typed = form.fileName.trim()
+            val stem = if (typed.endsWith(".mov", ignoreCase = true)) typed.dropLast(4) else typed
+            val fileNames = targets.associate { it.id to if (names) "$stem-${it.id}.mov" else if (typed.endsWith(".mov", ignoreCase = true)) typed else "$typed.mov" }
+            if (folder == null || fileNames.values.any { runCatching { Path.of(it).fileName.toString() }.getOrNull() != it }) {
                 problems += "That folder or file name cannot be used."
             } else if (!Files.isDirectory(folder)) {
                 problems += "The folder $folder does not exist."
             } else {
                 val real = folder.toRealPath()
-                destination = real.resolve(name)
                 if (source != null && real.startsWith(source)) {
                     problems += "That is your photo folder. Keylapse never writes there; choose another folder."
-                } else if (Files.exists(destination, NOFOLLOW_LINKS)) {
-                    problems += "$name already exists in that folder and is not replaced. Choose another name."
+                }
+                for ((id, name) in fileNames) {
+                    val destination = real.resolve(name)
+                    destinations[id] = destination
+                    if (source == null || !real.startsWith(source)) {
+                        if (Files.exists(destination, NOFOLLOW_LINKS)) problems += "$name already exists in that folder and is not replaced. Choose another name."
+                    }
                 }
             }
         }
 
         // The photo folder: new, never in the source folder, never an existing one.
-        var photosDestination: Path? = null
+        val photoDestinations = HashMap<String, Path>()
         if (save.photos) {
-            val name = form.photosName.trim()
+            val typed = form.photosName.trim()
             val parent = runCatching { Path.of(form.photosFolder).toAbsolutePath() }.getOrNull()
-            if (form.photosFolder.isBlank() || name.isBlank()) {
+            val folderNames = targets.associate { it.id to if (names) "$typed-${it.id}" else typed }
+            if (form.photosFolder.isBlank() || typed.isBlank()) {
                 problems += "Choose a new folder for the photos."
-            } else if (parent == null || runCatching { Path.of(name).fileName.toString() }.getOrNull() != name) {
+            } else if (parent == null || folderNames.values.any { runCatching { Path.of(it).fileName.toString() }.getOrNull() != it }) {
                 problems += "That photo folder or its name cannot be used."
             } else if (!Files.isDirectory(parent)) {
                 problems += "The folder $parent does not exist."
             } else {
                 val real = parent.toRealPath()
-                photosDestination = real.resolve(name)
                 if (source != null && real.startsWith(source)) {
                     problems += "That is your photo folder. Keylapse never writes there; choose another place for the exported photos."
-                } else if (Files.exists(photosDestination, NOFOLLOW_LINKS)) {
-                    problems += "$name already exists in that folder and is not replaced. Choose another name."
+                }
+                for ((id, name) in folderNames) {
+                    val photosDestination = real.resolve(name)
+                    photoDestinations[id] = photosDestination
+                    if (source == null || !real.startsWith(source)) {
+                        if (Files.exists(photosDestination, NOFOLLOW_LINKS)) problems += "$name already exists in that folder and is not replaced. Choose another name."
+                    }
                 }
             }
         }
 
-        // Disk space, before any rendering.
+        // Disk space, before any rendering. All outputs of all the engines are counted together; the working files of
+        // one engine are removed before the next starts, so the largest of them is enough.
         var spaces: Map<PhotoFormat, Long> = emptyMap()
         var photoSpaces: Map<PhotoFormat, Long> = emptyMap()
-        if (frames > 0 && (size != null || !save.video)) {
+        if (frames > 0 && (size != null || !save.video) && targets.isNotEmpty()) {
             val plan = ChunkPlan(listOf(FrameJob(Path.of("x"), first, emptyMap())) + (first + 1..last).map { FrameJob(Path.of("x"), it, emptyMap()) }, native.width, native.height)
             fun need(f: PhotoFormat) = try {
                 DiskSpace.requiredBytes(plan, settings, f, save)
@@ -483,14 +649,15 @@ class ExportController(
             } catch (e: ArithmeticException) {
                 Long.MAX_VALUE
             }
-            val photoTotal = if (save.photos) photoNeed(format) else 0L
+            fun plus(a: Long, b: Long) = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+            val formats = engineSummaries.map { it.photoFormat }
+            val photoTotal = if (save.photos) formats.fold(0L) { acc, f -> plus(acc, photoNeed(f)) } else 0L
             val work = nearestExisting(workRoot(project))
-            val photoParent = photosDestination?.parent
+            val photoParent = photoDestinations.values.firstOrNull()?.parent
             // The photos and the working files may share a disk: then one budget has to hold both.
             val shared = photoParent != null && PhotoFiles.sameVolume(work, photoParent)
             val extra = if (shared) photoTotal else 0L
-            fun plus(a: Long, b: Long) = if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
-            val required = plus(need(format), extra)
+            val required = plus(formats.maxOf { need(it) }, extra)
             spaces = PhotoFormat.entries.associateWith { need(it) }
             photoSpaces = PhotoFormat.entries.associateWith { photoNeed(it) }
             val free = wiring.disk.availableBytes(work)
@@ -501,19 +668,33 @@ class ExportController(
                 val room = wiring.disk.availableBytes(photoParent)
                 if (room < photoTotal) problems += "Not enough free disk space for the photos: about ${sizeText(photoTotal)} are needed in ${tilde(photoParent)} and ${sizeText(room)} are free."
             }
-            destination?.parent?.let { folder ->
+            destinations.values.firstOrNull()?.parent?.let { folder ->
+                val all = estimated * targets.size
                 val room = wiring.disk.availableBytes(folder)
-                if (room < estimated) problems += "Not enough free disk space for the video: about ${sizeText(estimated)} are needed in ${tilde(folder)} and ${sizeText(room)} are free."
+                if (room < all) problems += "Not enough free disk space for the video${if (names) "s" else ""}: about ${sizeText(all)} are needed in ${tilde(folder)} and ${sizeText(room)} are free."
             }
         }
 
         val frameText = if (frames == 0) "" else "$frames frames at ${rateText(form.rate)} fps = ${lengthText(seconds)}"
+        val withOutputs = engineSummaries.map { it.copy(destination = destinations[it.id], photosDestination = photoDestinations[it.id]) }
+        val one = withOutputs.singleOrNull()
+        // A format is available only when every engine can make it.
+        fun reason(f: PhotoFormat): String? {
+            val reasons = unavailableBy.entries.mapNotNull { (id, m) -> m[f]?.let { id to it } }
+            return when {
+                reasons.isEmpty() -> null
+                names -> reasons.joinToString("; ") { "${engineName(it.first)}: ${it.second}" }
+                else -> reasons.first().second
+            }
+        }
         return ExportSummary(
             frames = frames, firstFrame = first, lastFrame = last, lengthSeconds = seconds, lengthText = frameText,
-            size = size, estimatedBytes = estimated, bitDepthText = depthText, bitDepthWarning = depthWarning,
-            photoshopNotice = photoshop, photoFormat = format, formatNotice = formatNotice,
-            formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], photoSpaces[it], unavailable[it]) },
-            technical = form.preset.technical, destination = destination, photosDestination = photosDestination, problems = problems,
+            size = size, estimatedBytes = estimated * targets.size, bitDepthText = one?.bitDepthText.orEmpty(), bitDepthWarning = one?.bitDepthWarning,
+            photoshopNotice = one?.photoshopNotice, photoFormat = withOutputs.firstOrNull()?.photoFormat ?: PhotoFormat.TIFF16, formatNotice = formatNotice,
+            formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], photoSpaces[it], reason(it)) },
+            technical = form.preset.technical, destination = withOutputs.firstOrNull()?.destination,
+            photosDestination = withOutputs.firstOrNull()?.photosDestination, problems = problems,
+            engines = withOutputs,
         )
     }
 
@@ -534,7 +715,11 @@ class ExportController(
     /** Starts the export of the current choices from the beginning, discarding any earlier unfinished one. */
     fun start(): Job? {
         recompute()
-        return if (_summary.value.canStart) begin(_form.value, restart = true) else null
+        val project = app.sequence.value?.project ?: return null
+        if (!_summary.value.canStart) return null
+        val ids = ticked(project, _form.value)
+        // Remember what was ticked at the start, so a continued export makes the same ones.
+        return begin(_form.value.copy(engines = if (ids == listOf(project.engine.id)) null else ids), restart = true)
     }
 
     /** Continues the stopped export that [resumeOffer] describes, from its last finished chunk. */
@@ -545,24 +730,37 @@ class ExportController(
     }
 
     /** Starts again from the beginning with the choices of the last export; for an earlier export that cannot be continued. */
-    fun restart(): Job? = lastForm?.let { begin(it, restart = true, engine = lastEngine) }
+    fun restart(): Job? = lastForm?.let { begin(it, restart = true, engine = lastEngine, only = lastResults.filter { r -> r.canRestart }.map { r -> r.engine }.ifEmpty { null }) }
         ?: _offer.value?.let { begin(it.form, restart = true, engine = it.engine.ifBlank { null }) }
 
-    /** [engine]: the engine the export must be made with (a continued export); null means the one in use. */
-    private fun begin(form: ExportForm, restart: Boolean, engine: String? = null): Job? {
-        if (isRunning || app.sequence.value == null) return null
+    /**
+     * [engine]: the engine the export must be made (or, with several engines, made first) when it is a continued
+     * export; null means the one in use. [only]: with several engines and [restart], the ones to make again.
+     */
+    private fun begin(form: ExportForm, restart: Boolean, engine: String? = null, only: List<String>? = null): Job? {
+        if (isRunning) return null
+        val project = app.sequence.value?.project ?: return null
         lastForm = form
         lastEngine = engine
         activeEngine = engine
-        // Only the offer being continued goes; the others stay.
-        val going = _offers.value.firstOrNull { it.engine == (engine ?: "") && it.form == form }
-        if (going != null) setOffers(_offers.value - going) else if (restart) setOffers(_offers.value.filter { it.engine != (engine ?: currentEngine()) })
+        plan = emptyList()
+        doneResults = emptyList()
+        val group = groupOf(project, form, engine)
+        groupIds = group
+        if (group.size > 1) {
+            // Every engine of the group is going to be made, so none of their offers stays.
+            setOffers(_offers.value.filter { it.engine !in group })
+        } else {
+            // Only the offer being continued goes; the others stay.
+            val going = _offers.value.firstOrNull { it.engine == (engine ?: "") && it.form == form }
+            if (going != null) setOffers(_offers.value - going) else if (restart) setOffers(_offers.value.filter { it.engine != (engine ?: currentEngine()) })
+        }
         _form.value = form
         _dialog.value = true
         _run.value = ExportRun.Checking("Getting ready")
         val started = scope.launch(ioContext) {
             try {
-                execute(form, restart, engine)
+                execute(form, restart, engine, only)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -574,6 +772,10 @@ class ExportController(
         job = started
         return started
     }
+
+    /** The engines an export with [form] is made of, in order: the ticked ones, or the one wanted, or the one in use. */
+    private fun groupOf(project: Project, form: ExportForm, engine: String?): List<String> =
+        form.engines?.takeIf { it.isNotEmpty() } ?: listOf(engine ?: currentEngine() ?: project.engine.id)
 
     /** Stops the export. Finished chunks stay, so it can be continued. */
     fun cancel() {
@@ -593,39 +795,124 @@ class ExportController(
     private fun afterCancel() {
         val keep = hasFinishedChunks()
         val done = (_run.value as? ExportRun.Running)?.done ?: 0
-        if (!keep) discardFiles()
-        note("Cancelled; ${if (keep) "finished chunks are kept" else "nothing was kept"}")
-        _run.value = ExportRun.Cancelled(keep, done)
+        val project = app.sequence.value?.project
+        val several = groupIds.size > 1
+        // With several engines the one that was stopped, and those not started, can be continued.
+        val canContinue = if (several) project != null && activeEngine?.let { Files.exists(requestFile(project, it)) } == true else keep
+        val results = if (several) stoppedResults() else emptyList()
+        if (!keep) discardFiles(keepRequest = several)
+        note("Cancelled; ${if (canContinue) "finished chunks are kept" else "nothing was kept"}")
+        _run.value = ExportRun.Cancelled(canContinue, done, results)
+    }
+
+    /** What each engine of a stopped export came to: those made, the one stopped and those not started. */
+    private fun stoppedResults(): List<EngineResult> {
+        val made = doneResults
+        val rest = plan.filter { id -> made.none { it.engine == id } }.map { id ->
+            EngineResult(id, if (id == activeEngine) EngineResult.State.CANCELLED else EngineResult.State.NOT_STARTED, canContinue = true)
+        }
+        return (made + rest).sortedBy { groupIds.indexOf(it.engine) }
     }
 
     @OptIn(ExperimentalPathApi::class)
-    private fun discardFiles() {
+    private fun discardFiles(keepRequest: Boolean = false) {
         val project = app.sequence.value?.project ?: return
         try {
             journal?.deleteRecursively()
-            activeEngine?.let { deleteRequest(project, it) }
+            if (!keepRequest) activeEngine?.let { deleteRequest(project, it) }
         } catch (_: IOException) {
         }
         journal = null
     }
 
-    private suspend fun execute(form: ExportForm, restart: Boolean, wanted: String?) {
+    private suspend fun execute(form: ExportForm, restart: Boolean, wanted: String?, only: List<String>?) {
         note("Export started${if (restart) "" else " (continuing)"}")
         val status = engines.refresh()
         val seq = app.sequence.value ?: return fail("No sequence is open.")
-        val project = seq.project // from here on, edits do not change this export
-        val summary = summarize(project, form, status)
+        val project = seq.project // from here on, edits and engine switches do not change this export
+        val group = groupOf(project, form, wanted)
+        val multi = group.size > 1
+        groupIds = group
+        // The engines this run makes, in order. A continued export makes the one stopped first, then the ones not
+        // started (their request files are still there; a finished one has removed its own).
+        val run: List<String> = when {
+            !multi -> group
+            restart -> only?.let { keep -> group.filter { it in keep } } ?: group
+            else -> group.filter { Files.exists(requestFile(project, it)) }.let { left -> listOfNotNull(wanted?.takeIf { it in left }) + left.filter { it != wanted } }
+        }
+        if (run.isEmpty()) return fail("Nothing is left to continue.")
+        plan = run
+        doneResults = if (restart && only == null) emptyList() else lastResults.filter {
+            it.engine in group && it.engine !in run && (it.state == EngineResult.State.FINISHED || it.state == EngineResult.State.INCOMPLETE)
+        }
+        lastResults = doneResults
+
+        val activeStatus = run.size == 1 && (run[0] == project.engine.id || form.engines == null)
+        val targets = if (activeStatus) {
+            listOf(Target(status.installed?.id ?: status.option?.engine?.id ?: project.engine.id, status))
+        } else {
+            run.map { id -> Target(id, engines.statusOf(id) ?: EngineStatus(problem = "${engineName(id)} could not be looked at.")) }
+        }
+        // A continued engine keeps the format it began with; each of the others has its own request.
+        val stored = if (restart || !multi) emptyMap() else run.associateWith { readRequest(requestFile(project, it))?.photoFormat }
+        val summary = summarizeFor(project, form, targets, names = multi) { id -> if (restart || !multi || id == wanted) form.photoFormat else stored[id] }
         if (summary.problems.isNotEmpty()) return fail(summary.problems.joinToString(" "))
-        val option = checkNotNull(status.option)
-        val format = summary.photoFormat
-        val installed = checkNotNull(status.installed)
-        if (wanted != null && installed.id != wanted) {
+        val installed = checkNotNull(targets[0].status.installed)
+        if (form.engines == null && wanted != null && installed.id != wanted) {
             return fail("This export was made with ${engineName(wanted)}, but the sequence uses ${engineName(installed.id)}. Switch the sequence to ${engineName(wanted)} to continue it.")
         }
-        activeEngine = installed.id
+        val source = Path.of(project.sourceFolder).toRealPath()
+        val saved = form.copy(engines = if (multi) group else form.engines)
+        if (multi) {
+            // Every engine of the run is written down first, so a stopped export can be continued with the ones not started.
+            run.forEachIndexed { i, id -> writeRequest(requestFile(project, id), saved.copy(photoFormat = summary.engines[i].photoFormat), id) }
+        }
+
+        for ((i, id) in run.withIndex()) {
+            val result = try {
+                activeEngine = id
+                if (multi) lastEngine = id
+                runEngine(project, id, targets[i].status, summary.engines[i], saved, restart, source, doneResults.size + 1, group.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!multi) throw e
+                note("Failed: ${e.message ?: e.javaClass.simpleName}")
+                EngineResult(id, EngineResult.State.FAILED, reason = "The export could not be done: ${e.message ?: e.javaClass.simpleName}", canContinue = hasFinishedChunks())
+            }
+            doneResults = doneResults + result
+            lastResults = doneResults
+        }
+        val results = doneResults.sortedBy { group.indexOf(it.engine) }
+        if (multi) {
+            lastEngine = results.firstOrNull { it.canContinue }?.engine
+            _run.value = ExportRun.Results(results, group.size)
+            return
+        }
+        val r = results.last()
+        _run.value = when (r.state) {
+            EngineResult.State.FINISHED -> ExportRun.Finished(r.file, r.total, r.photos)
+            EngineResult.State.INCOMPLETE -> ExportRun.Incomplete(r.file, r.missing, r.total, r.photos)
+            else -> ExportRun.Failed(r.reason.orEmpty(), r.canContinue, r.canRestart)
+        }
+    }
+
+    /** Makes the export of one engine from its own keyframes and deflicker result, and says how it ended. Nothing else changes. */
+    private suspend fun runEngine(
+        project: Project, id: String, status: EngineStatus, summary: EngineSummary, form: ExportForm, restart: Boolean,
+        source: Path, number: Int, count: Int,
+    ): EngineResult {
+        fun failed(reason: String): EngineResult {
+            note("Not started: $reason")
+            return EngineResult(id, EngineResult.State.FAILED, reason = reason)
+        }
+        val option = status.option ?: return failed("${engineName(id)} is not ready.")
+        val installed = status.installed ?: return failed("${engineName(id)} is not ready.")
+        val format = summary.photoFormat
+        // This engine's own record: its keyframes, base values and deflicker result.
+        val view = if (id == project.engine.id) project else project.withEngine(project.engineRef(id))
         val target = if (form.save.video) checkNotNull(summary.destination) else null
         val photosTarget = if (form.save.photos) checkNotNull(summary.photosDestination) else null
-        val source = Path.of(project.sourceFolder).toRealPath()
         val work = WorkingFolder.create(wiring.workBase, Session.workName(Path.of(project.sourceFolder)), source)
         val verifyFolder = work.finals.resolve("verify")
 
@@ -633,7 +920,7 @@ class ExportController(
         val stored = VerificationStore(wiring.verificationFolder).lookup(installed.id, installed.version)
         if (!option.isEightBitFinal && stored?.allows(format) != true) {
             _run.value = ExportRun.Checking("Checking ${installed.id} ${installed.version} on your first photo")
-            val sample = session.sampleFile() ?: return fail("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
+            val sample = session.sampleFile() ?: return failed("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
             val record = try {
                 wiring.verifier(VerificationStore(wiring.verificationFolder)).verify(wiring.engineFor(option, verifyFolder), installed.version, sample)
             } finally {
@@ -641,14 +928,16 @@ class ExportController(
             }
             engines.refresh()
             if (!record.allows(format)) {
-                return fail("${installed.id} ${installed.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
+                return failed("${installed.id} ${installed.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
             }
         }
 
         val controls = wiring.engineFor(option, verifyFolder).controls(installed.version)
-        val jobFactory = PreviewJobs(project, controls)
-        val jobs = (summary.firstFrame..summary.lastFrame).map { jobFactory.job(it) }
-        val native = nativeSize(project, summary.firstFrame)
+        val jobFactory = PreviewJobs(view, controls)
+        val first = form.first
+        val last = if (form.last <= 0) project.frames.size else form.last
+        val jobs = (first..last).map { jobFactory.job(it) }
+        val native = nativeSize(project, first)
         val plan = ChunkPlan(jobs, native.width, native.height)
         val settings = form.preset.settings(native.width, form.width)
         val dir = journalDirectory(project, source, installed.id)
@@ -663,11 +952,11 @@ class ExportController(
         )
 
         // What this render is of, for the render record: the project as read now, and the frames it covers.
-        val fingerprint = RenderFingerprint.of(project, project.engine.id)
+        val fingerprint = RenderFingerprint.of(project, id)
         fun remember(complete: Boolean) {
             try {
                 RenderRecordStore(session.renderRecordFile(project)).record(
-                    RenderEntry(project.engine.id, fingerprint, summary.firstFrame, summary.lastFrame, project.frames.size, complete),
+                    RenderEntry(id, fingerprint, first, last, project.frames.size, complete),
                 )
             } catch (e: IOException) {
                 note("Could not write the render record: ${e.message}")
@@ -675,16 +964,17 @@ class ExportController(
         }
         withContext(NonCancellable) { remember(false) }
 
-        val failed = ArrayList<MissingFrame>()
+        val failedFrames = ArrayList<MissingFrame>()
         var done = 0
         var carried = 0
         var continued = false
         var shown: String? = null
+        var result: EngineResult? = null
         val started = nanoTime()
         fun publish() {
             val fresh = done - carried
             val left = if (fresh <= 0 || done >= jobs.size) null else ((nanoTime() - started) / 1e9 / fresh * (jobs.size - done)).toLong()
-            _run.value = ExportRun.Running(done, jobs.size, failed.toList(), left, shown, continued)
+            _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count)
         }
         publish()
         render.render(plan, form.rate, target, dir, restart, photosTarget).flowOn(ioContext).collect { event ->
@@ -694,7 +984,7 @@ class ExportController(
                 is RenderEvent.Restarting -> { shown = event.reason; note(event.reason); publish() }
                 is RenderEvent.Retrying -> { shown = "Trying ${event.source.fileName} again: ${event.reason}"; note("Retry ${event.source.fileName}: ${event.reason}"); publish() }
                 is RenderEvent.Skipped -> {
-                    failed += event.frame
+                    failedFrames += event.frame
                     done++
                     note("Frame ${event.frame.index} (${event.frame.source.fileName}) failed: ${event.frame.reason}")
                     publish()
@@ -706,35 +996,37 @@ class ExportController(
                     val folder = event.photos
                     if (video != null && (!Files.isRegularFile(video, NOFOLLOW_LINKS) || Files.size(video) == 0L)) {
                         note("Reported success but $video is missing or empty")
-                        _run.value = ExportRun.Failed("The export reported success but the video ${tilde(video)} is missing or empty. Nothing can be trusted from it.")
+                        result = EngineResult(id, EngineResult.State.FAILED, reason = "The export reported success but the video ${tilde(video)} is missing or empty. Nothing can be trusted from it.")
                     } else if (folder != null && !photosPresent(folder, jobs.size)) {
                         note("Reported success but $folder does not hold ${jobs.size} photos")
-                        _run.value = ExportRun.Failed("The export reported success but the photo folder ${tilde(folder)} does not hold all ${jobs.size} photos. Nothing can be trusted from it.")
+                        result = EngineResult(id, EngineResult.State.FAILED, reason = "The export reported success but the photo folder ${tilde(folder)} does not hold all ${jobs.size} photos. Nothing can be trusted from it.")
                     } else {
                         note("Wrote ${video ?: folder}")
-                        _run.value = ExportRun.Finished(video, jobs.size, folder)
-                        withContext(NonCancellable) { remember(failed.isEmpty()) }
+                        result = EngineResult(id, EngineResult.State.FINISHED, video, folder, jobs.size)
+                        withContext(NonCancellable) { remember(failedFrames.isEmpty()) }
                         withContext(NonCancellable) { removeTree(dir); deleteRequest(project, installed.id) }
                     }
                 }
                 is RenderEvent.Incomplete -> {
                     note("Incomplete: ${event.missing.size} of ${jobs.size} frames could not be made")
-                    _run.value = ExportRun.Incomplete(event.file, event.missing, jobs.size, event.photos)
+                    result = EngineResult(id, EngineResult.State.INCOMPLETE, event.file, event.photos, jobs.size, event.missing)
                     withContext(NonCancellable) { deleteRequest(project, installed.id) }
                 }
                 is RenderEvent.ResumeRefused -> {
                     note("Earlier export cannot be continued: ${event.differences.joinToString("; ")}")
-                    _run.value = ExportRun.Failed(
-                        "The earlier export cannot be continued because " + event.differences.joinToString("; ") + ". Nothing was changed.",
+                    result = EngineResult(
+                        id, EngineResult.State.FAILED,
+                        reason = "The earlier export cannot be continued because " + event.differences.joinToString("; ") + ". Nothing was changed.",
                         canRestart = true,
                     )
                 }
                 is RenderEvent.Failed -> {
                     note("Failed: ${event.reason}")
-                    _run.value = ExportRun.Failed(event.reason, canContinue = hasFinishedChunks())
+                    result = EngineResult(id, EngineResult.State.FAILED, reason = event.reason, canContinue = hasFinishedChunks())
                 }
             }
         }
+        return result ?: EngineResult(id, EngineResult.State.FAILED, reason = "The export ended without saying how.", canContinue = hasFinishedChunks())
     }
 
     private fun photosPresent(folder: Path, count: Int): Boolean =
@@ -830,6 +1122,7 @@ class ExportController(
         p["save"] = form.save.cliName
         p["photosFolder"] = form.photosFolder
         p["photosName"] = form.photosName
+        form.engines?.let { p["engines"] = it.joinToString(",") }
         Files.createDirectories(file.parent)
         Files.newBufferedWriter(file).use { p.store(it, "Keylapse export request") }
     }
@@ -855,6 +1148,7 @@ class ExportController(
             save = p.getProperty("save")?.let { SaveMode.parse(it) } ?: SaveMode.VIDEO,
             photosFolder = p.getProperty("photosFolder").orEmpty(),
             photosName = p.getProperty("photosName").orEmpty(),
+            engines = p.getProperty("engines")?.split(",")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() },
         )
     } catch (e: Exception) {
         null
@@ -929,11 +1223,13 @@ class ExportController(
     private fun describe(run: ExportRun): String = when (run) {
         ExportRun.Idle -> "not started"
         is ExportRun.Checking -> "checking: ${run.what}"
-        is ExportRun.Running -> "running, ${run.done} of ${run.total} frames, ${run.failed.size} failed"
+        is ExportRun.Running -> "running, ${run.done} of ${run.total} frames, ${run.failed.size} failed" +
+            if (run.engineCount > 1) ", engine ${run.engineNumber} of ${run.engineCount} (${run.engine})" else ""
         is ExportRun.Finished -> "finished, ${run.frames} frames"
         is ExportRun.Incomplete -> "incomplete, ${run.missing.size} of ${run.total} frames missing"
         is ExportRun.Failed -> "failed: ${run.reason}"
         is ExportRun.Cancelled -> "cancelled after ${run.done} frames"
+        is ExportRun.Results -> "${run.results.size} of ${run.expected} engines ended: " + run.results.joinToString("; ") { it.text }
     }
 
     companion object {
@@ -961,7 +1257,8 @@ class ExportController(
         /** A line for the progress view: "Frame 40 of 120, about 3 min 5 s left". */
         fun progressLine(run: ExportRun.Running): String {
             val left = run.secondsLeft?.let { ", about ${durationText(it)} left" } ?: ""
-            return "${run.done} of ${run.total} frames$left"
+            val which = if (run.engineCount > 1 && run.engine != null) "${engineName(run.engine)}, engine ${run.engineNumber} of ${run.engineCount}: " else ""
+            return "$which${run.done} of ${run.total} frames$left"
         }
     }
 }

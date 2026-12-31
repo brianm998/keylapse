@@ -22,6 +22,11 @@ import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.project.WorkingFolderException
+import io.github.brianm998.keylapse.app.live.Argb
+import io.github.brianm998.keylapse.app.live.DragRenders
+import io.github.brianm998.keylapse.render.preview.PreviewDetail
+import io.github.brianm998.keylapse.render.preview.PreviewInput
+import io.github.brianm998.keylapse.render.preview.PreviewInputProvider
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
@@ -67,6 +72,9 @@ internal class EngineQueues(
     val controls: List<ControlSpec>,
     val boostValues: Map<String, SettingValue>?,
     val approximation: ApproximatePreview?,
+    /** Renders the dragged frame from its 8x proxy; null while previews are not allowed to come from proxies. Not part of [all]. */
+    val drag: PreviewQueue? = null,
+    val dragInputs: PreviewInputProvider? = null,
     /** Why this engine cannot render, once a render found out; null while nothing is wrong. */
     val unavailable: StateFlow<String?>,
     private val job: Job,
@@ -91,6 +99,7 @@ internal class EngineQueues(
     /** Stops every render of this engine and lets go of its files. */
     fun close() {
         all().forEach { it.setFrames(emptyList()) }
+        drag?.setFrames(emptyList())
         job.cancel()
     }
 }
@@ -127,12 +136,16 @@ internal class SequencePreviews(
      * nothing is waiting for the user, playing or exporting. Without it every preview is rendered from the full raw.
      */
     accuracyFor: ((idle: Flow<Boolean>) -> ProxyAccuracy?)? = null,
+    /** For tests: the proxies of an engine that has no accuracy gate; used by the drag renders only, whatever the gate says. */
+    private val dragProxies: ((EngineRef) -> PreviewInputProvider?)? = null,
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
     private class Inputs(
         val project: Project, val boost: Boolean, val playing: Boolean,
         val viewer: Viewport?, val view: View, val busy: Set<String>,
+        /** A slider drag renders the dragged frame itself: the queues keep their jobs and hold all other frames. */
+        val frozen: Boolean,
     )
 
     private val job = SupervisorJob(parent.coroutineContext[Job])
@@ -140,6 +153,7 @@ internal class SequencePreviews(
     private val viewer = MutableStateFlow<Viewport?>(null)
     private val view = MutableStateFlow(View(null, emptySet()))
     private val busy = MutableStateFlow<Set<String>>(emptySet())
+    private val frozen = MutableStateFlow(false)
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
     private var proxyFrames: List<Path>? = null
@@ -177,7 +191,8 @@ internal class SequencePreviews(
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
-            ) { (p, b, pl), (v, w, bs) -> Inputs(p, b, pl, v, w, bs) }
+                frozen,
+            ) { (p, b, pl), (v, w, bs), f -> Inputs(p, b, pl, v, w, bs, f) }
             inputs.conflate().collect { apply(it) }
         }
     }
@@ -189,6 +204,32 @@ internal class SequencePreviews(
     fun setView(current: Int?, visible: Set<Int>) { view.value = View(current, visible) }
 
     fun close() { job.cancel() }
+
+    /**
+     * A slider drag on [frame] begins. While the returned session is open, the queues of the active engine keep their
+     * jobs and hold every frame but the current one (the edits of the drag are not handed to them), and the dragged
+     * frame is rendered from its 8x proxy through [DragSession.request], one render at a time ([published] gets the
+     * pictures on [scope]). Null, with nothing changed, when this frame cannot use a proxy for [project]'s settings:
+     * the drag then behaves as without proxies. [DragSession.close] hands the settings of the project over once.
+     */
+    fun beginDrag(
+        scope: CoroutineScope, project: Project, frame: Int, boost: Boolean,
+        published: (Argb, Map<String, SettingValue>) -> Unit,
+    ): DragSession? {
+        val q = queuesOf(project.engine.id) ?: return null
+        val queue = q.drag ?: return null
+        val provider = q.dragInputs ?: return null
+        val boostValues = if (boost) q.boostValues else null
+        fun jobFor(p: Project): FrameJob {
+            val job = PreviewJobs(p, q.controls).job(frame)
+            return if (boostValues != null) job.boosted(boostValues) else job
+        }
+        fun usesProxy(job: FrameJob) = provider.inputFor(job, PreviewDetail.EIGHTH) is PreviewInput.Proxy
+        if (!usesProxy(jobFor(project))) return null
+        val renders = DragRenders(scope, queue, frame, ::usesProxy, published = published)
+        frozen.value = true
+        return DragSession(renders, ::jobFor) { frozen.value = false }
+    }
 
     private fun apply(inputs: Inputs) {
         val project = inputs.project
@@ -221,6 +262,11 @@ internal class SequencePreviews(
             val isActive = id == activeId
             val p = if (isActive) project else project.viewedThrough(id) ?: continue
             val record = project.recordOf(id)
+            if (isActive && inputs.frozen) {
+                // A drag: no job of the active engine is recomputed until release, and only the current frame may render.
+                q.normal.setHold(true)
+                continue
+            }
             if (q.appliedRecord != record) {
                 val jobs = PreviewJobs(p, q.controls)
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
@@ -305,9 +351,12 @@ internal class SequencePreviews(
         val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
         val boosted = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
         val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
+        // Renders of the dragged frame: always the 8x proxy, never the original, one at a time.
+        val dragProvider = gate?.provider ?: dragProxies?.invoke(ref)
+        val drag = dragProvider?.let { PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = it, detail = PreviewDetail.EIGHTH, fallbackToOriginal = false) }
         val q = EngineQueues(
             ref, normal, before, boosted, boostedBefore, controls, engine.boostValues(ref.version),
-            engine.approximatePreview(), unavailable, child,
+            engine.approximatePreview(), drag, dragProvider, unavailable, child,
         )
         queues[ref.id] = q
         if (gate != null) cs.launch { gate.detail.collect { d -> q.all().forEach { it.setDetail(d) } } }
@@ -334,6 +383,26 @@ internal class SequencePreviews(
         cs.launch {
             combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> busy.update { if (on) it + ref.id else it - ref.id } }
         }
+    }
+}
+
+/** An open drag on one frame; see [SequencePreviews.beginDrag]. */
+internal class DragSession(
+    private val renders: DragRenders,
+    private val jobFor: (Project) -> FrameJob,
+    private val onClose: () -> Unit,
+) {
+    private var open = true
+
+    /** The slider moved; [project] holds the new value. */
+    fun request(project: Project) { if (open) renders.request(jobFor(project)) }
+
+    /** The drag is over (release, or the frame changed): stops the drag renders and lets the queues take the final settings. */
+    fun close() {
+        if (!open) return
+        open = false
+        renders.close()
+        onClose()
     }
 }
 

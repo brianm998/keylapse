@@ -14,6 +14,8 @@ import io.github.brianm998.keylapse.platform.CloneMethod
 import io.github.brianm998.keylapse.platform.DiskSpace
 import io.github.brianm998.keylapse.platform.FileCloner
 import io.github.brianm998.keylapse.project.EngineRef
+import io.github.brianm998.keylapse.corpus.timing.TimingHistory
+import io.github.brianm998.keylapse.corpus.timing.TimingKey
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -53,6 +55,7 @@ class CorpusCommandTest {
             setup = { CorpusSetup(root, store, null, "No corpus token: set KEYLAPSE_CORPUS_TOKEN.") },
             hasTerminal = { terminal },
             ask = { q -> out.append(q); answer },
+            machine = { "local" },
         )
         val code = runCli(
             listOf("corpus", *args), out = { out.appendLine(it) }, err = { out.appendLine(it) },
@@ -71,6 +74,21 @@ class CorpusCommandTest {
         assertTrue(text.contains("small, 24 MP"), text)
         assertTrue(text.contains("stored: local"), text)
         assertTrue(text.contains("case 1-6  active") && text.contains("case 6-12  active"), text)
+    }
+
+    @Test
+    fun listTimesShowsTheGuessThenTheRange() {
+        assertFalse(run(true, null, "list").second.contains("time:"))
+        val guess = run(true, null, "list", "--times").second
+        assertTrue(guess.contains("time: guess") && guess.contains("0 runs, latest none"), guess)
+        val history = TimingHistory(TimingHistory.besideCorpus(root))
+        val key = TimingKey("${sequence.id}:1-6", "rawtherapee", "5.9", "local")
+        listOf(60.0, 62.0, 61.0, 63.0).forEach { history.record(key, it) }
+        history.record(TimingKey("${sequence.id}:1-6", "rawtherapee", "5.9", "runner"), 5.0)
+        val range = run(true, null, "list", "--times").second
+        assertTrue(range.contains("rawtherapee 5.9: range") && range.contains("4 runs, latest 1 min 3 s"), range)
+        assertTrue(range.contains("0 runs, latest none"), "case 6-12 is still a guess: $range")
+        assertEquals(listOf("corpus-run-times.json"), root.parent.toFile().list()!!.filter { it.endsWith(".json") })
     }
 
     @Test
@@ -113,5 +131,8 @@ class CorpusCommandTest {
         assertEquals(EXIT_USAGE, code)
         assertTrue(text.contains("KEYLAPSE_CORPUS_TOKEN"), text)
         assertEquals(EXIT_USAGE, run(true, null, "remove", "seq-24mp-01", "--github").first)
+        val (planCode, planText) = run(true, null, "plan")
+        assertEquals(EXIT_USAGE, planCode)
+        assertTrue(planText.contains("KEYLAPSE_CORPUS_TOKEN"), planText)
     }
 }

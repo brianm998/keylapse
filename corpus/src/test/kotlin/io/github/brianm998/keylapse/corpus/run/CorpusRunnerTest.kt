@@ -17,6 +17,8 @@ import io.github.brianm998.keylapse.platform.DiskSpace
 import io.github.brianm998.keylapse.platform.FileCloner
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.video.StreamInfo
+import io.github.brianm998.keylapse.corpus.timing.RunTimes
+import io.github.brianm998.keylapse.corpus.timing.TimingHistory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -295,5 +297,71 @@ class CorpusRunnerTest {
     companion object {
         const val WIDTH = 32
         const val HEIGHT = 24
+    }
+
+    /** A renderer that makes the clock move by [seconds] on every render. */
+    private class SlowRenderer(val inner: CaseRenderer, val clock: LongArray, var seconds: Double) : CaseRenderer {
+        override fun availability(engineId: String) = inner.availability(engineId)
+        override fun render(job: RenderJob): RenderReport {
+            clock[0] += (seconds * 1e9).toLong()
+            return inner.render(job)
+        }
+    }
+
+    private fun timedRunner(renderer: CaseRenderer, clock: LongArray, times: RunTimes) =
+        CorpusRunner(renderer, { store.sequenceDir(it.id).resolve(CorpusStore.FRAMES) }, null, object : DiskSpace { override fun freeBytes(path: Path): Long? = null }, { clock[0] }, timing = times)
+
+    @Test
+    fun `a slow but correct run passes with a warning and passes are recorded`() {
+        val times = RunTimes(TimingHistory(base.resolve("times.json")), "local")
+        val clock = longArrayOf(0)
+        val slow = SlowRenderer(FakeRenderer(mapOf("alpha" to installed())), clock, 10.0)
+        val one = cases.take(1)
+        repeat(3) { timedRunner(slow, clock, times).run(one, RunOptions(engine = "alpha"), out) }
+        slow.seconds = 100.0
+        val report = timedRunner(slow, clock, times).run(one, RunOptions(engine = "alpha"), out)
+        val r = report.results.single()
+        assertEquals(Status.PASSED, r.status)
+        assertTrue(r.notes.any { it.contains("slower") }, r.notes.toString())
+        assertEquals(4, times.runs(times.key(sequence.id, 1, 6, "alpha", "1.0")))
+    }
+
+    @Test
+    fun `failed runs do not count towards the times`() {
+        val times = RunTimes(TimingHistory(base.resolve("times.json")), "local")
+        val clock = longArrayOf(0)
+        val bad = SlowRenderer(FakeRenderer(mapOf("alpha" to installed()), mapOf("alpha" to Fault.MISSING_IMAGE)), clock, 10.0)
+        val report = timedRunner(bad, clock, times).run(cases.take(1), RunOptions(engine = "alpha"), out)
+        assertEquals(1, report.failed)
+        assertEquals(0, times.runs(times.key(sequence.id, 1, 6, "alpha", "1.0")))
+    }
+
+    @Test
+    fun `a time group runs only its cases, and one long case per night`() {
+        val times = RunTimes(TimingHistory(base.resolve("times.json")), "local")
+        repeat(3) {
+            times.record(times.key(sequence.id, 1, 6, "alpha", "1.0"), 3000.0)
+            times.record(times.key(sequence.id, 6, 12, "alpha", "1.0"), 600.0)
+        }
+        val renderer = FakeRenderer(mapOf("alpha" to installed()))
+        fun names(group: TimeGroup, night: java.time.LocalDate? = null) =
+            timedRunner(renderer, longArrayOf(0), times).run(cases, RunOptions(engine = "alpha", group = group, night = night), out).results.map { it.name }
+
+        assertEquals(listOf("case 1-6 [alpha]"), names(TimeGroup.LONG))
+        assertEquals(listOf("case 6-12 [alpha]"), names(TimeGroup.MEDIUM))
+        // Nothing is small: skipped, never a pass.
+        val none = timedRunner(renderer, longArrayOf(0), times).run(cases, RunOptions(engine = "alpha", group = TimeGroup.SMALL), out)
+        assertEquals(0, none.passed)
+        // A second long case, so the nights alternate and both come up within two nights.
+        val both = RunTimes(TimingHistory(base.resolve("both.json")), "local")
+        repeat(3) {
+            both.record(both.key(sequence.id, 1, 6, "alpha", "1.0"), 3000.0)
+            both.record(both.key(sequence.id, 6, 12, "alpha", "1.0"), 3000.0)
+        }
+        val day = java.time.LocalDate.of(2027, 1, 1)
+        val seen = (0L..1L).flatMap {
+            timedRunner(renderer, longArrayOf(0), both).run(cases, RunOptions(engine = "alpha", group = TimeGroup.LONG, night = day.plusDays(it)), out).results.map { r -> r.name }
+        }
+        assertEquals(listOf("case 1-6 [alpha]", "case 6-12 [alpha]"), seen.sorted())
     }
 }

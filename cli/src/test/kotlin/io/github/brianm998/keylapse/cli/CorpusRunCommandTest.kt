@@ -168,6 +168,28 @@ class CorpusRunCommandTest {
     }
 
     @Test
+    fun requirePassMakesNoCorpusAndNoPassExitOne() {
+        val empty = CorpusStore(base.resolve("empty"), object : DiskSpace { override fun freeBytes(path: Path): Long? = null }, object : FileCloner {
+            override fun clone(source: Path, target: Path) = CloneMethod.COPIED
+        })
+        fun exit(vararg args: String): Int {
+            val out = StringBuilder()
+            val w = CorpusWiring(
+                setup = { CorpusSetup(base.resolve("empty"), empty, null, "no token") },
+                renderSide = { error("not needed without cases") },
+                tempDir = { Files.createTempDirectory(base, "run-") },
+                disk = { object : DiskSpace { override fun freeBytes(path: Path): Long? = null } },
+            )
+            return runCli(listOf("corpus", "run", *args), out = { out.appendLine(it) }, err = { out.appendLine(it) }, command = buildCli(corpus = CorpusCommand(w, { out.appendLine(it) }, { out.appendLine(it) })))
+        }
+        assertEquals(0, exit())
+        assertEquals(1, exit("--require-pass"))
+        assertEquals(2, exit("--group", "huge"))
+        assertEquals(2, exit("--night", "tomorrow"))
+        assertEquals(1, exit("--group", "long", "--night", "2027-01-01", "--require-pass"))
+    }
+
+    @Test
     fun photoshopIsNeverUsedWithoutTheFlag() {
         val machine = wiring(facts(dng = true, photoshop = true))
         val without = RenderRunnerCaseRenderer(machine, photoshop = false).availability("adobe")

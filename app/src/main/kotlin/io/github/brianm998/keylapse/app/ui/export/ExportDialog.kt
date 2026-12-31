@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -88,6 +89,19 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
     val video = form.save.video
     val photos = form.save.photos
     Label("Export", dim = false)
+    if (summary.engineChoices.isNotEmpty()) {
+        Label("Engines")
+        Note("These engines are set up for this sequence. Each ticked one makes its own export from its own keyframes, one after another.")
+        summary.engineChoices.forEach { tick ->
+            Row(
+                Modifier.fillMaxWidth().toggleable(tick.ticked, role = Role.Checkbox) { controller.toggleEngine(tick.id) }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Label(if (tick.ticked) "☑" else "☐", dim = false)
+                Label(tick.name, dim = !tick.ticked)
+            }
+        }
+    }
     Label("Save")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         saveChoices.forEach { (mode, title) ->
@@ -162,7 +176,7 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
         }
         summary.size?.let { Note("The video will be ${it.width} × ${it.height} pixels.") }
 
-        Label("Save as")
+        Label(if (summary.multiple) "Save as (a base name: each file gets its engine added)" else "Save as")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f)) { TextBox(form.folder) { v -> controller.update { it.copy(folder = v) } } }
             ActionButton("Choose…") { chooseFolder(form.folder)?.let { f -> controller.update { it.copy(folder = f.toString()) } } }
@@ -177,19 +191,30 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
             ActionButton("Choose…") { chooseFolder(form.photosFolder)?.let { f -> controller.update { it.copy(photosFolder = f.toString()) } } }
         }
         TextBox(form.photosName) { v -> controller.update { it.copy(photosName = v) } }
-        Note("The photos are named after this folder and the frame number, for example ${form.photosName.trim().ifEmpty { "folder" }}_00001. Photos are always full size.")
+        Note("The photos are named after this folder and the frame number, for example ${form.photosName.trim().ifEmpty { "folder" }}${if (summary.multiple) "-${summary.engines.first().id}" else ""}_00001. Photos are always full size.")
     }
 
     Column(Modifier.fillMaxWidth().background(KeylapseColors.Canvas).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (video && summary.lengthText.isNotEmpty()) Label("Length of the video: ${summary.lengthText}", dim = false)
         if (!video && summary.frames > 0) Label("${summary.frames} photos", dim = false)
-        if (summary.estimatedBytes > 0) Note("Estimated file size: about ${sizeText(summary.estimatedBytes)}")
+        if (summary.estimatedBytes > 0) Note("Estimated file size: about ${sizeText(summary.estimatedBytes)}" + if (summary.multiple) " in all, for ${summary.engines.size} videos" else "")
         if (photos) summary.formatChoices.firstOrNull { it.format == summary.photoFormat }?.photoBytes?.let {
-            Note("The photos will take about ${sizeText(it)}.")
+            Note(if (summary.multiple) "The photos will take about ${sizeText(it * summary.engines.size)} in all." else "The photos will take about ${sizeText(it)}.")
         }
-        Note(summary.bitDepthText, bright = true)
-        summary.bitDepthWarning?.let { Note(it, bright = true) }
-        summary.photoshopNotice?.let { Note(it, bright = true) }
+        if (summary.multiple) {
+            summary.engines.forEach { e ->
+                Label(e.name, dim = false)
+                e.destination?.let { Note("Video: ${it.fileName}") }
+                e.photosDestination?.let { Note("Photos: ${it.fileName}") }
+                Note(e.bitDepthText, bright = true)
+                e.bitDepthWarning?.let { Note(it, bright = true) }
+                e.photoshopNotice?.let { Note(it, bright = true) }
+            }
+        } else {
+            Note(summary.bitDepthText, bright = true)
+            summary.bitDepthWarning?.let { Note(it, bright = true) }
+            summary.photoshopNotice?.let { Note(it, bright = true) }
+        }
     }
     summary.problems.forEach { Note("Cannot start: $it", bright = true) }
 
@@ -197,7 +222,8 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
     if (video && technical) Note(summary.technical + (summary.size?.let { ", ${it.width}×${it.height}" } ?: ""))
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (summary.canStart) ActionButton(if (summary.photoshopNotice != null) "Start export (opens Photoshop)" else "Start export") { controller.start() }
+        val photoshop = summary.engines.any { it.photoshopNotice != null }
+        if (summary.canStart) ActionButton(if (photoshop) "Start export (opens Photoshop)" else "Start export") { controller.start() }
         ActionButton("Close", controller::close)
     }
 }

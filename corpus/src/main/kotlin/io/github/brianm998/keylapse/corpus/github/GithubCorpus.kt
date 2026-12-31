@@ -251,6 +251,12 @@ class GithubCorpus(
         progress("The catalogue no longer lists ${id.take(12)}.")
     }
 
+    /** The pack list of [id] in the catalogue, or null when there is none. Reads only packs.json. */
+    fun remotePacks(id: String): RemotePacks? {
+        if (!RemoteCatalogue.isSequenceId(id)) throw GithubRefused("That is not a sequence ID.")
+        return readPacks(id)
+    }
+
     private fun readPacks(id: String): RemotePacks? {
         val bytes = getFile(RemoteCatalogue.packsPath(id))?.second ?: return null
         return RemoteCatalogue.decodeLoose(bytes.toString(Charsets.UTF_8)).also {

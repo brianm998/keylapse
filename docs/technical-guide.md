@@ -115,6 +115,27 @@ Package `corpus/github`. Uploads a sequence to a private repository and download
 - **JUnit XML**: one `testcase` per case and engine, `classname` the sequence label, `name` such as `case 1-6 [rawtherapee]`, with a time. Messages are the runner's own wording: no paths, no photo names, no metadata.
 - Tests: `CorpusRunnerTest` (pass, missing image, wrong size, 8-bit where 16 was expected, missing engine, no engine, video checks, XML, corpus unchanged) and `CorpusRunCommandTest` (the real render path with a fake engine, Photoshop never used without the flag).
 
+#### Corpus time groups [DESIGN]
+
+`corpus run --group small|medium|long [--night YYYY-MM-DD] [--require-pass]` and `:cli:corpusTest -Pkeylapse.corpus.group=<g>` run one time group. Tested only with the fake renderer and generated files **[TESTED: fake renderer, generated files, JDK 21, 2026-12-30]**; the timings of the real corpus and the nightly schedule are **[UNTESTED]**. mason's own recording and filtering of suite times was not checked (its `docs/test-groups.md` is not in this checkout), so nothing here depends on it: the runner groups the cases itself and each group is its own suite, so no mason ticket is needed.
+
+- **Groups** (`run/TimeGroups`): by the median of a case's last 20 passing times (item 11's `RunTimes`). Borders 5 min and 30 min, slack 20%: up only above 6 min / 36 min, down only below 4 min / 24 min, replayed oldest first from the third pass, so a time hovering inside the band keeps its group. Under 3 passes the guess decides (20 frames at 24 MP small, 200 medium, 1000 long). A case with several engines takes its slowest engine key. Only this machine's key counts: `runner` under MASON or CI, else `local`.
+- **Nights** (`run/NightlyRotation`): `--group long --night D` runs the one long case at index `epochDay(D) mod count` of the sorted case IDs, so every long case runs within as many nights as there are long cases. `--night` defaults to today.
+- **`--require-pass`**: exit 1 when nothing passed, which includes no corpus, no case in the group, or only skipped results. `corpusTest` always passes it, so a machine without a corpus is red, not green. An empty group is therefore red too: register a group's suite only once it has cases.
+- **Suites** (`.mason/mason.toml`): `corpus-small`, `corpus-medium`, `corpus-long`, all `remote = false`, sharing the `corpus-run` resource (one corpus run at a time) and writing `cli/build/test-results/corpusTest/TEST-corpus-<g>.xml`, one test per case and engine. Only `corpus-small` is in `[step.test]` and the impact lines; medium and long are in no step. No command passes `--photoshop`, and `corpus run` refuses it in automated runs.
+- **Owner steps** (the registration lives on the owner's Mac and is not changed by the repository): register the nightly schedule to run `corpus-medium` and `corpus-long` there. Check the exact syntax with `mason help` first.
+- Tests: `TimeGroupsTest`, `NightlyRotationTest`, `CorpusRunnerTest` (group and night), `MasonConfigTest`, `CorpusRunCommandTest` (`--require-pass`).
+
+### Corpus on GitHub runners [DESIGN] [UNTESTED]
+
+`.github/workflows/corpus.yml` runs small corpus cases on `ubuntu-24.04` (Linux x86_64) with RawTherapee and FFmpeg from the distribution, as `package.yml` installs RawTherapee. It starts on pushes to `develop` and by hand; macOS and Windows come later. The arithmetic and the plan are tested with generated files and the fake GitHub **[TESTED: fake server, generated files, JDK 21, 2026-12-30]**; a run on a runner with the real corpus is **[UNTESTED]** until item 4 is done and a sequence is uploaded (item 14).
+
+- **Gate**: job `gate` warns (`::warning::`) when `KEYLAPSE_CORPUS_READ_TOKEN` is empty (not set up, or a run from a fork) and the job `corpus` is skipped, not failed. The value is never read there. No `pull_request_target`.
+- **Budget**: `keylapse corpus plan` (`CorpusPlan`, `core/corpus/CaseBudget`) works out, from `sequence.json` and `packs.json` only, the packs that hold the case, the unpacked frames, the developed 16-bit images (6 bytes per pixel, doubled for a video) and a 256 MiB margin, and compares it with the free space of the runner (standard runners have 14 GB [DOCUMENTED: docs.github.com, GitHub-hosted runners, read 2026-12-29]). A case that does not fit, or a sequence of 100 frames or more, is left out with a warning before any download; frames of planned cases count against later ones. Exit code 3 when some sequence could not be read.
+- **Secret**: mapped to `KEYLAPSE_CORPUS_TOKEN` in the plan and fetch steps only; the render step has none.
+- **Logs**: public. Only the case selectors (`seq-24mp-NN:A-B`), counts, statuses, timings and the runner image are printed; lines with a `/` are dropped. No artifact, no cache of corpus data; `contents: read`; actions pinned to SHAs. The photos are deleted in a last step that always runs.
+- **Timing** is recorded under the runner image label (`ImageOS`, `ImageVersion`); the machine type of item 11 had not landed.
+
 ### Flicker check [DESIGN]
 
 `core/deflicker/FlickerCheck.kt` (`FlickerAccumulator`, `measureFlicker`, `judgeFlicker`) and `corpus/run/FlickerReport` decide whether a rendered case flickers. Tested only with generated frames **[TESTED: synthetic, JDK 21, 2026-12-30]**; every limit below for real photos is **[UNTESTED]**.
