@@ -26,6 +26,7 @@ import io.github.brianm998.keylapse.corpus.run.CaseSelector
 import io.github.brianm998.keylapse.corpus.run.CorpusRunner
 import io.github.brianm998.keylapse.corpus.run.JUnitReport
 import io.github.brianm998.keylapse.corpus.run.RunOptions
+import io.github.brianm998.keylapse.corpus.run.TimeGroup
 import io.github.brianm998.keylapse.corpus.github.GithubClient
 import io.github.brianm998.keylapse.corpus.github.GithubConfig
 import io.github.brianm998.keylapse.corpus.github.GithubCorpus
@@ -330,12 +331,15 @@ private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) 
     override fun helpEpilog(context: Context) = """
         Output goes to a temporary folder and is deleted after a pass; a failure keeps its log and one image. The corpus is only read.
         Adobe runs use DNG Converter's 8-bit route. Photoshop appears on screen, so it runs only with --photoshop, never in an automated run.
-        No corpus on this computer: reported as skipped, exit code 0. Exit codes: 0 nothing failed, 1 a case failed, 2 bad input.
+        No corpus on this computer: reported as skipped, exit code 0, unless --require-pass asks for at least one pass. Exit codes: 0 nothing failed, 1 a case failed or --require-pass saw no pass, 2 bad input.
     """.trimIndent()
 
     private val cases by argument("CASE", help = "A sequence label or ID start, or LABEL:FIRST-LAST for one case. Default: every active case.").multiple()
     private val engine by option("--engine", help = "Only this engine: rawtherapee or adobe.")
     private val size by option("--size", help = "Only sequences of this size class: small, medium or long.")
+    private val group by option("--group", help = "Only the cases of this time group, from their measured run times: small, medium or long.")
+    private val night by option("--night", help = "With --group long: the date (YYYY-MM-DD) that picks the one long case of the night. Default: today.")
+    private val requirePass by option("--require-pass", help = "Exit 1 when nothing passed, also when there is no corpus here or no case matched.").flag()
     private val video by option("--video", help = "Also make a video of each case and check its frame count, size and pixel format.").flag()
     private val photoshop by option("--photoshop", help = "Let the Adobe engine use Photoshop. It appears on screen. Refused in automated runs.").flag()
     private val junit by option("--junit", help = "Where to write the JUnit XML. Default: results.xml in the output folder.")
@@ -344,6 +348,9 @@ private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) 
     override fun execute(setup: CorpusSetup, manager: CorpusManager): Int {
         val engineId = engine?.let { text -> try { parseEngine(text).id } catch (e: InputError) { throw CorpusRefused(e.message.orEmpty()) } }
         val sizeClass = size?.let { text -> SizeClass.entries.firstOrNull { it.name.equals(text, ignoreCase = true) } ?: throw CorpusRefused("--size '$text' is not a size class; use small, medium or long") }
+        val timeGroup = group?.let { text -> TimeGroup.parse(text) ?: throw CorpusRefused("--group '$text' is not a time group; use small, medium or long") }
+        val nightDate = night?.let { text -> try { java.time.LocalDate.parse(text) } catch (_: java.time.format.DateTimeParseException) { throw CorpusRefused("--night '$text' is not a date; use YYYY-MM-DD") } }
+            ?: java.time.LocalDate.now()
         if (photoshop && wiring.automated()) throw CorpusRefused("--photoshop is refused in an automated run: Photoshop appears on screen. Run it by hand.")
         val selectors = try {
             cases.map(CaseSelector::parse)
@@ -365,7 +372,7 @@ private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) 
             renderer, { setup.store.sequenceDir(it.id).resolve(CorpusStore.FRAMES) }, side?.inspector, wiring.disk(),
             timing = RunTimes(TimingHistory(TimingHistory.besideCorpus(setup.root)), wiring.machine()),
         )
-        val report = runner.run(active, RunOptions(selectors, engineId, sizeClass, video), root)
+        val report = runner.run(active, RunOptions(selectors, engineId, sizeClass, video, timeGroup, nightDate), root)
         report.warnings.forEach(printError)
         val file = junit?.let { Path.of(it) } ?: root.resolve("results.xml")
         JUnitReport.write(file, report)
@@ -377,7 +384,7 @@ private class RunSub(w: CorpusWiring, p: (String) -> Unit, e: (String) -> Unit) 
         for (k in report.keptFolders) print("Kept for inspection: $k")
         // Nothing to look at in a folder this command made itself: remove it, but only when the results went elsewhere.
         if (junit != null && outDir == null && report.keptFolders.isEmpty()) root.toFile().deleteRecursively()
-        return if (report.failed > 0) EXIT_FAILED else EXIT_OK
+        return if (report.failed > 0 || (requirePass && report.passed == 0)) EXIT_FAILED else EXIT_OK
     }
 
     /** Used only when there is no case, so nothing is asked of it. */

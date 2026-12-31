@@ -73,6 +73,10 @@ class RunOptions(
     val size: SizeClass? = null,
     /** Also make and check a video. */
     val video: Boolean = false,
+    /** Only the cases of this time group, from their measured times (the guess until there are enough). */
+    val group: TimeGroup? = null,
+    /** With group LONG: only the one long case whose night it is. Null: every long case. */
+    val night: java.time.LocalDate? = null,
 )
 
 enum class Status { PASSED, FAILED, SKIPPED }

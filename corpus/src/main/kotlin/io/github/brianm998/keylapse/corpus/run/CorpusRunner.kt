@@ -44,9 +44,16 @@ class CorpusRunner(
             results += CaseResult(SUITE, "corpus", Status.SKIPPED, 0.0, "no corpus cases on this machine")
             return RunReport(results, warnings, kept)
         }
-        val chosen = cases.filter { (s, c) ->
+        var chosen = cases.filter { (s, c) ->
             (options.size == null || s.sizeClass == options.size) &&
                 (options.selectors.isEmpty() || options.selectors.any { it.matches(s, c) })
+        }
+        if (options.group != null) {
+            chosen = chosen.filter { (s, c) -> groupOf(s, c) == options.group }
+            if (options.group == TimeGroup.LONG && options.night != null) {
+                val tonight = NightlyRotation.pick(chosen.map { (s, c) -> caseId(s, c) }, options.night)
+                chosen = chosen.filter { (s, c) -> caseId(s, c) == tonight }
+            }
         }
         if (chosen.isEmpty()) {
             warnings += "No active case matches what was asked for, so nothing was run."
@@ -81,6 +88,14 @@ class CorpusRunner(
             }
         }
         return RunReport(results, warnings, kept)
+    }
+
+    private fun caseId(s: CorpusSequence, c: CorpusCase) = "${s.id}:${c.start}-${c.end}"
+
+    private fun groupOf(s: CorpusSequence, c: CorpusCase): TimeGroup {
+        val frames = c.end - c.start + 1
+        val mp = s.width.toDouble() * s.height / 1e6
+        return timing?.caseGroup(s.id, c.start, c.end, frames, mp) ?: TimeGroups.classify(emptyList(), frames, mp)
     }
 
     private fun runOne(

@@ -103,8 +103,13 @@ tasks.register<JavaExec>("corpusTest") {
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set(application.mainClass)
     outputs.upToDateWhen { false }
-    val results = layout.buildDirectory.file("test-results/corpusTest/TEST-corpus.xml").get().asFile
-    val arguments = mutableListOf("corpus", "run", "--junit", results.path)
+    // -Pkeylapse.corpus.group=small|medium|long runs one time group (mason's corpus-small, corpus-medium, corpus-long suites);
+    // -Pkeylapse.corpus.night=YYYY-MM-DD picks the long case of that night. --require-pass: a machine without a corpus is not a pass.
+    val group = providers.gradleProperty("keylapse.corpus.group").orNull
+    val results = layout.buildDirectory.file("test-results/corpusTest/TEST-corpus-${group ?: "all"}.xml").get().asFile
+    val arguments = mutableListOf("corpus", "run", "--require-pass", "--junit", results.path)
+    group?.let { arguments += listOf("--group", it) }
+    providers.gradleProperty("keylapse.corpus.night").orNull?.let { arguments += listOf("--night", it) }
     providers.gradleProperty("keylapse.corpus.size").orNull?.let { arguments += listOf("--size", it) }
     providers.gradleProperty("keylapse.corpus.engine").orNull?.let { arguments += listOf("--engine", it) }
     providers.gradleProperty("keylapse.corpus.cases").orNull?.let { arguments += it.split(',').filter(String::isNotBlank) }

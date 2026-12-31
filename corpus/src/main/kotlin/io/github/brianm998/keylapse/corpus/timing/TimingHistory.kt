@@ -1,5 +1,7 @@
 package io.github.brianm998.keylapse.corpus.timing
 
+import io.github.brianm998.keylapse.corpus.run.TimeGroup
+import io.github.brianm998.keylapse.corpus.run.TimeGroups
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -77,6 +79,18 @@ class RunTimes(private val history: TimingHistory, val machine: String) {
     fun record(key: TimingKey, seconds: Double) = history.record(key, seconds)
 
     fun latest(key: TimingKey): Double? = history.latest(key)
+
+    /**
+     * The group of one case on this machine: the slowest of its engine keys that have enough passes, else the guess.
+     * Only this machine's keys count, so a run under MASON reads what MASON measured.
+     */
+    fun caseGroup(sequenceId: String, start: Int, end: Int, frames: Int, megapixels: Double): TimeGroup {
+        val measured = history.keys("$sequenceId:$start-$end", machine)
+            .map { history.times(it) }
+            .filter { it.size >= TimeRange.MIN_RUNS }
+            .map { TimeGroups.classify(it, frames, megapixels) }
+        return measured.maxOrNull() ?: TimeGroups.classify(emptyList(), frames, megapixels)
+    }
 
     fun runs(key: TimingKey): Int = history.times(key).size
 
