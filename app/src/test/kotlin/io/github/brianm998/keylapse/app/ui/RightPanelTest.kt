@@ -1,6 +1,11 @@
 package io.github.brianm998.keylapse.app.ui
 
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -127,6 +132,31 @@ class RightPanelTest {
         } finally {
             dir.toFile().deleteRecursively()
         }
+    }
+
+    @Test fun sliderRendersMinimumMiddleMaximumAndDisabled() {
+        fun render(value: Float, enabled: Boolean): List<Int> {
+            val scene = ImageComposeScene(200, 40, Density(1f)) {
+                KeylapseTheme { KeylapseSlider(value, {}, Modifier.fillMaxWidth(), enabled, 0f..10f) }
+            }
+            try {
+                repeat(3) { scene.render().close() }
+                val image = scene.render()
+                val map = image.toComposeImageBitmap().toPixelMap()
+                image.close()
+                // Columns holding the light-grey grip: bright pixels in the vertical middle.
+                return (0 until 200).filter { x ->
+                    (0 until 40).count { y -> map[x, y].let { it.red > 0.6f && it.green > 0.6f } } >= 8
+                } + listOf(-1) + listOf((0 until 200).sumOf { x -> (0 until 40).count { y -> map[x, y].red > 0.2f } })
+            } finally {
+                scene.close()
+            }
+        }
+        val (min, mid, max) = listOf(0f, 5f, 10f).map { render(it, true).takeWhile { c -> c >= 0 } }
+        assertTrue(min.isNotEmpty() && mid.isNotEmpty() && max.isNotEmpty(), "grip not drawn")
+        assertTrue(min.average() < mid.average() && mid.average() < max.average(), "$min $mid $max")
+        assertTrue(min.max() < 20 && max.min() > 180, "grip at the ends: $min $max")
+        assertTrue(render(5f, false).takeWhile { it >= 0 }.isEmpty(), "disabled grip should be dimmer")
     }
 
     @Test fun interfaceCodeNamesNoControl() {
