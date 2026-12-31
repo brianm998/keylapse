@@ -1,5 +1,7 @@
 # Decision 4531: real renders from the 8x proxy during a slider drag
 
+**Changed by decision 4607:** the drag renders now use the 4x proxy and no accuracy gate. Where the text below says 8x, or says that the accuracy check decides, read 4x and "no check".
+
 **[DESIGN]** Changes decision 4166, which said a drag has only an approximation. Its rule stays: real renders come only from `PreviewQueue`; there is no second render path.
 
 - While a slider is dragged on a frame that has an 8x proxy usable for the dragged control values, the viewer asks for that frame through `DragRenders`, which feeds one extra `PreviewQueue` per engine (`EngineQueues.drag`: 8x detail, one render at a time, no fall back to the original). A picture that was not rendered from the proxy is dropped.
