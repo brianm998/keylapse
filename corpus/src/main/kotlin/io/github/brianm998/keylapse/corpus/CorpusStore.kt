@@ -194,6 +194,35 @@ class CorpusStore(
         return null
     }
 
+    // ---- the state last known to be the same here and on GitHub ----
+
+    /** Identifies the manifest of [sequence]: the same text gives the same digest. */
+    fun digest(sequence: CorpusSequence): String =
+        MessageDigest.getInstance("SHA-256").digest(CorpusFile.encode(sequence).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Remembers that GitHub now holds exactly [sequence]. Whoever sends or receives a manifest must call it: without the
+     * record, `corpus sync` cannot tell which side changed later and reports a conflict.
+     */
+    fun markSynced(sequence: CorpusSequence) {
+        val file = syncRecord(sequence.id)
+        Files.createDirectories(file.parent)
+        Files.writeString(file, digest(sequence) + "\n")
+    }
+
+    /** The [digest] of the last [markSynced], or null when there is no record. */
+    fun syncedDigest(id: String): String? = try {
+        Files.readString(syncRecord(id)).trim().takeIf { it.isNotEmpty() }
+    } catch (_: IOException) {
+        null
+    }
+
+    fun forgetSynced(id: String) {
+        Files.deleteIfExists(syncRecord(id))
+    }
+
+    private fun syncRecord(id: String): Path = root.resolve(SYNC).resolve(id)
+
     /** Removes unfinished adds. Finished sequences are not touched. */
     fun discardUnfinished() = deleteTree(adding)
 
@@ -270,6 +299,7 @@ class CorpusStore(
         const val MANIFEST = "sequence.json"
         const val FRAMES = "frames"
         private const val ADDING = ".adding"
+        private const val SYNC = ".sync"
         const val MIB = 1024L * 1024
         const val DEFAULT_MARGIN = 256L * MIB
     }

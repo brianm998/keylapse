@@ -10,7 +10,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.security.MessageDigest
 
 /** Where a sequence is stored. */
 enum class Stored { LOCAL, GITHUB, BOTH }
@@ -242,7 +241,7 @@ class CorpusManager(
                 side.dropsSequence -> {
                     for (f in side.files) deleteNamed(f)
                     cleanFolders(id)
-                    Files.deleteIfExists(syncRecord(id))
+                    store.forgetSynced(id)
                     progress("Deleted the local copy of ${id.take(12)}.")
                 }
             }
@@ -253,7 +252,7 @@ class CorpusManager(
                 side.manifestAfter != null -> r.updateManifest(side.manifestAfter)
                 side.dropsSequence -> {
                     r.deleteSequence(plan.id, progress)
-                    Files.deleteIfExists(syncRecord(plan.id))
+                    store.forgetSynced(plan.id)
                 }
             }
         }
@@ -415,36 +414,36 @@ class CorpusManager(
                         } finally {
                             deleteWorkFolder(staging)
                         }
-                        writeRecord(id, usable)
+                        store.markSynced(usable)
                         sent++
                         lines += "${l.label} ($short): sent to GitHub."
                     }
                 }
                 l == null && remoteSeq != null -> {
                     val report = fetch(id, null, null, progress)
-                    writeRecord(id, remoteSeq)
+                    store.markSynced(remoteSeq)
                     received++
                     lines += "${remoteSeq.label} ($short): received. ${report.lines.joinToString(" ")}"
                 }
                 l != null && remoteSeq != null -> {
-                    val hl = digest(l)
-                    val hr = digest(remoteSeq)
-                    val base = readRecord(id)
+                    val hl = store.digest(l)
+                    val hr = store.digest(remoteSeq)
+                    val base = store.syncedDigest(id)
                     when {
                         hl == hr -> {
-                            writeRecord(id, l)
+                            store.markSynced(l)
                             same++
                             lines += "${l.label} ($short): the same on both sides."
                         }
                         base == hr -> {
                             r.updateManifest(l)
-                            writeRecord(id, l)
+                            store.markSynced(l)
                             sent++
                             lines += "${l.label} ($short): your changes to the cases and settings were sent."
                         }
                         base == hl -> {
                             save(remoteSeq)
-                            writeRecord(id, remoteSeq)
+                            store.markSynced(remoteSeq)
                             received++
                             lines += "${l.label} ($short): the changes on GitHub were received."
                         }
@@ -459,23 +458,6 @@ class CorpusManager(
             }
         }
         return SyncReport(lines, sent, received, conflicts, same)
-    }
-
-    private fun digest(seq: CorpusSequence): String =
-        MessageDigest.getInstance("SHA-256").digest(CorpusFile.encode(seq).toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
-
-    private fun syncRecord(id: String): Path = root.resolve(SYNC).resolve(id)
-
-    private fun readRecord(id: String): String? = try {
-        Files.readString(syncRecord(id)).trim().takeIf { it.isNotEmpty() }
-    } catch (_: IOException) {
-        null
-    }
-
-    private fun writeRecord(id: String, seq: CorpusSequence) {
-        val file = syncRecord(id)
-        Files.createDirectories(file.parent)
-        Files.writeString(file, digest(seq) + "\n")
     }
 
     // ---- helpers ----
@@ -531,7 +513,6 @@ class CorpusManager(
     }
 
     companion object {
-        private const val SYNC = ".sync"
         private const val FETCHING = ".fetching"
         private const val UPLOADING = ".uploading"
         private const val MIN_PREFIX = 4
