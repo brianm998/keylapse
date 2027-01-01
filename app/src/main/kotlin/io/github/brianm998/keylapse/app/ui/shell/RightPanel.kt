@@ -57,7 +57,7 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                     DisposableEffect(hover, nudge) {
                         hover.adjust = { spec, steps -> nudge.press(spec, steps) }
                         hover.released = nudge::release
-                        hover.left = nudge::end
+                        hover.left = { if (!hover.typing) nudge.end() }
                         onDispose { hover.adjust = null; hover.released = null; hover.left = null; nudge.end() }
                     }
                 }
@@ -69,7 +69,9 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                         },
                         begin = { nudge.end(); app.beginGesture(); context.viewer?.beginDrag(spec) },
                         end = { app.endGesture(); context.viewer?.endDrag() },
-                        reset = { app.execute(model.reset(spec)) },
+                        reset = { nudge.reset(spec) },
+                        type = { nudge.type(spec, it) },
+                        typingDone = nudge::end,
                         toggleKeyframe = { app.execute(model.toggleKeyframe(spec)) },
                         goTo = app::setCurrentFrame,
                         point = { context.viewer?.point(spec) },
