@@ -39,9 +39,23 @@ internal class HoveredValue {
     /** Applies [steps] (negative for down) of the control's step to the control. Set by the panel. */
     var adjust: ((ControlSpec, Int) -> Unit)? = null
 
-    fun enter(spec: ControlSpec) { hovered = spec }
+    /** Called when Up or Down goes up. Set by the panel. */
+    var released: (() -> Unit)? = null
 
-    fun leave(spec: ControlSpec) { if (hovered?.cliName == spec.cliName) hovered = null }
+    /** Called when the pointer leaves the hovered value, or moves to another. Set by the panel. */
+    var left: (() -> Unit)? = null
+
+    fun enter(spec: ControlSpec) {
+        if (hovered != null && hovered?.cliName != spec.cliName) left?.invoke()
+        hovered = spec
+    }
+
+    fun leave(spec: ControlSpec) {
+        if (hovered?.cliName == spec.cliName) {
+            hovered = null
+            left?.invoke()
+        }
+    }
 
     /** Up and Down on a hovered value; false (key untouched) for anything else. */
     fun handle(event: KeyEvent): Boolean {
@@ -53,7 +67,10 @@ internal class HoveredValue {
             else -> return false
         }
         // Repeats arrive as further key-down events.
-        if (event.type != KeyEventType.KeyDown) return event.type == KeyEventType.KeyUp
+        if (event.type != KeyEventType.KeyDown) {
+            if (event.type == KeyEventType.KeyUp) { released?.invoke(); return true }
+            return false
+        }
         adjust?.invoke(spec, sign * if (event.isShiftPressed) 10 else 1)
         return true
     }
