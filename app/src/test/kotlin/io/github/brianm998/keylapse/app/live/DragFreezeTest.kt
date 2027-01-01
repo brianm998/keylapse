@@ -52,6 +52,24 @@ class DragFreezeTest {
         }
     }
 
+    /**
+     * Waits until nothing of [queues] is waiting or rendering and [engine] has made no new call for a run of
+     * consecutive checks, each after yielding the other threads. It ends on the engine's own state, never on a
+     * fixed time that a loaded runner can overrun.
+     */
+    private suspend fun settled(queues: EngineQueues, engine: Gated) {
+        var last = -1
+        var stable = 0
+        withTimeout(20_000) {
+            while (stable < 20) {
+                val n = engine.calls.size
+                if (n == last && !queues.isBusy()) stable++ else { stable = 0; last = n }
+                yield()
+                Thread.sleep(1)
+            }
+        }
+    }
+
     private fun edited(p: Project, ev: Double) = p.withBase(BaseLayer(mapOf("exposure" to SettingValue.Numeric(ev))))
 
     @Test
@@ -71,6 +89,7 @@ class DragFreezeTest {
             previews.setViewer(Viewport(2, null, emptyList()))
             val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
             until("every frame ready") { queues.normal.statuses.value.values.count { it is PreviewStatus.Ready } == 3 }
+            settled(queues, engine)
             val before = engine.calls.size
             val got = Collections.synchronizedList(ArrayList<Double>())
             val session = assertNotNull(previews.beginDrag(scope, start, 2, false) { _, s -> got += (s[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value })
@@ -80,13 +99,13 @@ class DragFreezeTest {
                 session.request(projects.value)
                 if (ev == 0.1) until("the first drag render runs", engine) { engine.calls.size == before + 1 }
             }
-            delay(200)
+            settled(queues, engine)
             assertEquals(before + 1, engine.calls.size, "one drag render at a time, nothing for the other frames")
             engine.gate(0.1).complete(Unit)
             until("the newest value is rendered") { engine.calls.size == before + 2 }
             engine.gate(0.4).complete(Unit)
             until("both pictures") { got == listOf(0.1, 0.4) }
-            delay(200)
+            settled(queues, engine)
             val during = engine.calls.drop(before)
             assertTrue(during.all { it.index == 2 && it.fromProxy }, "only frame 2, only from the proxy")
             assertEquals(listOf(0.1, 0.4), during.map { it.exposure })
@@ -95,7 +114,7 @@ class DragFreezeTest {
             until("all frames ready for the final settings") {
                 engine.calls.drop(before + 2).filter { !it.fromProxy }.map { it.index }.toSet() == setOf(1, 2, 3)
             }
-            delay(200)
+            settled(queues, engine)
             val after = engine.calls.drop(before + 2)
             assertTrue(after.all { !it.fromProxy && it.exposure == 0.4 }, "only the final value is rendered after release")
             assertEquals(3, after.size)
@@ -125,6 +144,7 @@ class DragFreezeTest {
             previews.setViewer(Viewport(1, null, emptyList()))
             val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
             until("ready") { queues.normal.statuses.value.values.all { it is PreviewStatus.Ready } && queues.normal.statuses.value.isNotEmpty() }
+            settled(queues, engine)
             val before = engine.calls.size
             val session = assertNotNull(previews.beginDrag(scope, start, 1, false) { _, _ -> })
             // Many steps: no engine call for any of them, nothing keyed again.
@@ -132,12 +152,12 @@ class DragFreezeTest {
                 projects.value = edited(start, i / 100.0)
                 session.request(projects.value)
             }
-            delay(300)
+            settled(queues, engine)
             assertEquals(before, engine.calls.size, "no engine call during the drag")
             session.close()
             session.close()
             until("the final value is rendered") { engine.calls.size > before }
-            delay(300)
+            settled(queues, engine)
             val after = engine.calls.drop(before)
             assertEquals(1, after.size, "one call after release")
             assertEquals(0.2, after.single().exposure)
