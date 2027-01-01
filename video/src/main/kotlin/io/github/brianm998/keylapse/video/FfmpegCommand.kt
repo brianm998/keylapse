@@ -22,6 +22,9 @@ data class ImageSequence(val directory: Path, val pattern: String, val startNumb
 object FfmpegCommand {
     private val quiet = listOf("-hide_banner", "-nostdin", "-v", "error")
 
+    /** Key=value progress on stdout, about once a second; errors still go to stderr under `-v error`. */
+    private val progress = listOf("-progress", "pipe:1", "-nostats")
+
     /**
      * `scale` to the size, then an explicit `format=` (guide section 7), then `setparams`:
      * FFmpeg 9.1 takes the tags from the filtered frames, so the output options alone left the
@@ -41,7 +44,7 @@ object FfmpegCommand {
         height: Int,
         profile: VideoProfile,
         output: Path,
-    ): List<String> = listOf(ffmpeg) + quiet + listOf(
+    ): List<String> = listOf(ffmpeg) + quiet + progress + listOf(
         "-y",
         "-framerate", rate.text,
         "-start_number", images.startNumber.toString(),
@@ -51,7 +54,7 @@ object FfmpegCommand {
     ) + outputArgs(profile, output)
 
     fun hevc(ffmpeg: String, master: Path, expected: ExpectedVideo, output: Path): List<String> =
-        listOf(ffmpeg) + quiet + listOf(
+        listOf(ffmpeg) + quiet + progress + listOf(
             "-y", "-i", master.toString(),
             "-vf", filter(VideoProfile.HEVC, expected.width, expected.height),
         ) + outputArgs(VideoProfile.HEVC, output)
