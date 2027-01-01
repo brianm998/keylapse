@@ -177,4 +177,45 @@ class ViewerBoostHoldTest {
             assertTrue(v.picture(1).near(green))
         } finally { worker.cancelAndJoin() }
     }
+
+    @Test
+    fun aDragBeforeTheRealRenderContinuesTheLastOneAndOtherChangesStartAfresh(@TempDir dir: Path) = runBlocking {
+        val app = AppState(this); app.open(dir.resolve("t"), project(dir))
+        val exposure = FakeEngine(dir, boostable = true).controls("1.0").single { it.key == FakeEngine.EXPOSURE_KEY }
+        val key = ControlKey(exposure.cliName, exposure.interpolation, SettingValue.Numeric(exposure.default))
+        val v = viewer(app, dir)
+        v.boostActive = false
+        v.hasBoost = false
+        v.statuses = mapOf(1 to solid(dir, "n1", red))
+        fun set(value: Double) = app.execute(EditCommand.ChangeBaseValue(key, SettingValue.Numeric(value)))
+        fun move(value: Double) { set(value); v.dragTo(app.sequence.value!!.project) }
+        v.beginDrag(exposure)
+        val first = v.live
+        move(exposure.max)
+        v.endDrag()
+        assertEquals(1, v.dragFrame)
+        // Pressed again before the real render: the same live picture goes on.
+        v.beginDrag(exposure)
+        assertSame(first, v.live)
+        move(exposure.min)
+        v.endDrag()
+        assertSame(first, v.live)
+        // Another setting changed in between: afresh.
+        set(exposure.max)
+        v.beginDrag(exposure)
+        val second = v.live
+        assertNotSame(first, second)
+        v.endDrag()
+        // Another control: afresh.
+        v.beginDrag(null)
+        assertNotSame(second, v.live)
+        v.endDrag()
+        // The real render arrived: the drag ends and the next starts from it.
+        v.statuses = mapOf(1 to solid(dir, "n2", green))
+        v.settle()
+        assertEquals(0, v.dragFrame)
+        v.beginDrag(exposure)
+        assertNotSame(first, v.live)
+        v.endDrag()
+    }
 }
