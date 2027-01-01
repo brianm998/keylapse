@@ -35,6 +35,8 @@ class SegmentEncoder(
          * Anything else is refused, so a frame in the wrong format is never encoded.
          */
         sourceFormats: Set<String> = SourceFormats.TIFF16,
+        /** Called with the number of frames FFmpeg has written so far, from another thread. For display only. */
+        onFrames: ((Int) -> Unit)? = null,
     ): VideoOutcome {
         if (width <= 0 || height <= 0) return VideoOutcome.Failed("Size must be positive")
         if (profile == VideoProfile.PRORES_422_HQ && width % 2 != 0) return VideoOutcome.Failed("Width must be even for 4:2:2")
@@ -48,7 +50,7 @@ class SegmentEncoder(
             )
         }
         val expected = ExpectedVideo(profile, width, height, rate, images.count)
-        return job.run(target, overwrite, expected, log) { temp ->
+        return job.run(target, overwrite, expected, log, onFrames) { temp ->
             FfmpegCommand.encodeSegment(ffmpeg, images, rate, width, height, profile, temp)
         }
     }

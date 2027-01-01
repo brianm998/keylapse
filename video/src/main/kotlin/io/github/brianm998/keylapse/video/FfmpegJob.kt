@@ -31,6 +31,7 @@ internal class FfmpegJob(
         overwrite: Boolean,
         expected: ExpectedVideo,
         log: JobLog,
+        onFrames: ((Int) -> Unit)? = null,
         command: (temp: Path) -> List<String>,
     ): VideoOutcome {
         val dir = target.toAbsolutePath().parent ?: return VideoOutcome.Failed("No destination folder for $target")
@@ -39,7 +40,11 @@ internal class FfmpegJob(
         val temp = dir.resolve(".${target.fileName}.${System.nanoTime()}.part")
         try {
             val result = runner.run(
-                ProcessSpec(command(temp), totalTimeout = totalTimeout),
+                ProcessSpec(
+                    command(temp),
+                    totalTimeout = totalTimeout,
+                    lineListener = if (onFrames == null) null else { stream, line -> stream == "out" && consumeProgress(line, onFrames) },
+                ),
                 log,
                 OutputCheck { exit -> if (exit.exitCode == 0) Verdict.Accepted else Verdict.Rejected("ffmpeg exit ${exit.exitCode}") },
             )
@@ -70,5 +75,29 @@ internal class FfmpegJob(
         null
     } catch (e: java.io.IOException) {
         "Could not rename the output to $target: ${e.message}"
+    }
+
+    internal companion object {
+        /** The keys `-progress` writes. Lines with these keys are progress, whether or not their value parses. */
+        private val KEYS = setOf(
+            "frame", "fps", "bitrate", "total_size", "out_time_us", "out_time_ms", "out_time",
+            "dup_frames", "drop_frames", "speed", "progress",
+        )
+
+        /**
+         * Takes a `-progress` line. True when it is one (it then stays out of the log); a `frame=N` with a
+         * usable N is passed to [onFrames]. The count is for display only, so a callback that throws changes nothing.
+         */
+        fun consumeProgress(line: String, onFrames: (Int) -> Unit): Boolean {
+            val at = line.indexOf('=')
+            if (at <= 0) return false
+            val key = line.substring(0, at).trim()
+            if (key !in KEYS && !key.startsWith("stream_")) return false
+            if (key == "frame") {
+                val n = line.substring(at + 1).trim().toIntOrNull()
+                if (n != null && n >= 0) runCatching { onFrames(n) }
+            }
+            return true
+        }
     }
 }
