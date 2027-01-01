@@ -195,7 +195,8 @@ internal fun rememberBrowser(
             metadata, current, selection, keyframes, shown, unreviewed, keyframeList)
     }
     LaunchedEffect(browser) {
-        browser.focus.requestFocus()
+        // Not attached when only the frame window shows the frame.
+        runCatching { browser.focus.requestFocus() }
         val queue = browser.queue ?: return@LaunchedEffect
         // Viewport changes acquire and release disk leases. Keep them off the UI thread.
         withContext(Dispatchers.IO) {
