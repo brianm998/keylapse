@@ -3,9 +3,13 @@ package io.github.brianm998.keylapse.render
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.video.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import java.io.IOException
@@ -245,7 +249,10 @@ class FinalRender(
                 if (save.video) {
                     val videoFile = directory.resolve("$name.mov")
                     val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
-                    verify(encoder.encode(sequence, expected, videoFile, sourceFormats), videoFile, expected)
+                    val outcome = counting(RenderStage.ENCODE, survivors, frameTotal - missing.size, accepted, false) {
+                        encoder.encode(sequence, expected, videoFile, sourceFormats)
+                    }
+                    verify(outcome, videoFile, expected)
                     file = videoFile
                     emit(RenderEvent.StageProgress(RenderStage.ENCODE, survivors + accepted, frameTotal - missing.size))
                 }
@@ -290,7 +297,9 @@ class FinalRender(
                 val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, frames) }
                 if (masterHash == null) {
                     emit(RenderEvent.StageProgress(RenderStage.JOIN, 0, null))
-                    verify(encoder.join(segments, expected, master), master, expected)
+                    val joinedOutcome = encoder.join(segments, expected, master)
+                    emit(RenderEvent.StageChecking(RenderStage.JOIN))
+                    verify(joinedOutcome, master, expected)
                     if (export.hevc && run != null) {
                         masterHash = RenderJournal.sha256(master)
                         journal()
@@ -301,7 +310,10 @@ class FinalRender(
                     currentCoroutineContext().ensureActive()
                     val delivery = export.output(expected.width, expected.height, rate, frames)
                     emit(RenderEvent.StageProgress(RenderStage.COMPRESS, 0, null))
-                    verify(encoder.transcode(master, delivery, joined), joined, delivery)
+                    val compressed = counting(RenderStage.COMPRESS, 0, frames, frames, true) {
+                        encoder.transcode(master, delivery, joined)
+                    }
+                    verify(compressed, joined, delivery)
                     Files.delete(master)
                     emit(RenderEvent.StageProgress(RenderStage.COMPRESS, frames, frames))
                 }
@@ -326,6 +338,58 @@ class FinalRender(
     }.catch { error ->
         if (error is CancellationException || error !is Exception) throw error
         emit(RenderEvent.Failed(error.message ?: error.javaClass.simpleName))
+    }
+
+    /**
+     * Runs [work] in a child coroutine with an [EncodeProgress] in its context and turns the counts it reports (from
+     * another thread) into events from this flow's own coroutine. Counts go through a conflated channel, so the
+     * newest one wins; at most a few events a second are sent, a count never goes down, and the last one is always
+     * sent. [maxCount] is the most frames [work] can have written. With [checkingAtEnd] the row says "checking"
+     * when that count is reached (the output is then still being checked) and is never shown as full before
+     * the caller's own final count: the reported count stays one below the total.
+     */
+    private suspend fun <T> FlowCollector<RenderEvent>.counting(
+        stage: RenderStage,
+        offset: Int,
+        total: Int,
+        maxCount: Int,
+        checkingAtEnd: Boolean,
+        work: suspend () -> T,
+    ): T = coroutineScope {
+        val latest = Channel<Int>(Channel.CONFLATED)
+        val child = async(EncodeProgress { latest.trySend(it) }) {
+            try {
+                work()
+            } finally {
+                latest.close()
+            }
+        }
+        var sent = offset
+        var pending = 0
+        var sentAt = 0L
+        var checking = false
+        val ceiling = if (checkingAtEnd) maxCount - 1 else maxCount
+        suspend fun send() {
+            val count = offset + pending.coerceAtMost(ceiling)
+            if (count > sent) {
+                sent = count
+                sentAt = System.nanoTime()
+                emit(RenderEvent.StageProgress(stage, count, total))
+            }
+        }
+        for (n in latest) {
+            pending = maxOf(pending, n)
+            if (checkingAtEnd && n >= maxCount && !checking) {
+                send()
+                checking = true
+                emit(RenderEvent.StageChecking(stage))
+            } else if (System.nanoTime() - sentAt >= MIN_EVENT_GAP) {
+                send()
+            }
+        }
+        val result = child.await()
+        send()
+        result
     }
 
     private suspend fun fingerprint(engine: RawEngine, plan: ChunkPlan, rate: FrameRate, target: Path?, photoTarget: Path?): RenderFingerprint {
@@ -487,5 +551,8 @@ class FinalRender(
     private companion object {
         /** The photo folder is built under this name beside its target, and renamed when the export is complete. */
         const val PARTIAL = ".unfinished"
+
+        /** Progress events are sent at most this often (a few a second); the last one is always sent. */
+        const val MIN_EVENT_GAP = 250_000_000L
     }
 }

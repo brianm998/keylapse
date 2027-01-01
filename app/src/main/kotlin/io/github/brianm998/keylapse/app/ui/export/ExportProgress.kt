@@ -153,8 +153,9 @@ private fun StageRow(count: StageCount, state: ExportRun.StageState, secondsLeft
         ExportRun.StageState.WAITING -> "not started"
     }
     val counted = count.total?.takeIf { state != ExportRun.StageState.WAITING }?.let { "${count.done} of $it" }
-    val left = secondsLeft?.let { "about ${durationText(it)} left" }
-    val detail = listOfNotNull(counted, left).joinToString(" · ")
+    val checking = "checking".takeIf { count.checking && state == ExportRun.StageState.WORKING }
+    val left = secondsLeft?.takeIf { checking == null }?.let { "about ${durationText(it)} left" }
+    val detail = listOfNotNull(counted, checking, left).joinToString(" · ")
     val color = if (state == ExportRun.StageState.WAITING) KeylapseColors.TextDim else KeylapseColors.Text
     Column(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) {

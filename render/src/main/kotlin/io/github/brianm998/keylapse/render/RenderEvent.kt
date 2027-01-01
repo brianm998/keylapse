@@ -18,6 +18,12 @@ sealed interface RenderEvent {
      * Joining and compressing are announced with done 0 before their work starts and with done = total when finished.
      */
     data class StageProgress(val stage: RenderStage, val done: Int, val total: Int?) : RenderEvent
+
+    /**
+     * [stage] has all its frames (or, for joining, its work is done) and its output is now being checked. Sent after the
+     * last count of compressing and after the join ran; the stage's final [StageProgress] follows when the check passed.
+     */
+    data class StageChecking(val stage: RenderStage) : RenderEvent
     data class Retrying(val source: Path, val reason: String) : RenderEvent
     data class Skipped(val frame: MissingFrame) : RenderEvent
     data class SegmentReady(val file: Path, val frames: Int) : RenderEvent
