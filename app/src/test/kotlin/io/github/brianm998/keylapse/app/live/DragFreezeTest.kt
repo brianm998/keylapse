@@ -44,12 +44,13 @@ class DragFreezeTest {
             (input as? PreviewInput.Proxy)?.let { PreviewSource(Path.of("proxy-${job.index}.dng"), it) }
     }
 
-    private suspend fun until(what: String, engine: Gated? = null, check: () -> Boolean) {
+    private suspend fun until(what: String, engine: Gated? = null, queues: io.github.brianm998.keylapse.app.thumbs.EngineQueues? = null, check: () -> Boolean) {
         val first = engine?.calls?.size
         try {
             withTimeout(20_000) { while (!check()) delay(5) }
         } catch (e: TimeoutCancellationException) {
-            fail("timed out waiting for $what" + (engine?.let { " (engine calls ${it.calls.size}, at start of wait $first)" } ?: ""))
+            fail("timed out waiting for $what" + (engine?.let { " (engine calls ${it.calls.size}, at start of wait $first)" } ?: "") +
+                (queues?.let { " [drag statuses ${it.drag?.statuses?.value}, normal statuses ${it.normal.statuses.value}]" } ?: ""))
         }
     }
 
@@ -98,7 +99,9 @@ class DragFreezeTest {
             for (ev in listOf(0.1, 0.2, 0.3, 0.4)) {
                 projects.value = edited(projects.value, ev)
                 session.request(projects.value)
-                if (ev == 0.1) until("the first drag render runs", engine) { engine.calls.size == before + 1 }
+                if (ev == 0.1) until("the first drag render runs", engine, queues) {
+                    engine.calls.drop(before).any { it.index == 2 && it.fromProxy && it.exposure == 0.1 }
+                }
             }
             settled(queues, engine)
             assertEquals(before + 1, engine.calls.size, "one drag render at a time, nothing for the other frames")

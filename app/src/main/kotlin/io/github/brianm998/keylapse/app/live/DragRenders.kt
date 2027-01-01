@@ -40,14 +40,21 @@ internal class DragRenders(
 
     private val requests = Channel<Request>(Channel.CONFLATED)
     private val worker: Job = scope.launch {
-        queue.setViewport(frame, setOf(frame))
+        try {
+            queue.setViewport(frame, setOf(frame))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            System.err.println("DragRenders: setViewport for frame $frame failed: ${e::class.qualifiedName}: ${e.message}")
+        }
         for (request in requests) {
             try {
                 render(request.job)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // A render that fails shows nothing new; the next request tries again.
+            } catch (e: Exception) {
+                // A render that fails shows nothing new; the next request tries again. It is reported, not lost.
+                System.err.println("DragRenders: render of frame $frame failed: ${e::class.qualifiedName}: ${e.message}")
             }
         }
     }

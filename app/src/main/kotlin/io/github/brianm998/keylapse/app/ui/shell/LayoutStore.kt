@@ -51,7 +51,22 @@ data class WindowLayout(
     val arrangement: PanelLayout,
     val view: ViewMode,
     val maximized: Boolean,
+    /** The frame window's last size and position; null gives the default. */
+    val frame: FrameBounds? = null,
 )
+
+/** Where the frame window was; kept while it is closed and across restarts. */
+@Serializable
+data class FrameBounds(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val maximized: Boolean = false,
+) {
+    fun usableOn(screens: List<Rectangle>) =
+        width >= 200 && height >= 150 && screens.any { it.contains(x, y, width, height) }
+}
 
 class LayoutStore(dirs: AppDirs) {
     private val path = dirs.dataDir.resolve("layout.json")
@@ -65,6 +80,9 @@ class LayoutStore(dirs: AppDirs) {
         ).takeIf { layout ->
             layout.width >= 640 && layout.height >= 480 &&
                 screens.any { it.contains(layout.x, layout.y, layout.width, layout.height) }
+        }?.let { layout ->
+            // The frame bounds are judged apart from the main window's: unusable ones give the default position.
+            layout.copy(frame = layout.frame?.takeIf { it.usableOn(screens) })
         }
     } catch (_: IOException) {
         null
