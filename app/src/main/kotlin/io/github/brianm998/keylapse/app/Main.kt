@@ -50,6 +50,14 @@ fun ApplicationScope.KeylapseWindow() {
         width = (saved?.width ?: minOf(1280, desktop.width)).dp,
         height = (saved?.height ?: minOf(840, desktop.height)).dp,
     )
+    // Kept outside the frame Window so closing it does not forget where it was.
+    val frameState = rememberWindowState(
+        position = saved?.frame?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition.PlatformDefault,
+        width = (saved?.frame?.width ?: 960).dp,
+        height = (saved?.frame?.height ?: 680).dp,
+        placement = if (saved?.frame?.maximized == true) WindowPlacement.Maximized else WindowPlacement.Floating,
+    )
+    var frameNormal by remember { mutableStateOf(saved?.frame?.let { Rectangle(it.x, it.y, it.width, it.height) }) }
     val scope = rememberCoroutineScope()
     val app = remember { AppState(scope).apply { saved?.let { setViewMode(it.view) } } }
     val wiring = remember { realWiring() }
@@ -113,7 +121,8 @@ fun ApplicationScope.KeylapseWindow() {
         normal.let {
             try {
                 store.save(WindowLayout(it.x, it.y, it.width, it.height, layout, (if (app.frameDetached.value) ViewMode.FRAME else app.viewMode.value),
-                    state.placement == WindowPlacement.Maximized))
+                    state.placement == WindowPlacement.Maximized,
+                    frameNormal?.let { f -> FrameBounds(f.x, f.y, f.width, f.height, frameState.placement == WindowPlacement.Maximized) }))
             } catch (e: IOException) {
                 System.err.println("Could not save window settings: ${e.message}")
             }
@@ -213,7 +222,12 @@ fun ApplicationScope.KeylapseWindow() {
         val mode by app.viewMode.collectAsState()
         val raise by app.frameRaise.collectAsState()
         Workspace(mode, layout, app::setViewMode, { layout = it }, shell) { title, content ->
-            Window(onCloseRequest = app::closeFrameWindow, title = title, state = rememberWindowState(width = 960.dp, height = 680.dp)) {
+            Window(onCloseRequest = app::closeFrameWindow, title = title, state = frameState) {
+                LaunchedEffect(frameState.position, frameState.size, frameState.placement, frameState.isMinimized) {
+                    if (!frameState.isMinimized && frameState.placement == WindowPlacement.Floating && window.isShowing) {
+                        frameNormal = window.bounds
+                    }
+                }
                 // A request for Frame while popped out brings this window forward [UNTESTED: real window focus].
                 LaunchedEffect(raise) { if (raise > 0) { window.toFront(); window.requestFocus() } }
                 val frameChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
