@@ -2,7 +2,9 @@ package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.project.ProjectFile
+import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
@@ -40,7 +42,10 @@ private class CheckableEngine(
     private val obeys: Boolean,
     private val blownOut: (Path) -> Boolean = { false },
     private val formats: Set<PhotoFormat> = PhotoFormat.entries.toSet(),
+    private val maker: FinalsMaker? = null,
 ) : RawEngine by fake {
+    override suspend fun separateFinalsMaker() = maker
+
     override fun supportedFormats(): Set<PhotoFormat> = formats
 
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
@@ -83,6 +88,7 @@ class RenderCommandTest {
     private var joined: ExpectedVideo? = null
     private var engineFormats: Set<PhotoFormat> = PhotoFormat.entries.toSet()
     private var encoderFails = false
+    private var maker: FinalsMaker? = null
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
 
@@ -123,7 +129,7 @@ class RenderCommandTest {
         engineFor = { dir ->
             val fake = FakeEngine(dir)
             faults.forEach { (i, f) -> fake.inject(i, f) }
-            CheckableEngine(dir, fake, renders, obeys, blownOut, engineFormats)
+            CheckableEngine(dir, fake, renders, obeys, blownOut, engineFormats, maker)
         },
         encoder = encoder,
         metadata = {
@@ -208,6 +214,28 @@ class RenderCommandTest {
         assertEquals(0, code2, text2)
         assertFalse("first time" in text2)
         assertEquals(before, snapshot())
+    }
+
+    @Test fun aSeparateFinalsProgramIsCheckedAndNamedOnItsOwn() {
+        assertEquals(0, cli(*base).first)
+        Files.delete(movie())
+        // The engine has passed, but that says nothing about another program making the finals.
+        maker = FinalsMaker("other-finals", Detection.Installed("16.1", Path.of("other")))
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertTrue("Checking other-finals 16.1 for the first time" in text, text)
+        assertTrue("Engine: other-finals 16.1; final bit depth: 16-bit" in text, text)
+        Files.delete(movie())
+        // Going back needs no new check.
+        maker = null
+        val (code2, text2) = cli(*base)
+        assertEquals(0, code2, text2)
+        assertFalse("first time" in text2, text2)
+        maker = FinalsMaker("other-finals", Detection.NotInstalled)
+        Files.delete(movie())
+        val (code3, text3) = cli(*base)
+        assertEquals(EXIT_FAILED, code3, text3)
+        assertTrue("other-finals" in text3 && "not installed" in text3, text3)
     }
 
     @Test fun aBlownOutFirstFrameDoesNotStopTheEngineCheck() {

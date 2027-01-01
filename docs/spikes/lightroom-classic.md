@@ -2,9 +2,11 @@
 
 Can Keylapse use Lightroom Classic instead of Photoshop for 16-bit finals, with no clicks?
 
-## Status: not yet run in Lightroom
+## Status: it works on one Mac, with one camera
 
-Every Lightroom result is **[UNTESTED]**. The plug-in has only run against a stand-in (`fake_lightroom.lua`). Lightroom and Photoshop appear on the screen, so the owner runs this; no pipeline may.
+Lightroom Classic made 28 of 28 real 16-bit finals with no clicks and no dialogs, matching Photoshop. See Results. Lightroom and Photoshop appear on the screen, so only the owner runs this; no pipeline may.
+
+The plan for building it into Keylapse is in [docs/plans/lightroom-finals.md](../plans/lightroom-finals.md).
 
 ## What is known
 
@@ -34,7 +36,7 @@ It copies 25 raws from the middle of the test sequence, with a ramp of exposure,
 | Does adding a photo apply its sidecar? | Settings are read back. If ignored, they are set with a preset and the report says so |
 | Is the TIFF really 16-bit? | Guide 8.1: number of levels, and not padded 8-bit |
 | Do settings take effect? | +1 EV is brighter, 7000 K is warmer |
-| Does it match Photoshop and the previews? | Guide 8.3 limits, on every seventh pixel in each direction |
+| Does it match Photoshop and the previews? | Guide 8.3 limits. Photoshop: full size, every seventh pixel in each direction. Previews: both images shrunk to 1024 pixels wide |
 | Is it faster? | Seconds per frame for both programs |
 
 ## Safeguards
@@ -47,7 +49,54 @@ It copies 25 raws from the middle of the test sequence, with a ramp of exposure,
 
 ## Results
 
-None yet. Paste the report here, and change labels only for rows that passed.
+**[TESTED: Lightroom Classic 16.1, Photoshop 27.11.0, DNG Converter 19.1 (2837), Apple M5 Ultra, macOS 27.2, 24-megapixel Sony ILCE-9 ARW, 28 frames, one run, 2026-12-31]**
+
+| Question | Result | Detail |
+|---|---|---|
+| Lightroom ran the job with no clicks | passed | started by the `lightroom://` link; the owner saw no dialogs |
+| Every frame was exported | passed | 28 of 28 |
+| Adding a photo applies its XMP sidecar | passed | 28 of 28; the preset fallback was not needed |
+| The TIFFs are really 16-bit | passed | 26,757 levels or more per channel in the best control frame's sample; not padded |
+| Settings change the picture | passed | +1 EV: green x1.49; 5000 to 7000 K: red-to-blue x1.37 |
+| Lightroom matches Photoshop | passed | 99.6% of sampled values within 1 of 65,535; 0.0003% differ by more than 1 of 255, the largest by 11 |
+| Lightroom matches DNG Converter previews | passed | worst median 0.64, bias +0.79 of 255 |
+| The source folder is unchanged | passed | names, sizes and times |
+
+| Program | Seconds per frame |
+|---|---|
+| Lightroom, export only | 0.66 |
+| Lightroom, with adding the photos | 1.81 |
+| Photoshop, already open | 5.83 |
+
+Lightroom took 4.1 s to start. Adding the 28 photos took 32 s, more than exporting them (19 s).
+
+- The first report failed both preview rows (worst median 2.10 against a limit of 2), for Photoshop as well as Lightroom. The script had compared full-size images, while guide 8.3 says to shrink them first. It was corrected and the same files were measured again.
+- Photoshop was much slower than the 1 s per frame in guide section 1, which came from a 12-megapixel camera. Lightroom was still open during the Photoshop part. Repeat the timing before promising a speed gain.
+
+**[UNTESTED]**: other cameras; long sequences; controls beyond exposure, temperature and tint; a catalog that already holds many photos; cancelling and continuing; Windows.
+
+## A catalog without the owner
+
+How can Keylapse get its own empty catalog with no clicks? Lightroom 16.1 contains no blank catalog, and the SDK 8.0 reference lists no call that makes one.
+
+| Way | Judgement |
+|---|---|
+| Start Lightroom on an empty file named `.lrcat` | Rejected: Lightroom calls it corrupt and shows an error **[TESTED]** |
+| Build one from the structure of the catalog the user already has | **Chosen.** It opened with no dialogs, the plug-in started after 5.6 s, and 4 of 4 frames were exported **[TESTED, once]**. Always the right version, and nothing made by Adobe is shipped. Building takes 0.05 s |
+| The same, with every setting that is not personal | Rejected: the catalog opened but the plug-in never started, and no message was seen **[TESTED, once]**. The cause is not known |
+| Ship a blank catalog with Keylapse | Rejected **[DESIGN]**: one per Lightroom version, and a catalog holds personal data, some of it encoded (the owner's name in the identity plate, a sync account id, paths, a hardware address) |
+| Click File > New Catalog by script | Rejected **[DESIGN]**: needs the Accessibility permission and breaks with menu changes or other languages |
+| Use the user's own catalog | Rejected **[DESIGN]**: the added photos could not be removed by a plug-in |
+
+Building opens the user's catalog read-only and copies table definitions, version numbers and two built-in rows. It copies no photos, keywords, collections or personal settings.
+
+Lightroom's start-up settings name the catalog it loads next, and after the first run that was the test catalog **[TESTED: Lightroom Classic 16.1]**. Keylapse must therefore note the user's catalog before an export and open it again afterwards.
+
+Tested with Lightroom Classic 16.1, catalog version 1504001, Apple M5 Ultra, macOS 27.2, 2027-01-01. The source of the structure was the throwaway catalog, which Lightroom itself had made.
+
+**[UNTESTED]**: whether it opens every time; building from a large or old catalog, or after a Lightroom update that the user's catalog has not had yet; opening the user's catalog again afterwards; a user who has no catalog. Because the plug-in failed to start once, Keylapse must treat "not ready in time" as a normal error with clear guidance.
+
+To repeat it, quit Lightroom and run `python3 scripts/spikes/lightroom/spike.py catalog`. It builds a new catalog and starts Lightroom three times (`--tries N`), and asks which dialogs appeared. Photoshop is not used. It reads only the throwaway catalog, never a real one.
 
 ## Checking the scripts
 
