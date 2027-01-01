@@ -3,11 +3,7 @@ package io.github.brianm998.keylapse.engine.adobe
 import io.github.brianm998.keylapse.engine.AdobeProgram
 import io.github.brianm998.keylapse.engine.FinalsTally
 import io.github.brianm998.keylapse.engine.FrameResult
-import io.github.brianm998.keylapse.engine.ImageFormat
-import io.github.brianm998.keylapse.engine.OutputProbe
 import io.github.brianm998.keylapse.engine.PhotoFormat
-import io.github.brianm998.keylapse.engine.ProbeResult
-import io.github.brianm998.keylapse.engine.TiffReader
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.process.Ending
@@ -17,7 +13,6 @@ import io.github.brianm998.keylapse.process.ProcessSpec
 import io.github.brianm998.keylapse.process.Verdict
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -83,7 +78,7 @@ class PhotoshopFinals(
                 run.startError != null -> "Cannot start osascript: ${run.startError}"
                 line == null -> "No unique Photoshop result (${run.ending}). ${run.tail.lastOrNull().orEmpty()}"
                 line.startsWith("ERROR ") -> line.removePrefix("ERROR ")
-                else -> validate(targets[i], line, format)
+                else -> FinalChecks.problem(targets[i], format, "Photoshop") { w, h -> line == "OK $w $h" }
             }
             if (failure == null) FrameResult.Ok(frame.index, targets[i], bitsVerified = false)
             else FrameResult.Failed(frame.index, failure, run.ending == Ending.STALLED)
@@ -96,42 +91,6 @@ class PhotoshopFinals(
         else Files.readString(log).substringBeforeLast('\n', "").lines().filter { it.isNotEmpty() }
     } catch (e: IOException) {
         emptyList()
-    }
-
-    private fun validate(file: Path, line: String, format: PhotoFormat): String? {
-        if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return "Missing Photoshop ${format.extension.uppercase()} file"
-        return try {
-            when (format.imageFormat) {
-                ImageFormat.TIFF -> validateTiff(file, line, format)
-                ImageFormat.JPEG -> when (val probe = OutputProbe.probe(file)) {
-                    is ProbeResult.Invalid -> "Invalid Photoshop JPEG: ${probe.reason}"
-                    is ProbeResult.Ok -> with(probe.info) {
-                        when {
-                            line != "OK $width $height" -> "Photoshop result does not match JPEG dimensions"
-                            this.format != ImageFormat.JPEG || bitsPerSample != 8 || channels != 3 -> "Expected an 8-bit RGB JPEG"
-                            else -> null
-                        }
-                    }
-                }
-            }
-        } catch (e: IOException) {
-            "Invalid Photoshop file: ${e.message}"
-        }
-    }
-
-    private fun validateTiff(file: Path, line: String, format: PhotoFormat): String? {
-        val info = TiffReader.readInfo(file)
-        val bytesPerPixel = 3 * format.bitsPerSample / 8
-        return when {
-            line != "OK ${info.width} ${info.height}" -> "Photoshop result does not match TIFF dimensions"
-            info.channels != 3 || info.bitsPerSample != format.bitsPerSample || info.planar || info.compression != 1 ->
-                "Expected an uncompressed interleaved ${format.bitsPerSample}-bit RGB TIFF"
-            info.stripByteCounts.withIndex().any { (i, bytes) ->
-                val rows = minOf(info.rowsPerStrip, info.height - i * info.rowsPerStrip)
-                bytes / bytesPerPixel / rows < info.width
-            } -> "Photoshop TIFF has incomplete rows"
-            else -> null
-        }
     }
 
     companion object {

@@ -2,15 +2,18 @@ package io.github.brianm998.keylapse.verify
 
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.engine.EngineStoppedException
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.engine.finalsRef
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -26,10 +29,14 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
     suspend fun mayDescribeAs16Bit(engine: RawEngine, version: String): Boolean =
         engine.finalsRef(version).let { store.isVerified16Bit(it.id, it.version) }
 
-    /** [version] is the engine's own; the result is stored for the program that makes its finals. A cancelled check stores nothing. */
+    /** [version] is the engine's own; the result is stored for the program that makes its finals. A cancelled check, or an [EngineStoppedException], stores nothing. */
     suspend fun verify(engine: RawEngine, version: String, sample: Path): VerificationRecord {
         val maker = engine.finalsRef(version)
-        val (bitDepth, settings, preview) = run(engine, version, sample)
+        val (bitDepth, settings, preview) = try {
+            run(engine, version, sample)
+        } finally {
+            withContext(NonCancellable) { engine.finishFinals() }
+        }
         currentCoroutineContext().ensureActive()
         return store.save(maker.id, maker.version, bitDepth, settings, preview)
     }
@@ -58,6 +65,8 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
         }
         val results = try {
             engine.renderFinals(jobs, checkFormat(engine)).toList()
+        } catch (e: EngineStoppedException) {
+            throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive() // a cancelled check says nothing about the engine
             return failed("The engine stopped while rendering: ${e.message}")
@@ -107,6 +116,8 @@ class EngineVerifier(private val store: VerificationStore, private val bitDepthB
         }
         val (finals, previews) = try {
             engine.renderFinals(jobs, checkFormat(engine)).toList() to engine.renderPreviews(jobs, PREVIEW_EDGE).toList()
+        } catch (e: EngineStoppedException) {
+            throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             return notChecked("the engine stopped while rendering: ${e.message}")

@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 and 2 are built; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1, 2 and 3 are built; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -60,9 +60,11 @@ Keylapse develops frames in chunks of 25. Lightroom starts at the first chunk th
 
 Keylapse and the plug-in exchange files in one private folder. The `lightroom://` link from the spike is dropped, so no web page can reach the plug-in.
 
-The plug-in keeps the spike's safeguards: it works only in Keylapse's catalog, and only if every photo in it lies inside Keylapse's working folder. Without a session file it does nothing.
+The plug-in keeps the spike's safeguards: it works only in Keylapse's catalog, and only if that holds no photo other than those the plug-in added itself. (The spike compared paths, which fails when Lightroom spells an accent in a folder name differently.) Without a session file it does nothing.
 
 It exports through `session:renditions()` and `waitForRender()`, which return each failure as a value **[DOCUMENTED: SDK 8.0]**. The spike used `doExportOnCurrentTask()`, which reports nothing back and might show a dialog when a photo fails **[UNTESTED]**.
+
+To stop an export that has begun, the plug-in cancels its progress scope. Leaving the loop does not stop it, and `skipRender()` works only before the export starts **[DOCUMENTED: SDK reference, and Adobe's forum]**.
 
 ### 4. When something goes wrong
 
@@ -72,7 +74,7 @@ It exports through `session:renditions()` and `waitForRender()`, which return ea
 | The plug-in is not ready in 90 s | Stops. Says to look at Lightroom for a message, suggests opening and quitting it once after an update, and offers Photoshop if it is available |
 | macOS refuses control of Lightroom | Explains where to allow it. This comes up during the one-time check, not at the end of a long export |
 | One frame fails | Reported and retried once, as today |
-| Lightroom quits or stalls for 3 minutes | Stops the export. Finished chunks are kept and it can be continued |
+| Lightroom quits or stalls for 3 minutes (Lightroom 13 to 14.0 could wait forever for a damaged photo **[DOCUMENTED: Adobe's forum]**) | Stops the export. Finished chunks are kept and it can be continued |
 | The user cancels | The plug-in stops after the current photo, then Lightroom is asked to quit |
 | Keylapse itself crashes | The plug-in stops working when Keylapse's "alive" file is 2 minutes old. At its next start Keylapse removes the plug-in and offers to open the user's catalog |
 
@@ -103,34 +105,25 @@ Nothing in the app uses it yet. In `engine-adobe/.../adobe/lightroom/`:
 
 Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom itself has not opened one made by this code; Gate A covers that.
 
-### Part 3: the plug-in and the session
+### Part 3: the plug-in and the session (built)
 
-- `engine-adobe/src/main/resources/lightroom/`: `Info.lua`, `Init.lua`, `Job.lua`, `Menu.lua`, based on the spike. Plug-in ID `io.github.brianm998.keylapse.lightroom`.
-- `LightroomSession.kt`: steps 1 to 7 above. Starting, quitting and finding a running Lightroom sit behind a small interface, so tests use a stand-in.
-- `LightroomFinals.kt`: turns a chunk into a job file and checks every result. Move the TIFF and JPEG checks out of `PhotoshopFinals.kt` so both use the same ones.
-- `RawEngine.kt`: add `suspend fun finishFinals()`, which does nothing by default, and `EngineStoppedException`.
-- `FinalRender.kt`: let `EngineStoppedException` end the render. Call `finishFinals()` after the last chunk, before videos are joined, and again on every way out.
-- `EngineVerifier.kt`: store nothing after `EngineStoppedException`, and always call `finishFinals()`.
-- `AdobeEngine.kt`: accept `LightroomFinals` beside `photoshop`. `detect()` stays as it is; `separateFinalsMaker()` and `finishFinals()` go to Lightroom.
-- `AdobeApps.kt` and `AdobeSupport.kt`: add `LIGHTROOM` (`com.adobe.LightroomClassicCC7`), marked proven on macOS only after Gate A.
+Nothing in the app or the command line uses it yet, and it has not run in Lightroom itself **[UNTESTED]**.
 
-The settings check in the plug-in compares every value Keylapse wrote, and accepts "As Shot" when no temperature was set.
+- `engine-adobe/src/main/resources/lightroom/`: the plug-in. `Job.lua` describes the files it exchanges with Keylapse.
+- `LightroomSession.kt`: steps 1 to 7 of design 3, and `cleanUpAfterCrash()` for part 5.
+- `LightroomApp.kt`: starting, finding and quitting Lightroom, behind an interface so that tests use a stand-in.
+- `LightroomPlugin.kt`: puts the plug-in in place and takes it away. It leaves any other plug-in alone.
+- `LightroomFinals.kt`: turns a chunk into a job and opens every file. `FinalChecks.kt` holds the file checks it shares with Photoshop.
+- `RawEngine.kt`: `finishFinals()` and `EngineStoppedException`. `FinalRender.kt` and `EngineVerifier.kt` use both.
+- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps.find` knows Lightroom, but `findAll` leaves it out until part 4, and `AdobeSupport` marks it unproven until Gate A.
 
-Done when, with a stand-in for Lightroom:
-- three chunks run in one session, with one start and one quit
-- an engine that stops in a chunk is called once, not once per frame, and finished chunks can be continued
-- `finishFinals()` runs after success, failure and cancellation
-- every row of the "goes wrong" table has a test
-- ignored settings, a missing file, a half-written file and a wrong bit depth each fail only that frame
-- the `Modules` folder ends as it began, also after an error
-- the plug-in refuses another catalog, and a photo from outside the working folder.
-
-Testing: full.
+Tests play every row of the table in "When something goes wrong". Most use a stand-in that runs on every system. The plug-in itself is run by the `lua` program with a made-up SDK, and those tests are skipped where `lua` is missing, as `CatalogBuilder`'s are without macOS's `sqlite3`.
 
 ### Part 4: command line
 
 - `verify/.../EngineChoice.kt`: add `FinalsProgram` (`PHOTOSHOP`, `LIGHTROOM`, `DNG_CONVERTER`), `lightroomInstalled` in `EngineFacts`, and the program in `EngineOption`. The table of defaults does not change.
 - `cli/.../Wiring.kt`, `RenderCommand.kt`, `VerifyCommand.kt`: `--finals photoshop|lightroom`. Refuse it with RawTherapee, and refuse Lightroom in CI and pipeline runs, as `corpus run --photoshop` already is.
+- `RenderRunner.kt`: an export that first needs the 16-bit check makes two sessions in a row, or more when a sample is unsuitable. Each one ends by opening the user's catalog, and the next refuses to start while Lightroom is open. Open the user's catalog only once, at the very end.
 - `DoctorCommand.kt`: list Lightroom as optional.
 - `CorpusRender.kt`: hide Lightroom from corpus runs.
 - `scripts/real-checks.sh --lightroom`: the owner's run for Gate A. It writes a report without personal paths.
@@ -149,7 +142,7 @@ Testing: medium.
 | Must pass | Why it is open |
 |---|---|
 | The catalog opens when built from a real, large catalog | 5 of 5 opened, all built from a small one |
-| Lightroom quits when asked | in one spike run it stayed open for about 11 minutes after the export; the cause is not known |
+| Lightroom quits when asked | the spike's own script did this each time; Keylapse's has not been tried |
 | Four chunks in one session, started by file | the spike did one job per start, started by link |
 | Lightroom starts in the background | not tried |
 | Stored 16-bit and settings checks; previews match | measured by the spike's own script, not by Keylapse |
@@ -191,7 +184,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Parts 1 and 2 are done. Then 3, 4, Gate A, 5, 6, Gate B.
+Parts 1 to 3 are done. Then 4, Gate A, 5, 6, Gate B.
 
 ## Speed, later
 

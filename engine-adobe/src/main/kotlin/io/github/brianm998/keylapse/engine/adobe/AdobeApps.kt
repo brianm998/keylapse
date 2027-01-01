@@ -41,6 +41,7 @@ sealed interface AdobeLookupResult {
 object AdobeApps {
     const val DNG_BUNDLE_ID = "com.adobe.DNGConverter"
     const val PHOTOSHOP_BUNDLE_ID = "com.adobe.Photoshop"
+    const val LIGHTROOM_BUNDLE_ID = "com.adobe.LightroomClassicCC7"
 
     /**
      * Where each program keeps its Camera Raw `Info.plist`, relative to the `.app` folder.
@@ -61,6 +62,7 @@ object AdobeApps {
     fun bundleId(program: AdobeProgram) = when (program) {
         AdobeProgram.DNG_CONVERTER -> DNG_BUNDLE_ID
         AdobeProgram.PHOTOSHOP -> PHOTOSHOP_BUNDLE_ID
+        AdobeProgram.LIGHTROOM -> LIGHTROOM_BUNDLE_ID
     }
 
     /**
@@ -105,12 +107,13 @@ object AdobeApps {
         }
         val wanted = chosen?.toAbsolutePath()?.normalize()
         val selected = installs.firstOrNull { it.app == wanted } ?: installs.first()
-        val readiness = if (program == AdobeProgram.PHOTOSHOP) Readiness.INSTALLED_NOT_PROVEN else null
+        val readiness = if (program != AdobeProgram.DNG_CONVERTER) Readiness.INSTALLED_NOT_PROVEN else null
         return AdobeLookupResult.Found(program, installs, selected, readiness)
     }
 
+    /** Lightroom is left out until the command line can use it (docs/plans/lightroom-finals.md, part 4). */
     fun findAll(lookup: AppLookup, userPaths: Map<AdobeProgram, Path> = emptyMap()): List<AdobeLookupResult> =
-        AdobeProgram.entries.map { find(it, lookup, userPaths[it]) }
+        listOf(AdobeProgram.DNG_CONVERTER, AdobeProgram.PHOTOSHOP).map { find(it, lookup, userPaths[it]) }
 
     /** Warnings about Camera Raw versions of the selected installs that differ. Empty when they agree or are unknown. */
     fun cameraRawWarnings(results: List<AdobeLookupResult>): List<String> {
@@ -126,9 +129,10 @@ object AdobeApps {
     fun label(program: AdobeProgram) = when (program) {
         AdobeProgram.DNG_CONVERTER -> "Adobe DNG Converter"
         AdobeProgram.PHOTOSHOP -> "Adobe Photoshop"
+        AdobeProgram.LIGHTROOM -> "Adobe Lightroom Classic"
     }
 
-    /** Photoshop becomes proven only through a passing test render, reported by the caller. */
+    /** Photoshop or Lightroom becomes proven only through a passing test render, reported by the caller. */
     fun afterTestRender(found: AdobeLookupResult.Found, passed: Boolean): AdobeLookupResult.Found =
         if (passed && found.readiness != null) found.copy(readiness = Readiness.PROVEN_BY_TEST_RENDER) else found
 
