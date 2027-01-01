@@ -102,26 +102,36 @@ class RightPanelTest {
 
     @Test fun showsEveryControlTheEngineListsInItsGroups() {
         val model = ControlsModel(project(), specs, 1)
-        assertEquals(listOf("Light", "Colour", DEFAULT_GROUP), model.groups.map { it.name })
-        assertEquals(specs, model.groups.flatMap { it.controls })
+        assertEquals(listOf(DEFAULT_GROUP, "Light", "Colour"), model.groups.map { it.name })
+        assertEquals(specs.toSet(), model.groups.flatMap { it.controls }.toSet())
+        assertEquals(specs.size, model.groups.sumOf { it.controls.size })
         for (spec in specs) assertEquals(spec.default, model.state(spec).value)
+    }
+
+    @Test fun knownGroupsComeFirstInDisplayOrderAndUnknownOnesAfter() {
+        fun s(key: String, group: String?) = ControlSpec(key, null, key, 0.0, 1.0, 0.0, 0.1, InterpolationKind.LINEAR, group = group)
+        val list = listOf(s("a", "Zed"), s("b", "Presence"), s("c", "Tone"), s("d", "Color"), s("e", null), s("f", "White Balance"), s("g", "Alpha"))
+        val groups = groupControls(list)
+        assertEquals(listOf("White Balance", DEFAULT_GROUP, "Color", "Tone", "Presence", "Zed", "Alpha"), groups.map { it.name })
+        assertEquals(list.size, groups.sumOf { it.controls.size })
     }
 
     @Test fun bothEnginesOfferAColourGroupWithUndoableKeyframes() {
         val dir = Files.createTempDirectory("keylapse-colour")
         try {
             val engines = mapOf(
-                "adobe" to (io.github.brianm998.keylapse.engine.adobe.AdobeEngine(null, dir).controls("19.1") to listOf("temperature", "tint", "vibrance", "saturation")),
-                "rawtherapee" to (io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine(dir).controls("5.13") to listOf("temperature", "tint", "rt-vibrance", "rt-saturation")),
+                "adobe" to (io.github.brianm998.keylapse.engine.adobe.AdobeEngine(null, dir).controls("19.1") to listOf("vibrance", "saturation")),
+                "rawtherapee" to (io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine(dir).controls("5.13") to listOf("rt-vibrance", "rt-saturation")),
             )
             for ((name, pair) in engines) {
                 val (controls, colour) = pair
                 val app = rig()
                 fun model(frame: Int) = ControlsModel(app.sequence.value!!.project, controls, frame, 1)
                 val groups = model(5).groups
-                assertEquals(listOf(DEFAULT_GROUP, "Color", "Tone") + if (name == "adobe") listOf("Presence") else emptyList(), groups.map { it.name }, name)
+                assertEquals(listOf("White Balance", DEFAULT_GROUP, "Color", "Tone") + if (name == "adobe") listOf("Presence") else emptyList(), groups.map { it.name }, name)
                 assertEquals(colour, groups.single { it.name == "Color" }.controls.map { it.cliName }, name)
-                for (cli in colour.drop(2)) {
+                assertEquals(listOf("temperature", "tint"), groups.single { it.name == "White Balance" }.controls.map { it.cliName }, name)
+                for (cli in colour) {
                     val spec = controls.single { it.cliName == cli }
                     val low = spec.min / 4
                     app.execute(model(5).setValue(spec, low))
