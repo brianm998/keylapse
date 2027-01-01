@@ -78,6 +78,10 @@ class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : Raw
 
 /** An encoder that writes a small text "video" and reports exactly what was asked for, so no FFmpeg is needed. */
 class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : RenderEncoder {
+    /** Called as the segments are about to be joined, and as the joined video is about to be compressed. */
+    var beforeJoin: suspend () -> Unit = {}
+    var beforeTranscode: suspend () -> Unit = {}
+
     override suspend fun hevcUnavailableReason(): String? = null
 
     override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
@@ -85,9 +89,15 @@ class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : Rend
         return done(target, expected, images.count)
     }
 
-    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, expected, segments.sumOf { it.frames })
+    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
+        beforeJoin()
+        return done(target, expected, segments.sumOf { it.frames })
+    }
 
-    override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) = done(target, expected, expected.frames)
+    override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome {
+        beforeTranscode()
+        return done(target, expected, expected.frames)
+    }
 
     private fun done(target: Path, expected: ExpectedVideo, frames: Int): VideoOutcome {
         Files.writeString(target, "video of $frames frames")
