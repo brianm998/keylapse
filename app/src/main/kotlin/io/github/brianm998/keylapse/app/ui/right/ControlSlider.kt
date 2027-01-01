@@ -73,8 +73,9 @@ internal fun trackBrush(colour: TrackColour, neutralAt: Float): Brush {
 }
 
 /** Below this width the slider cannot share a line with the label and the value and still be usable. */
-private val INLINE_MIN_WIDTH = 196.dp
-private val LABEL_WIDTH = 64.dp
+internal val INLINE_MIN_WIDTH = 208.dp
+/** Wide enough for the longest common one-word label at 12 sp. */
+internal val LABEL_WIDTH = 76.dp
 
 @Composable
 internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: SliderActions, hover: HoveredValue? = null) {
