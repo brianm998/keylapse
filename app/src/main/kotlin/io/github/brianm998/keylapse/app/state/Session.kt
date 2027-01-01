@@ -119,6 +119,7 @@ class Session(
     private val live = HashMap<String, Pair<EngineProgress?, RenderEntry?>>()
     private var statusSeen: OpenSequence? = null
     private var statusWrite: Job? = null
+    private var asyncWrite: Job? = null
 
     /** The summaries by [SequenceStatusStore.key]; an entry without one shows only its name. */
     val status: StateFlow<Map<String, SequenceSummary>> = _status
@@ -165,7 +166,14 @@ class Session(
     }
 
     private fun writeStatusAsync() {
-        scope.launch(ioContext) { writeStatus() }
+        val job = scope.launch(ioContext) { writeStatus() }
+        synchronized(statusLock) { asyncWrite = job }
+    }
+
+    /** Waits for the status writes started so far; tests use it before they touch the status file. */
+    internal suspend fun awaitStatusWrites() {
+        val jobs = synchronized(statusLock) { listOfNotNull(asyncWrite, statusWrite) }
+        jobs.forEach { it.join() }
     }
 
     private fun writeStatus() {
