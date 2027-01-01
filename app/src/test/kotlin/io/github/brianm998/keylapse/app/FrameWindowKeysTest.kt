@@ -34,22 +34,6 @@ class FrameWindowKeysTest {
         val viewer = Viewer(app, 20, backgroundScope)
         var columns = 0
         var focused = "?"
-        run {
-            val probe = ImageComposeScene(400, 300, Density(1f)) {
-                rememberBrowser(app)?.let { browser ->
-                    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
-                    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
-                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.focusRequester(fr).onKeyEvent { browser.navigate(it, 0) }.focusable().fillMaxSize()) {}
-                }
-            }
-            repeat(4) { probe.render().close() }
-            app.setCurrentFrame(5)
-            probe.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
-            repeat(4) { probe.render().close() }
-            focused = "probe moved to ${app.currentFrame.value}"
-            probe.close()
-        }
-        fun diag() = "current=${app.currentFrame.value} sel=${app.selection.value.frames}"
         val scene = ImageComposeScene(400, 300, Density(1f)) {
             rememberBrowser(app)?.let { browser ->
                 // The main window shows a grid of 4 columns; the frame window must not move by row.
@@ -66,8 +50,13 @@ class FrameWindowKeysTest {
             }
             repeat(4) { scene.render().close() }
             assertEquals(4, columns)
+            // A click in the window gives it the focus, as it does for a user.
+            val at = androidx.compose.ui.geometry.Offset(200f, 120f)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, at)
+            scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
+            repeat(4) { scene.render().close() }
             app.setCurrentFrame(5); repeat(4) { scene.render().close() }
-            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value, "focus=${focused} after settle; ${diag()}")
+            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value)
             press(Key.DirectionLeft); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionDown); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionUp); assertEquals(5, app.currentFrame.value)
