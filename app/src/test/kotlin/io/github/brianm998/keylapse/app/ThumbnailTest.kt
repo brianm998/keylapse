@@ -29,6 +29,7 @@ import io.github.brianm998.keylapse.project.*
 import io.github.brianm998.keylapse.render.preview.*
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toAwtImage
 import kotlinx.coroutines.Dispatchers
@@ -192,7 +193,7 @@ class ThumbnailTest {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Box(Modifier.focusRequester(browser.focus).onKeyEvent(browser::navigate).focusable()) {
-                    FrameGrid(browser)
+                    if (app.viewMode.collectAsState().value == io.github.brianm998.keylapse.app.state.ViewMode.GRID) FrameGrid(browser)
                 }
             }
         }
@@ -210,6 +211,7 @@ class ThumbnailTest {
             draw()
         }
         try {
+            app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.GRID)
             draw()
             val keys = androidx.compose.ui.input.key.Key
             // Fit is on for Keyframes and off for All frames; all four keyframes are visible in two columns.
@@ -227,6 +229,15 @@ class ThumbnailTest {
             click(440f, 20f, times = 2)
             assertEquals(2, app.currentFrame.value)
             assertEquals(io.github.brianm998.keylapse.app.state.ViewMode.FRAME, app.viewMode.value)
+            // Without a grid on screen Up and Down do nothing, and Left and Right still move.
+            assertEquals(0, browser.columns)
+            for (key in listOf(keys.DirectionUp, keys.DirectionDown)) {
+                press(key); assertEquals(2, app.currentFrame.value)
+                assertEquals(setOf(2), app.selection.value.frames)
+            }
+            press(keys.DirectionRight); assertEquals(5, app.currentFrame.value)
+            app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.GRID); draw()
+            app.chooseFrame(2); draw()
             // Adding a keyframe updates the fitted layout.
             app.execute(EditCommand.AddKeyframe(control, 20, SettingValue.Numeric(1.0)))
             draw()

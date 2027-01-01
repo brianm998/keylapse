@@ -38,6 +38,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Changed
 
+- In the single-photo view, Up and Down no longer change the frame or the selection (Left and Right do). In the grid they still move one row.
 - The Keyframes tab is gone from the top bar (Command/Ctrl+4 is unassigned). Choose **Keyframes** in the playback bar selector and open **Grid** instead: it fits the keyframed frames and shows their temperature and tint. A saved window layout that had Keyframes open now opens in Grid.
 - Dragging a slider in Boost mode now shows real boosted renders instead of an estimate.
 
