@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- A **Steps** group at the top of the left panel shows, for the active engine, whether Keyframes, Preview, Deflicker and Export are done, working, not started or need attention, with a symbol as well as a colour. Preview gives the time left once enough real renders have finished. Export compares the last render record with the current settings, so an edit marks it as edited since and an undo restores it, also after a restart. Clicking a step opens the group, view or dialog it belongs to. Tested offscreen with the fake engine; the look on a real screen and with real engines is [UNTESTED].
 - While Boost is shown, the Vibrance and Saturation sliders show the engine's maximum, are disabled and say "Set to maximum by Boost", so they can no longer write keyframes that do nothing on screen. The real values return when Boost goes off or playback runs. Turning Boost on mid-drag ends the drag as one undo step.
 - Pressing a slider or arrow key again before the sharp render has arrived goes on with the last drag's sharp picture instead of starting from a softer or older one. A change of frame, engine, control, Boost or any other setting in between starts afresh.
 - The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.
