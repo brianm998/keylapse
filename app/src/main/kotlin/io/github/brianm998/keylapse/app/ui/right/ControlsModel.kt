@@ -68,6 +68,8 @@ class ControlsModel(
 ) {
     val groups: List<ControlGroup> = groupControls(specs)
     private val all = specs
+    /** The longest label that has no space: the label column must show it on one line. */
+    val longestOneWordLabel: String = specs.map { it.label }.filter { ' ' !in it }.maxByOrNull { it.length }.orEmpty()
     private val keys = specs.associateWith { key(it) }
     private val resolved = resolveFrame(
         SettingsLayers(project.base, project.keyframes, deflicker = project.deflicker),

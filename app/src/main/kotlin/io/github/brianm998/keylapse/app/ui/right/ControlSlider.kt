@@ -80,8 +80,6 @@ internal fun trackBrush(colour: TrackColour, neutralAt: Float): Brush {
 
 /** The narrowest the label column gets; [labelColumnWidth] widens it where the font needs more. */
 internal val MIN_LABEL_WIDTH = 76.dp
-/** The longest common one-word label; the label column is sized to show it on one line. */
-internal const val LONGEST_LABEL = "Temperature"
 internal val LABEL_FONT_SIZE = 12.sp
 
 /**
@@ -90,14 +88,14 @@ internal val LABEL_FONT_SIZE = 12.sp
  */
 internal fun inlineMinWidth(labelWidth: Dp): Dp = labelWidth + 6.dp + 6.dp + 6.dp + 52.dp + 62.dp
 
-/** The label column: [MIN_LABEL_WIDTH], or the measured width of [LONGEST_LABEL] plus 4 dp where that is more. */
+/** The label column: [MIN_LABEL_WIDTH], or the measured width of the model's longest one-word label plus 4 dp where that is more. */
 @Composable
-internal fun labelColumnWidth(): Dp {
+internal fun labelColumnWidth(model: ControlsModel): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val style = LocalTextStyle.current.merge(TextStyle(fontSize = LABEL_FONT_SIZE))
-    return remember(measurer, density, style) {
-        val px = measurer.measure(LONGEST_LABEL, style, maxLines = 1, softWrap = false).size.width
+    return remember(measurer, density, style, model.longestOneWordLabel) {
+        val px = measurer.measure(model.longestOneWordLabel, style, maxLines = 1, softWrap = false).size.width
         maxOf(MIN_LABEL_WIDTH, with(density) { px.toDp() } + 4.dp)
     }
 }
@@ -140,7 +138,7 @@ internal fun ControlSlider(
         spec.label, color = KeylapseColors.Text, fontSize = LABEL_FONT_SIZE, maxLines = 2, overflow = TextOverflow.Ellipsis,
         textAlign = align, modifier = modifier.semantics { contentDescription = spec.label },
     )
-    val labelWidth = labelColumnWidth()
+    val labelWidth = labelColumnWidth(model)
     val rowSource = remember { MutableInteractionSource() }
     val rowOver by rowSource.collectIsHoveredAsState()
     LaunchedEffect(rowOver, spec) { if (rowOver) actions.point() }
