@@ -18,6 +18,7 @@ import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.FakeEngine
@@ -705,7 +706,7 @@ class ExportTest {
     // ---- the deflicker warning ----
 
     private fun measured(state: DeflickerState = DeflickerState.CONVERGED) =
-        EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)), DeflickerAnalysis(mapOf(1 to 0.1), 5, null, state))
+        EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)), DeflickerAnalysis(mapOf(1 to 0.1), Smoothing.Fixed(5), null, state))
 
     private fun ExportController.warnings() = summary.value.deflickerWarnings
 

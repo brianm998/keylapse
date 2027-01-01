@@ -50,6 +50,41 @@ class DeflickerPanelTest {
     }
 
     @Test
+    fun smoothingSwitchesBetweenAutoAndAFixedWindowAndSurvivesReopening() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val source = Files.createDirectory(root.resolve("photos"))
+        val frames = (1..3).map { FrameRecord(Files.createFile(source.resolve("f$it")).fileName.toString(), 0, 0) }
+        val analysis = DeflickerAnalysis(mapOf(1 to 0.0), Smoothing.Fixed(9), null, DeflickerState.CONVERGED)
+        val saved = Project(source.toString(), frames, EngineRef("fake", "1.0"),
+            engines = mapOf("fake" to EngineRecord(analysis = analysis)))
+        val app = AppState(this, saveFile = { _, _ -> })
+        val scene = ImageComposeScene(240, 600, Density(1f)) { KeylapseTheme { DeflickerPanel(app) {} } }
+        try {
+            // A new project starts on Auto.
+            app.open(root.resolve("new"), saved.withAnalysis(null))
+            assertEquals(Smoothing.Auto, app.deflicker.controls.value.options.smoothing)
+            scene.render().close()
+            app.deflicker.window(21)
+            assertEquals(Smoothing.Fixed(21), app.deflicker.controls.value.options.smoothing)
+            scene.render().close()
+            app.deflicker.auto()
+            assertEquals(Smoothing.Auto, app.deflicker.controls.value.options.smoothing)
+            // Reopened, a project keeps the window of its saved result; an Auto result reopens as Auto.
+            val reopened = ProjectFile.decode(ProjectFile.encode(saved))
+            app.open(root.resolve("old"), reopened)
+            assertEquals(Smoothing.Fixed(9), app.deflicker.controls.value.options.smoothing)
+            scene.render().close()
+            val auto = ProjectFile.decode(ProjectFile.encode(saved.withAnalysis(analysis.copy(smoothing = Smoothing.Auto))))
+            app.open(root.resolve("auto"), auto)
+            assertEquals(Smoothing.Auto, app.deflicker.controls.value.options.smoothing)
+        } finally {
+            scene.close()
+            app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun fakeRunAndClearAreAtomicAndEditsInvalidateResults() = runBlocking {
         val root = Files.createTempDirectory("panel")
         val source = Files.createDirectory(root.resolve("photos"))
