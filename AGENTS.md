@@ -7,10 +7,12 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 - Run `./scripts/test.sh` before every merge. It needs JDK 21; on a Mac it rejects Intel builds.
 - `native-bundle` runs in the landing batch, not in the test step. For a change to `packaging/**`, `scripts/native-bundle.sh` or a `*.gradle.kts` file, run `run_check` with `suite: "native-bundle"` before submitting.
 - Code must run on macOS, Linux and Windows. Keep operating-system differences behind the platform interfaces, and use `Path`, never hand-built path strings.
+- When a relative `Path` becomes text that is shown, stored or compared (tests included), write `path.joinToString("/")`, never `toString()`: on Windows `relativize(...).toString()` gives backslashes.
 - Branch from `develop` and merge back to `develop`.
 - Tests must pass without raw engines or real photos. Tests that need them read `KEYLAPSE_TEST_SEQUENCE` and report themselves as skipped when it is unset.
 - If `KEYLAPSE_TEST_SEQUENCE` is unset, read the folder from the one-line file `~/.config/keylapse/test-sequence` and export it for the run; ask the owner only if that file is missing too. Never write the path into the repository.
 - The interface follows the Lightroom-like layout in STARTUP.md. Don't model it on LRTimelapse, and don't copy Adobe's icons or artwork.
+- The app bundles no font, and Linux's system font is wider than the Mac's: size a label, column or bar from its measured text, with any fixed width only as the minimum.
 - Never open windows on screen in tests. Render interface tests offscreen.
 
 ## Rules that must not break
