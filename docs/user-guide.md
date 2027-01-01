@@ -47,6 +47,10 @@ When two or more engines have keyframes, the playback bar shows a segmented cont
 >
 Re-create is in the history; undoing it returns to the engine you came from, and redo shows the new one. A plain switch is saved with the project but is not a history step and does not remove steps you can redo. Undo and redo show the engine that the step edited. Switching closes Suggest Keyframes, stops a running deflicker, and turns Boost off if the new engine cannot do it.
 
+## Open the frame in its own window
+
+The button in the top right corner of the photo opens the frame in a separate window with the photo and its zoom controls. The main window shows the Grid, with the same current frame and selection, and the Frame tab is hidden. Choosing a frame in the main window updates the new window. Double-clicking a tile, View > Frame or "Edit area" in Deflicker brings the frame window forward. Click the same button in the frame window, or close the window, to put the frame back as the main view. The window docks itself when you close the sequence, and Keylapse always starts docked. Playback pauses while the frame is popped out. [UNTESTED: real window focus, a second display and the Mac menu bar.]
+
 ## Import and edit
 
 ### Import from a card

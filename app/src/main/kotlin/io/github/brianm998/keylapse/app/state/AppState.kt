@@ -66,6 +66,8 @@ class AppState(
     private val _currentFrame = lock.flow(1)
     private val _selection = lock.flow(Selection())
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)
+    private val _frameDetached = MutableStateFlow(false)
+    private val _frameRaise = MutableStateFlow(0)
     private val _playback = lock.flow(PlaybackState.STOPPED)
     private val _history = lock.flow<History?>(null)
     private val _frameFilter = lock.flow(FrameFilter.ALL)
@@ -77,6 +79,12 @@ class AppState(
     val selection: StateFlow<Selection> = _selection
     val viewMode: StateFlow<ViewMode> = _viewMode
     val playback: StateFlow<PlaybackState> = _playback
+
+    /** True while the frame view is in its own window. Never true with no sequence open, and never saved. */
+    val frameDetached: StateFlow<Boolean> = _frameDetached
+
+    /** Counts requests to bring the frame window forward; a change means "raise it". */
+    val frameRaise: StateFlow<Int> = _frameRaise
 
     private val _exporting = MutableStateFlow(false)
 
@@ -128,6 +136,22 @@ class AppState(
         _boost.value = false
         _playback.value = PlaybackState.STOPPED
         restartDwell()
+        closeFrameWindow()
+    }
+
+    /** Moves the frame view into its own window; the main view becomes Grid. Does nothing with no sequence open. */
+    fun openFrameWindow() {
+        if (_sequence.value == null || _frameDetached.value) return
+        // Detached first, so no observer sees "not Frame and not detached".
+        _frameDetached.value = true
+        _viewMode.value = ViewMode.GRID
+    }
+
+    /** Puts the frame view back as the main view. */
+    fun closeFrameWindow() {
+        if (!_frameDetached.value) return
+        _viewMode.value = ViewMode.FRAME
+        _frameDetached.value = false
     }
 
     /** Saves unsaved edits now and leaves the sequence open. */
@@ -324,7 +348,9 @@ class AppState(
     }
 
     /** Changing the view never changes the current frame or the selection. */
-    fun setViewMode(mode: ViewMode) { _viewMode.value = mode }
+    fun setViewMode(mode: ViewMode) {
+        if (mode == ViewMode.FRAME && _frameDetached.value) _frameRaise.value += 1 else _viewMode.value = mode
+    }
 
     fun setBoost(on: Boolean) {
         _boost.value = on && _boostBlocked.value == null
