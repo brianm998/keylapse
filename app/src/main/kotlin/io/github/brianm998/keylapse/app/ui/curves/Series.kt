@@ -5,7 +5,7 @@ import io.github.brianm998.keylapse.core.FrameInfo
 import io.github.brianm998.keylapse.core.ResolvedFrame
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
-import io.github.brianm998.keylapse.core.deflicker.smoothTarget
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.suggest.cameraExposure
 
 /** How a line is drawn besides its colour, so lines stay apart without colour. */
@@ -57,14 +57,25 @@ internal fun Series.runs(axis: FrameAxis, widthPx: Float): List<List<CurvePoint>
     return out
 }
 
-/** All three lines use the same EV scale. Only the target changes with the draft window. */
-internal fun lightCurves(count: Int, previews: Map<Int, Double>, result: DeflickerAnalysis?, window: Int): List<Series> {
+/** All three lines use the same EV scale. Only the target changes with the draft smoothing, computed by the same function as the run. */
+internal fun lightCurves(
+    count: Int,
+    previews: Map<Int, Double>,
+    result: DeflickerAnalysis?,
+    smoothing: Smoothing,
+    hasOffsets: Boolean = false,
+): List<Series> {
     fun samples(map: Map<Int, Double>) = DoubleArray(count) { map[it + 1] ?: Double.NaN }
-    val before = samples(result?.before ?: previews)
-    val target = if (result?.window == window) samples(result.target) else smoothTarget(before, window)
-    val after = samples(result?.after.orEmpty())
+    // Without an analysis there is nothing measured to aim at: one brightness line, no Target and no After.
+    if (result == null) {
+        val brightness = samples(previews)
+        return listOf(Series(LUMINANCE, "Brightness", " EV", brightness))
+    }
+    val before = samples(result.before)
+    val target = if (result.smoothing == smoothing) samples(result.target) else smoothing.target(before)
+    val after = samples(result.after)
     for (i in target.indices) {
-        if (before[i].isNaN() && result?.target?.containsKey(i + 1) != true) target[i] = Double.NaN
+        if (before[i].isNaN() && !result.target.containsKey(i + 1)) target[i] = Double.NaN
     }
     val values = sequenceOf(before, target, after).flatMap { it.asSequence() }.filter { it.isFinite() }
     val range = values.minOrNull()?.let { it..values.maxOrNull()!! }
@@ -73,6 +84,13 @@ internal fun lightCurves(count: Int, previews: Map<Int, Double>, result: Deflick
         Series("target", "Target", " EV", target, scale = range),
         Series("after", "After", " EV", after, scale = range),
     )
+}
+
+/** The legend note for the state of deflicker, or null when an analysis is present. */
+internal fun deflickerNote(result: DeflickerAnalysis?, hasOffsets: Boolean): String? = when {
+    result != null -> null
+    hasOffsets -> "Deflicker applied, no measurements saved"
+    else -> "Deflicker not run"
 }
 
 /** Series for [frameCount] frames; [luminance] maps the frames that have a measured preview. */
@@ -84,11 +102,12 @@ internal fun curveSeries(
     labels: Map<String, String>,
     keyframes: Map<String, Set<Int>>,
     analysis: DeflickerAnalysis? = null,
-    window: Int = 15,
+    smoothing: Smoothing = Smoothing.DEFAULT,
+    hasOffsets: Boolean = false,
 ): List<Series> {
     val out = mutableListOf<Series>()
     out += Series(EXPOSURE, "Camera exposure", " EV", DoubleArray(frameCount) { cameraExposure(infos.getOrNull(it)) })
-    out += lightCurves(frameCount, luminance, analysis, window)
+    out += lightCurves(frameCount, luminance, analysis, smoothing, hasOffsets)
     for ((id, label) in labels) {
         val values = DoubleArray(frameCount) { i ->
             (resolved.getOrNull(i)?.values?.get(id) as? SettingValue.Numeric)?.value ?: Double.NaN

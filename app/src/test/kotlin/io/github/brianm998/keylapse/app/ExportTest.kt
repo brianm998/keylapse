@@ -7,16 +7,24 @@ import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.state.EngineResult
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ExportRun
+import io.github.brianm998.keylapse.app.state.StageCount
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.state.StageTimer
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
+import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.ui.export.ExportPreset
 import io.github.brianm998.keylapse.app.ui.export.WidthChoice
 import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FinalsMaker
+import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
@@ -26,6 +34,7 @@ import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import io.github.brianm998.keylapse.verify.VerificationStore
@@ -36,6 +45,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -506,6 +516,40 @@ class ExportTest {
         assertEquals(PhotoFormat.JPEG, again.form.value.photoFormat)
     }
 
+    @Test fun theRunKnowsItsStagesAndDiagnosticsNameTheStageWhileJoiningOrCompressing() = runBlocking {
+        for (compress in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            val (r, c) = opened(30) {
+                if (compress) encoder.beforeTranscode = { gate.complete(Unit); awaitCancellation() }
+                else encoder.beforeJoin = { gate.complete(Unit); awaitCancellation() }
+            }
+            val job = c.start()!!
+            gate.await()
+            val wanted = if (compress) RenderStage.COMPRESS else RenderStage.JOIN
+            until("the $wanted stage") { (c.run.value as? ExportRun.Running)?.stage?.stage == wanted }
+            val running = c.run.value as ExportRun.Running
+            // Sharing makes an HEVC video: all four stages, the earlier ones full, the frame count unchanged.
+            assertEquals(listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.JOIN, RenderStage.COMPRESS), running.stages.map { it.stage })
+            assertEquals(StageCount(RenderStage.DEVELOP, 30, 30), running.stages[0])
+            assertEquals(StageCount(RenderStage.ENCODE, 30, 30), running.stages[1])
+            assertEquals(30, running.done)
+            assertEquals(1f, running.fraction)
+            // The dialog and the strip name the stage, never only "30 of 30".
+            val line = ExportController.progressLine(running)
+            assertEquals(if (compress) "compressing for sharing" else "joining and checking video", line)
+            assertEquals(line, ExportController.headline(running))
+            assertNull(running.stageFraction, "joining and compressing have no count")
+            assertEquals(listOf(ExportRun.StageState.DONE, ExportRun.StageState.DONE) + (if (compress) listOf(ExportRun.StageState.DONE, ExportRun.StageState.WORKING) else listOf(ExportRun.StageState.WORKING, ExportRun.StageState.WAITING)),
+                running.stages.map { running.stateOf(it) })
+            OffscreenRenderer.render(if (compress) "export-compressing" else "export-joining", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+            OffscreenRenderer.render(if (compress) "export-strip-compressing" else "export-strip-joining", 360, 60) { KeylapseTheme { ExportStrip(c) } }
+            val text = c.diagnostics()
+            assertTrue("stage ${wanted.name}" in text, text)
+            c.cancel()
+            job.join()
+        }
+    }
+
     @Test fun theDialogRendersOfflineForTheChoicesTheProgressAndTheQuitQuestion() = runBlocking {
         val gate = CompletableDeferred<Unit>()
         val (r, c) = opened(30) { encoder.beforeEncode = { if (gate.isCompleted.not()) { gate.complete(Unit); awaitCancellation() } } }
@@ -673,6 +717,94 @@ class ExportTest {
         val c = controllerFor(r)
         c.toggleEngine(adobe)
         return r to c
+    }
+
+    // ---- the deflicker warning ----
+
+    private fun measured(state: DeflickerState = DeflickerState.CONVERGED) =
+        EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)), DeflickerAnalysis(mapOf(1 to 0.1), Smoothing.Fixed(5), null, state))
+
+    private fun ExportController.warnings() = summary.value.deflickerWarnings
+
+    @Test fun theWarningAppearsAfterAnEditFollowingARunAndGoesOnRunningClearingOrUndo() = runBlocking {
+        val (r, c) = opened(5) { }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        c.recompute()
+        assertEquals(emptyList(), c.warnings(), "deflicker was never run")
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals(emptyList(), c.warnings(), "up to date")
+        // The dialog is open: the edit is seen without anyone asking.
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        until("the warning") { c.warnings().isNotEmpty() }
+        val w = c.warnings().single()
+        assertEquals(rt, w.engineId)
+        assertTrue(w.canRun)
+        assertTrue(w.text.startsWith("Deflicker is out of date"), w.text)
+        assertTrue(c.summary.value.canStart, "a warning never stops the start")
+        assertTrue(c.summary.value.problems.isEmpty())
+        OffscreenRenderer.render("export-deflicker-stale", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
+        r.app.undo()
+        until("the warning to go after undo") { c.warnings().isEmpty() }
+        r.app.redo()
+        until("the warning again") { c.warnings().isNotEmpty() }
+        r.app.execute(EditCommand.ClearDeflicker)
+        until("the warning to go after clear") { c.warnings().isEmpty() }
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeBaseValue(exposure, SettingValue.Numeric(0.5)))
+        until("the warning after a base value edit") { c.warnings().isNotEmpty() }
+        r.app.execute(measured(DeflickerState.BEST_EFFORT))
+        until("no warning for a fresh best-effort result") { c.warnings().isEmpty() }
+        // Start works with the warning showing.
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(3.0)))
+        until("the warning before the start") { c.warnings().isNotEmpty() }
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun runDeflickerClosesTheDialogStartsARunAndKeepsTheChoices() = runBlocking {
+        val (r, c) = opened(6)
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        c.update { it.copy(fileName = "mine.mov", first = 2) }
+        until("the warning") { c.warnings().isNotEmpty() }
+        assertTrue(c.dialogOpen.value)
+        val job = assertNotNull(c.runDeflicker())
+        assertFalse(c.dialogOpen.value)
+        job.join()
+        assertNotNull(r.app.sequence.value!!.project.analysis, r.app.deflicker.controls.value.message)
+        assertNotEquals(DeflickerState.STALE, r.app.sequence.value!!.project.analysis!!.state)
+        c.open()
+        assertEquals("mine.mov", c.form.value.fileName)
+        assertEquals(2, c.form.value.first)
+        assertEquals(emptyList(), c.warnings())
+    }
+
+    @Test fun withTwoEnginesOnlyTheOutOfDateOneIsNamedAndOnlyTheActiveOneHasAButton() = runBlocking {
+        val (r, c) = twoEngines(5)
+        // Adobe's own record gets a result and then an edit; RawTherapee, the active one, is left alone.
+        r.engines.choose(EngineKind.ADOBE)
+        r.engines.confirmSwitch()
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.5)))
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        r.engines.confirmSwitch()
+        c.recompute()
+        val w = c.warnings().single()
+        assertEquals(adobe, w.engineId)
+        assertFalse(w.canRun)
+        assertTrue(w.text.startsWith("Adobe Photoshop") || w.text.contains("switch to"), w.text)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        // Now the active one goes out of date as well: it, and only it, has the button.
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(1.5)))
+        c.recompute()
+        assertEquals(listOf(rt to true, adobe to false), c.warnings().map { it.engineId to it.canRun })
+        OffscreenRenderer.render("export-deflicker-two-engines", 700, 1500) { KeylapseTheme { ExportOverlay(c) } }
+        // Unticked engines are not named.
+        c.toggleEngine(adobe)
+        assertEquals(listOf(rt), c.warnings().map { it.engineId })
     }
 
     private fun ExportRun.results(): List<EngineResult> = assertIs<ExportRun.Results>(this).results
@@ -980,8 +1112,82 @@ class ExportTest {
         val running = c.run.value as ExportRun.Running
         assertEquals(2, running.engineNumber)
         assertEquals(2, running.engineCount)
-        assertEquals("Adobe, engine 2 of 2: 0 of 30 frames", ExportController.progressLine(running).substringBefore(", about"))
+        assertTrue(ExportController.progressLine(running).startsWith("Adobe, engine 2 of 2: developing photos, "), ExportController.progressLine(running))
+        assertEquals("Adobe, engine 2 of 2: developing photos", ExportController.headline(running))
         OffscreenRenderer.render("export-two-engines-progress", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        c.cancel()
+        job.join()
+    }
+
+    private suspend fun stagesOf(save: SaveMode, preset: ExportPreset): List<RenderStage> {
+        val (r, c) = opened(10)
+        c.saving(r, save)
+        c.update { it.copy(preset = preset) }
+        val seen = java.util.Collections.synchronizedList(ArrayList<ExportRun.Running>())
+        kotlinx.coroutines.coroutineScope {
+            val watcher = launch(kotlinx.coroutines.Dispatchers.Unconfined) { c.run.collect { if (it is ExportRun.Running) seen += it } }
+            c.start()!!.join()
+            watcher.cancel()
+        }
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+        val last = seen.last { it.stages.isNotEmpty() }
+        return last.stages.map { it.stage }
+    }
+
+    @Test fun eachKindOfExportListsItsOwnStages() = runBlocking {
+        val d = RenderStage.DEVELOP
+        assertEquals(listOf(d, RenderStage.ENCODE, RenderStage.JOIN), stagesOf(SaveMode.VIDEO, ExportPreset.EDITING))
+        assertEquals(listOf(d, RenderStage.SAVE_PHOTOS), stagesOf(SaveMode.PHOTOS, ExportPreset.EDITING))
+        assertEquals(listOf(d, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS, RenderStage.JOIN), stagesOf(SaveMode.BOTH, ExportPreset.EDITING))
+        assertEquals(listOf(d, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS, RenderStage.JOIN, RenderStage.COMPRESS), stagesOf(SaveMode.BOTH, ExportPreset.SHARING))
+        assertEquals(listOf(d, RenderStage.ENCODE, RenderStage.JOIN, RenderStage.COMPRESS), stagesOf(SaveMode.VIDEO, ExportPreset.SHARING))
+    }
+
+    @Test fun developingShowsTheAlternatingStagesTogetherAndTheTimeOnTheDevelopRow() {
+        val stages = listOf(
+            StageCount(RenderStage.DEVELOP, 640, 1569), StageCount(RenderStage.ENCODE, 625, 1569),
+            StageCount(RenderStage.SAVE_PHOTOS, 625, 1569), StageCount(RenderStage.JOIN, 0, null), StageCount(RenderStage.COMPRESS, 0, null),
+        )
+        val run = ExportRun.Running(640, 1569, emptyList(), 2520, null, false, stages = stages)
+        assertEquals(
+            listOf(ExportRun.StageState.WORKING, ExportRun.StageState.WORKING, ExportRun.StageState.WORKING, ExportRun.StageState.WAITING, ExportRun.StageState.WAITING),
+            stages.map { run.stateOf(it) },
+        )
+        assertEquals("developing photos", ExportController.headline(run))
+        assertEquals("developing photos, 640 of 1569", ExportController.progressLine(run))
+        // After the last frame is developed the current stage is the next one that is not finished.
+        val late = run.copy(stages = listOf(StageCount(RenderStage.DEVELOP, 1569, 1569), StageCount(RenderStage.ENCODE, 1500, 1569)) + stages.drop(2))
+        assertEquals("encoding video, 1500 of 1569", ExportController.progressLine(late))
+        val joining = run.copy(done = 1569, stages = stages.map { if (it.total != null) StageCount(it.stage, 1569, 1569) else it })
+        assertEquals("joining and checking video", ExportController.progressLine(joining))
+    }
+
+    @Test fun theTimeLeftIsFromTheStagesOwnRateAndIgnoresFramesAnEarlierRunDid() {
+        var now = 0L
+        val t = StageTimer { now }
+        // A continued export: the first count of the stage already holds 50 carried frames.
+        t.seen(RenderStage.DEVELOP, 50)
+        assertNull(t.secondsLeft(RenderStage.DEVELOP, 50, 100), "nothing done in this run yet")
+        now = 10_000_000_000L
+        // 10 frames in 10 s: 1 s each, 40 frames left. Counting the carried frames would say about 1.6 s.
+        assertEquals(40L, t.secondsLeft(RenderStage.DEVELOP, 60, 100))
+        assertNull(t.secondsLeft(RenderStage.ENCODE, 60, 100), "another stage has its own rate and none yet")
+        t.seen(RenderStage.JOIN, 0)
+        now += 5_000_000_000L
+        assertNull(t.secondsLeft(RenderStage.JOIN, 0, null), "no time for a stage without a count")
+        assertNull(t.secondsLeft(RenderStage.DEVELOP, 100, 100))
+    }
+
+    @Test fun developingIsDrawnWithRowsForEveryStage() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) { encoder.beforeEncode = { if (gate.isCompleted.not()) { gate.complete(Unit); awaitCancellation() } } }
+        c.saving(r, SaveMode.BOTH)
+        val job = c.start()!!
+        gate.await()
+        until("the develop stage") { (c.run.value as? ExportRun.Running)?.stage?.stage == RenderStage.DEVELOP }
+        val running = c.run.value as ExportRun.Running
+        assertEquals("developing photos", ExportController.headline(running))
+        OffscreenRenderer.render("export-developing", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
         c.cancel()
         job.join()
     }

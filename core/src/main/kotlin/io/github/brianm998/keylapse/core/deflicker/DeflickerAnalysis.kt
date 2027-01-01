@@ -5,7 +5,7 @@ enum class DeflickerState { CONVERGED, BEST_EFFORT, STALE }
 /** Target EVs indexed by original, one-based frame number. Missing measurements have no target. */
 data class DeflickerAnalysis(
     val target: Map<Int, Double>,
-    val window: Int,
+    val smoothing: Smoothing,
     val area: Area?,
     val state: DeflickerState,
     val reference: RelativeArea? = null,
@@ -16,7 +16,6 @@ data class DeflickerAnalysis(
     val rms: Double? = null,
 ) {
     init {
-        require(window > 0)
         require(area == null || reference == null)
         require(passes >= 0 && (rms == null || rms.isFinite() && rms >= 0))
         require(skipped.all { it > 0 })

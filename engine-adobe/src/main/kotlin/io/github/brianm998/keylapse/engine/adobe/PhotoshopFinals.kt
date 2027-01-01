@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.engine.adobe
 
 import io.github.brianm998.keylapse.engine.AdobeProgram
+import io.github.brianm998.keylapse.engine.FinalsTally
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.ImageFormat
 import io.github.brianm998.keylapse.engine.OutputProbe
@@ -59,9 +60,13 @@ class PhotoshopFinals(
             "-e", "end timeout",
             "-e", "end run", script.toString(), install.app.toString(),
         )
+        val tally = FinalsTally.current()
         val spec = ProcessSpec(
             command, work, totalTimeout = 16.minutes, stallTimeout = stallTimeout,
-            progressProbe = { if (Files.isRegularFile(log)) Files.size(log) else 0L },
+            progressProbe = {
+                tally.finished(completeLines(log).mapNotNull { it.substringBefore(' ').toIntOrNull() }.mapNotNull { frames.getOrNull(it)?.index })
+                if (Files.isRegularFile(log)) Files.size(log) else 0L
+            },
         )
         val run = JobLog(work.resolve("osascript.log")).use {
             ProcessRunner().run(spec, it) { Verdict.Accepted }
@@ -83,6 +88,14 @@ class PhotoshopFinals(
             if (failure == null) FrameResult.Ok(frame.index, targets[i], bitsVerified = false)
             else FrameResult.Failed(frame.index, failure, run.ending == Ending.STALLED)
         }
+    }
+
+    /** The lines of [log] that end in a newline; the last one may still be being written. */
+    private fun completeLines(log: Path): List<String> = try {
+        if (!Files.isRegularFile(log)) emptyList()
+        else Files.readString(log).substringBeforeLast('\n', "").lines().filter { it.isNotEmpty() }
+    } catch (e: IOException) {
+        emptyList()
     }
 
     private fun validate(file: Path, line: String, format: PhotoFormat): String? {

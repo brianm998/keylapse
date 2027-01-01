@@ -4,7 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
+import io.github.brianm998.keylapse.app.state.StageCount
+import io.github.brianm998.keylapse.app.state.title
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,8 +40,15 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                 ActionButton("Cancel", controller::cancel)
             }
             is ExportRun.Running -> {
-                Label("Exporting: ${ExportController.progressLine(r)}", dim = false)
-                LinearProgressIndicator(progress = { r.fraction }, modifier = Modifier.fillMaxWidth())
+                Label("Exporting: ${ExportController.headline(r)}", dim = false)
+                if (r.stages.isEmpty()) {
+                    Note("${r.done} of ${r.total} frames")
+                    LinearProgressIndicator(progress = { r.fraction }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        r.stages.forEach { StageRow(it, r.stateOf(it), if (it.stage == r.stage?.stage) r.secondsLeft else null) }
+                    }
+                }
                 if (r.continued) Note("Continuing an earlier export from its last finished chunk.")
                 r.note?.let { Note(it) }
                 if (r.failed.isNotEmpty()) {
@@ -124,6 +139,45 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
     }
 }
 
+/** One stage of the export: a symbol as well as colour, its count, the time left for the current one, and a bar while it works. */
+@Composable
+private fun StageRow(count: StageCount, state: ExportRun.StageState, secondsLeft: Long?) {
+    val symbol = when (state) {
+        ExportRun.StageState.DONE -> "●"
+        ExportRun.StageState.WORKING -> "◐"
+        ExportRun.StageState.WAITING -> "○"
+    }
+    val words = when (state) {
+        ExportRun.StageState.DONE -> "done"
+        ExportRun.StageState.WORKING -> "working"
+        ExportRun.StageState.WAITING -> "not started"
+    }
+    val counted = count.total?.takeIf { state != ExportRun.StageState.WAITING }?.let { "${count.done} of $it" }
+    val checking = "checking".takeIf { count.checking && state == ExportRun.StageState.WORKING }
+    val left = secondsLeft?.takeIf { checking == null }?.let { "about ${durationText(it)} left" }
+    val detail = listOfNotNull(counted, checking, left).joinToString(" · ")
+    val color = if (state == ExportRun.StageState.WAITING) KeylapseColors.TextDim else KeylapseColors.Text
+    Column(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            contentDescription = "${count.stage.title}, $words" + if (detail.isEmpty()) "" else ", $detail"
+        },
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(symbol, color = color, fontSize = 13.sp)
+            Text(count.stage.title, color = color, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            if (detail.isNotEmpty()) Text(detail, color = color, fontSize = 12.sp)
+        }
+        if (state == ExportRun.StageState.WORKING) {
+            val total = count.total
+            if (total != null && total > 0) {
+                LinearProgressIndicator(progress = { (count.done.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 @Composable
 private fun FrameList(frames: List<MissingFrame>) {
     Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).background(KeylapseColors.Canvas).padding(6.dp)) {
@@ -134,9 +188,19 @@ private fun FrameList(frames: List<MissingFrame>) {
 
 private const val LISTED = 8
 
-/** A slim bar under the top bar while an export runs, so the sequence stays usable. */
+/**
+ * A slim bar under the top bar while an export runs, so the sequence stays usable. It only watches whether an export
+ * is active; the frequently changing run state is collected in [StripBody], so the workspace is not recomposed by it.
+ */
 @Composable
 internal fun ExportStrip(controller: ExportController) {
+    val run = controller.run.collectAsState()
+    val active by remember { derivedStateOf { run.value.let { it is ExportRun.Checking || it is ExportRun.Running } } }
+    if (active) StripBody(controller)
+}
+
+@Composable
+private fun StripBody(controller: ExportController) {
     val run by controller.run.collectAsState()
     val text = when (val r = run) {
         is ExportRun.Checking -> "Export: getting ready"
@@ -147,7 +211,9 @@ internal fun ExportStrip(controller: ExportController) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { Label(text, dim = false) }
         (run as? ExportRun.Running)?.let {
-            LinearProgressIndicator(progress = { it.fraction }, modifier = Modifier.width(160.dp))
+            val fraction = it.stageFraction
+            if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.width(120.dp))
+            else LinearProgressIndicator(Modifier.width(120.dp))
         }
         ActionButton("Details", controller::open)
         ActionButton("Cancel", controller::cancel)
