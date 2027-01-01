@@ -117,6 +117,34 @@ class FfmpegEncodeTest {
         }
     }
 
+    @Test
+    fun `encode and transcode report rising frame counts that end at the total and keep the log free of progress`() = runBlocking {
+        need()
+        val hevc = HevcEncoder(ffmpeg, ffprobe)
+        val reason = hevc.unavailableReason()
+        if (packaged) assertEquals(null, reason)
+        else assumeTrue(reason == null, "Needs 10-bit libx265")
+        val seq = makeTiffs("counted", 12, "rgb48le")
+        val master = dir.resolve("counted-master.mov")
+        val output = dir.resolve("counted-share.mov")
+        val encoded = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val compressed = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        log("counted").use { log ->
+            val encoder = SegmentEncoder(ffmpeg, ffprobe, VideoProfile.PRORES_4444)
+            assertIs<VideoOutcome.Done>(encoder.encode(seq, rate, w, h, master, log, onFrames = { encoded += it }))
+            val expected = ExportSettings(VideoProfile.HEVC).output(w, h, rate, 12)
+            assertIs<VideoOutcome.Done>(hevc.encode(master, expected, output, log) { compressed += it })
+        }
+        for (counts in listOf(encoded, compressed)) {
+            assertTrue(counts.isNotEmpty())
+            assertEquals(counts.sorted(), counts.toList(), "counts never go down")
+            assertEquals(12, counts.last())
+            assertTrue(counts.all { it in 0..12 })
+        }
+        val logged = Files.readAllLines(dir.resolve("counted.log"))
+        assertTrue(logged.none { it.startsWith("out| frame=") || it.startsWith("out| progress=") }, "progress lines leaked into the log")
+    }
+
     /** Diagnostic only. An unavailable hardware session must never enable an export option. */
     @Test
     @EnabledOnOs(OS.MAC)

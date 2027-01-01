@@ -259,6 +259,8 @@ class RenderRunner(
                     if (event.done == 0 && event.stage == RenderStage.JOIN) out("Joining the segments and checking the video")
                     if (event.done == 0 && event.stage == RenderStage.COMPRESS) out("Compressing the video to HEVC")
                 }
+                is RenderEvent.StageChecking ->
+                    if (event.stage == RenderStage.COMPRESS) out("Checking the compressed video")
                 is RenderEvent.Retrying -> out("Retrying ${event.source.fileName}: ${event.reason}")
                 is RenderEvent.Skipped -> {
                     missing += event.frame
