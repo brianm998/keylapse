@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.app.Wiring
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.boostValues
+import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.project.EngineLockStatus
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
@@ -229,6 +230,14 @@ class EngineController(
         val option = current.option ?: return emptyList()
         val ref = current.installed ?: return emptyList()
         return wiring.engineFor(option, probeFolder).controls(ref.version)
+    }
+
+    /** What Boost forces, by engine key, for the engine in use; null when it has no Boost. */
+    fun boostValues(): Map<String, SettingValue>? {
+        val current = _status.value
+        val option = current.option ?: return null
+        val ref = current.installed ?: return null
+        return wiring.engineFor(option, probeFolder).boostValues(ref.version)
     }
 
     /** Why Boost cannot be used with the engine in use, or null when it can. */

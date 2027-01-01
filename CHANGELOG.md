@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- While Boost is shown, the Vibrance and Saturation sliders show the engine's maximum, are disabled and say "Set to maximum by Boost", so they can no longer write keyframes that do nothing on screen. The real values return when Boost goes off or playback runs. Turning Boost on mid-drag ends the drag as one undo step.
 - The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.
 - The right panel splits COLOR in two and sets the group order: WHITE BALANCE (Temperature, Tint), CONTROLS (Exposure), COLOR (Vibrance, Saturation), TONE, PRESENCE (Adobe only). Control keys, ranges, defaults and saved files are unchanged.
 - Temperature sliders use even steps of mired (1,000,000 / kelvin) and RawTherapee's Tint is logarithmic, so the defaults sit nearer the middle of the track. Only the thumb position changes; values, ranges and steps do not.

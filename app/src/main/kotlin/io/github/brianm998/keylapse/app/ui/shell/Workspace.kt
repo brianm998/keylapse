@@ -118,6 +118,7 @@ fun Workspace(
         }
         val status = shell?.session?.engines?.status?.collectAsState()?.value
         val controls = remember(status?.installed, status?.option) { shell?.session?.engines?.controls().orEmpty() }
+        val boostValues = remember(status?.installed, status?.option) { shell?.session?.engines?.boostValues() }
         LaunchedEffect(app, status?.installed, status?.option) {
             if (app != null && shell != null) app.setBoostBlocked(withContext(Dispatchers.IO) { shell.session.engines.boostBlock() })
         }
@@ -152,7 +153,7 @@ fun Workspace(
                         Handle(Area.RIGHT, right, horizontal - left, layout, update)
                         // The histogram reads the photo itself, so the photo's change reaches the panel and not this function.
                         val preview = { viewer?.picture(shell?.session?.app?.currentFrame?.value ?: 1)?.bitmap }
-                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer, hover) })
+                        RightPanel((right - 6).dp, layout, update, shell?.let { RightPanelContext(it.session, controls, preview, viewer, hover, boostValues) })
                     }
                 }
                 val engineSwitch = if (shell == null || app == null) null else remember(shell, app, previews) {
