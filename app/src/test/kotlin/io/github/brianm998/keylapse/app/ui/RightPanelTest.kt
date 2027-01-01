@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -494,13 +495,30 @@ class RightPanelTest {
                 try { repeat(3) { scene.render().close() } } finally { scene.close() }
                 return h
             }
-            val wide = height(206)
+            val wide = height(220)
             val narrow = height(106)
             assertTrue(wide in 1 until 96, "inline row height $wide dp")
             assertTrue(narrow > wide, "narrow row puts the slider on its own line: $narrow vs $wide")
         } finally {
             dir.toFile().deleteRecursively()
         }
+    }
+
+    @Test fun temperatureLabelFitsOnOneLine() {
+        var width = 0f
+        var lines = 0
+        val scene = ImageComposeScene(300, 100, Density(1f)) {
+            KeylapseTheme {
+                val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val r = measurer.measure("Temperature", androidx.compose.ui.text.TextStyle(fontSize = 12.sp))
+                width = r.size.width.toFloat()
+                lines = r.lineCount
+            }
+        }
+        try { repeat(2) { scene.render().close() } } finally { scene.close() }
+        assertEquals(1, lines)
+        assertTrue(width > 0 && width <= LABEL_WIDTH.value - 4, "Temperature is $width dp wide, label column ${LABEL_WIDTH.value} dp")
+        assertTrue(INLINE_MIN_WIDTH.value - LABEL_WIDTH.value - 6 - 6 - 6 - 52 >= 62, "slider stays usable")
     }
 
     @Test fun rendersGroupsOffscreen() {
