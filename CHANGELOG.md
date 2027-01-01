@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.
 - Temperature sliders use even steps of mired (1,000,000 / kelvin) and RawTherapee's Tint is logarithmic, so the defaults sit nearer the middle of the track. Only the thumb position changes; values, ranges and steps do not.
 - Coloured slider tracks: blue to yellow for Temperature, green to magenta for Tint (magenta to green in RawTherapee, direction not yet checked against a render), and grey to multicolour for Vibrance and Saturation. The neutral point sits at the default value.
 - Compact slider rows: label, slider and value share one line, with the keyframe buttons and reset on a slim line below. In a narrow right panel the slider moves to a line of its own.
