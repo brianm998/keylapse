@@ -112,6 +112,13 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         if (dragFrame != 0) finish()
     }
 
+    /** What the last drag began with; a drag that starts while it still settles may continue it. */
+    private var lastEngine: io.github.brianm998.keylapse.project.EngineRef? = null
+    private var lastControl: String? = null
+    private var lastBoost = false
+    /** Restarts the ladder's decoding for a new generation; set while that decoding is unfinished. */
+    private var resumeLadder: ((Int) -> Unit)? = null
+
     fun beginDrag(control: ControlSpec? = null) {
         val project = app.sequence.value?.project ?: return
         session?.close()
@@ -120,25 +127,44 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         // With Boost on nothing is estimated: the held boosted picture stays until a real boosted render
         // (a proxy picture of the drag, or the queue's) arrives.
         val boosting = boostActive && hasBoost
-        val preview = LivePreview(scope, if (boosting) null else approximation, render = { error("Real renders come from the preview queue") }, proxyOnly = boosting, shaded = ShaderSupport.available)
         val settings = PreviewJobs(project, controls).job(frame).settings
+        val held = live
+        val keep = held != null && dragFrame != 0 && dragFrame == frame && !dragging &&
+            lastEngine == project.engine && engine == project.engine.id && lastControl == control?.key &&
+            lastBoost == boosting && dragBoost == boosting && settings == latest &&
+            ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file == startFile
+        val preview: LivePreview
+        val file: Path?
         val mine = ++generation
-        live = preview
-        dragFrame = frame
-        dragging = true
-        dragBoost = boosting
-        decoded = boosting
-        latest = settings
-        val file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
-        startFile = file
-        // The picture on screen is a sharp stand-in for the proxy only when it is a full one (not a draft from a proxy).
-        preview.sharpAtStart = !boosting && file != null && ((statuses[frame] as? PreviewStatus.Ready)?.draft == false)
-        startSettings = settings
-        ladderControl = control
-        ladderRange = null
-        ladderPending = false
-        ladderShown = false
-        if (control != null) prepareLadder(project, frame, control, preview, mine)
+        if (keep) {
+            // The last drag still waits for its real render: go on with its picture, base, rungs and start settings.
+            preview = held!!
+            file = startFile
+            dragging = true
+            resumeLadder?.invoke(mine)
+        } else {
+            preview = LivePreview(scope, if (boosting) null else approximation, render = { error("Real renders come from the preview queue") }, proxyOnly = boosting, shaded = ShaderSupport.available)
+            live = preview
+            dragFrame = frame
+            dragging = true
+            dragBoost = boosting
+            decoded = boosting
+            latest = settings
+            file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
+            startFile = file
+            // The picture on screen is a sharp stand-in for the proxy only when it is a full one (not a draft from a proxy).
+            preview.sharpAtStart = !boosting && file != null && ((statuses[frame] as? PreviewStatus.Ready)?.draft == false)
+            startSettings = settings
+            ladderControl = control
+            ladderRange = null
+            ladderPending = false
+            ladderShown = false
+            resumeLadder = null
+            lastEngine = project.engine
+            lastControl = control?.key
+            lastBoost = boosting
+            if (control != null) prepareLadder(project, frame, control, preview, mine)
+        }
         // Every drag pauses the other preview work; real pictures from the 4x proxy come too where the frame has one.
         DragTiming.begin()
         session = previews?.beginDrag(scope, project, frame, boostActive) { picture, made ->
@@ -148,13 +174,14 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             decoded = true
         }
         // Without a real picture there is nothing to approximate from; the queue's picture stays.
-        if (file == null && !boosting) return
         if (boosting || file == null) return
+        // A kept drag whose picture is already decoded has nothing to decode again.
+        if (keep && decoded) return
         scope.launch {
             val real = withContext(Dispatchers.Default) { LiveImages.decode(file) }
             if (mine != generation) return@launch
             // A real picture of the drag that is already here is newer than the one the drag began with.
-            if (!preview.rendered) preview.setReal(real, settings)
+            if (!preview.rendered) preview.setReal(real, startSettings)
             decoded = true
             preview.drag(latest)
         }
@@ -170,6 +197,12 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val held = rungs?.takeIf { it.key == found.key }
         if (held != null) return attach(held, preview)
         ladderPending = true
+        val decode = { gen: Int -> decodeLadder(found, preview, gen) }
+        resumeLadder = decode
+        decode(mine)
+    }
+
+    private fun decodeLadder(found: SequencePreviews.LadderFiles, preview: LivePreview, mine: Int) {
         scope.launch {
             val pictures = try {
                 withContext(Dispatchers.Default) { SliderLadder.unify(found.files.map { (v, f) -> v to LiveImages.decode(f) }) }
@@ -180,6 +213,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             }
             if (mine != generation) return@launch
             ladderPending = false
+            resumeLadder = null
             if (pictures == null) { ladderRange = null; return@launch }
             val decodedRungs = Rungs(found.key, found.control, pictures)
             rungs = decodedRungs

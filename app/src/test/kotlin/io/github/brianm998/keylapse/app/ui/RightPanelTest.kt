@@ -609,6 +609,52 @@ class RightPanelTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun typingSavesEachNumberButShowsOnlyTheFinalOneThenEnds() {
+        val r = nudgeRig()
+        r.nudge.type(glow, 3.0)
+        r.scope.testScheduler.advanceTimeBy(100)
+        r.nudge.type(glow, 3.5)
+        r.scope.testScheduler.advanceTimeBy(100)
+        r.nudge.type(glow, 3.25)
+        assertEquals(3.25, r.app.model(6).state(glow).value)
+        assertEquals(1, r.count("begin glow"))
+        assertEquals(0, r.count("drag"), "no picture while typing")
+        r.scope.testScheduler.advanceTimeBy(299)
+        assertEquals(0, r.count("drag"))
+        r.scope.testScheduler.advanceTimeBy(2)
+        assertEquals(1, r.count("drag"), "one picture, for the final number")
+        assertEquals(0, r.count("end"))
+        r.scope.testScheduler.advanceTimeBy(200)
+        assertEquals(1, r.count("end"))
+        assertFalse(r.nudge.active)
+        assertEquals(1, r.app.history.value!!.entries.size, "undo merging is unchanged")
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun typingEndsAtOnceOnBlurShowingTheLatestValueAndSameValueOpensNothing() {
+        val r = nudgeRig()
+        r.nudge.type(glow, 2.0) // the value it already has
+        assertFalse(r.nudge.active)
+        r.nudge.type(glow, 3.0)
+        r.nudge.end()
+        assertEquals(listOf("begin glow", "drag", "end"), r.log)
+        r.scope.testScheduler.advanceTimeBy(5000)
+        assertEquals(1, r.count("end"), "no timer ends anything later")
+    }
+
+    @Test fun resetShowsTheDefaultAtOnceAndEndsAndDoesNothingAtTheDefault() {
+        val r = nudgeRig()
+        r.nudge.reset(glow) // already at the default
+        assertEquals(emptyList(), r.log)
+        r.nudge.press(glow, 2); r.nudge.end()
+        r.log.clear()
+        r.nudge.reset(glow)
+        assertEquals(listOf("begin glow", "drag", "end"), r.log)
+        assertEquals(glow.default, r.app.model(6).state(glow).value)
+        assertFalse(r.nudge.active)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun nudgeWithALostKeyUpEndsTwoSecondsAfterTheLastPress() {
         val r = nudgeRig()
         r.nudge.press(glow, 1)
