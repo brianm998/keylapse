@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
 import io.github.brianm998.keylapse.app.state.BitDepth
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.StepKind
+import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.shell.Group
 import io.github.brianm998.keylapse.app.ui.shell.Label
@@ -35,9 +37,11 @@ class LeftPanelActions(
     val declineVersionChange: () -> Unit = {},
     val suggestKeyframes: () -> Unit = {},
     val markAllReviewed: () -> Unit = {},
+    val showFrameView: () -> Unit = {},
+    val openExport: () -> Unit = {},
 ) {
     companion object {
-        fun from(session: Session, suggest: (() -> Unit)? = null) = LeftPanelActions(
+        fun from(session: Session, export: (() -> Unit)? = null, suggest: (() -> Unit)? = null) = LeftPanelActions(
             chooseFrame = session.app::chooseFrame,
             jumpToHistory = session.app::jumpToHistory,
             chooseEngine = { session.engines.chooseInBackground(it) },
@@ -46,13 +50,15 @@ class LeftPanelActions(
             declineVersionChange = session.engines::declineVersionChange,
             suggestKeyframes = suggest ?: {},
             markAllReviewed = { session.app.markAllReviewed() },
+            showFrameView = { session.app.setViewMode(ViewMode.FRAME) },
+            openExport = export ?: {},
         )
     }
 }
 
 /** The left panel fed by a [Session]: it follows the open sequence, the engine, the history and the current frame. */
 @Composable
-internal fun SessionLeftPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) -> Unit, shell: ShellContext) {
+internal fun SessionLeftPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) -> Unit, shell: ShellContext, steps: StepsFeed? = null) {
     val session = shell.session
     val sequence by session.app.sequence.collectAsState()
     val details by session.details.collectAsState()
@@ -61,8 +67,10 @@ internal fun SessionLeftPanel(width: Dp, layout: PanelLayout, update: (PanelLayo
     val history by session.app.history.collectAsState()
     val frame by session.app.currentFrame.collectAsState()
     val model = LeftPanelModel.build(sequence, details, report, engine, history, frame)
-    val actions = remember(session, shell.suggest) { LeftPanelActions.from(session, shell.suggest?.let { s -> { s.open(); Unit } }) }
-    LeftPanel(width, layout, update, model, actions, shell.toolProblems)
+    val actions = remember(session, shell.suggest, shell.exports) {
+        LeftPanelActions.from(session, export = shell.exports?.let { e -> { e.open() } }, suggest = shell.suggest?.let { s -> { s.open(); Unit } })
+    }
+    LeftPanel(width, layout, update, model, actions, shell.toolProblems, steps)
 }
 
 /** The left panel: sequence details, engine, keyframes, history and the current frame's metadata. */
@@ -74,6 +82,7 @@ internal fun LeftPanel(
     model: LeftPanelModel? = null,
     actions: LeftPanelActions = LeftPanelActions(),
     toolProblems: List<ToolProblem> = emptyList(),
+    steps: StepsFeed? = null,
 ) {
     Panel(width) {
         if (model == null) {
@@ -82,6 +91,9 @@ internal fun LeftPanel(
             Section(Group.Keyframes, layout, update) { Label("No keyframes") }
             Section(Group.History, layout, update) { Label("No edits") }
             return@Panel
+        }
+        if (steps != null && model.project != null) {
+            Section(Group.Steps, layout, update) { StepsGroup(model.project, steps) { kind -> openStep(kind, layout, update, actions) } }
         }
         Section(Group.Sequence, layout, update) { SequenceGroup(model) }
         Section(Group.Engine, layout, update) { EngineGroup(model, actions, toolProblems) }

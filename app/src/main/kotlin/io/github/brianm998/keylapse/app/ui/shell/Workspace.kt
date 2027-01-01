@@ -38,6 +38,8 @@ import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.left.LeftPanel
+import io.github.brianm998.keylapse.app.ui.left.StepsFeed
+import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
 import io.github.brianm998.keylapse.app.ui.start.FolderChooser
 import io.github.brianm998.keylapse.app.ui.start.StartScreen
@@ -136,7 +138,14 @@ fun Workspace(
         if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
-            LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
+            LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute(); exports.loadRecords() }
+        }
+        val steps = if (shell == null) null else remember(shell, previews) {
+            StepsFeed(
+                previews?.progress ?: MutableStateFlow(emptyMap()), previews?.held ?: MutableStateFlow(false),
+                shell.session.app.deflicker.controls, shell.exports?.run ?: MutableStateFlow(ExportRun.Idle),
+                shell.exports?.records ?: MutableStateFlow(emptyMap()),
+            )
         }
         BoxWithConstraints(navigation.fillMaxSize().background(KeylapseColors.Background).then(dropping)) {
             val horizontal = maxWidth.value.toInt() - 320
@@ -150,7 +159,7 @@ fun Workspace(
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (left > 0) {
                         if (shell == null) LeftPanel((left - 6).dp, layout, update)
-                        else SessionLeftPanel((left - 6).dp, layout, update, shell)
+                        else SessionLeftPanel((left - 6).dp, layout, update, shell, steps)
                         Handle(Area.LEFT, left, horizontal - right, layout, update)
                     }
                     Box(Modifier.weight(1f).fillMaxHeight().background(KeylapseColors.Canvas).padding(10.dp)) {

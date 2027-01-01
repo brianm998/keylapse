@@ -260,7 +260,11 @@ class ExportController(
     private val _offer = MutableStateFlow<ResumeOffer?>(null)
     private val _offers = MutableStateFlow<List<ResumeOffer>>(emptyList())
     private val _quitAsk = MutableStateFlow(false)
+    private val _records = MutableStateFlow<Map<String, RenderEntry>>(emptyMap())
     private val log = ArrayDeque<String>()
+
+    /** How the last render of each engine of the open sequence ended; see [loadRecords]. */
+    val records: StateFlow<Map<String, RenderEntry>> = _records
 
     val form: StateFlow<ExportForm> = _form
     val summary: StateFlow<ExportSummary> = _summary
@@ -309,9 +313,30 @@ class ExportController(
     val isRunning: Boolean get() = _run.value.let { it is ExportRun.Checking || it is ExportRun.Running }
 
     init {
-        scope.launch { _run.collect { app.setExporting(isRunning) } }
+        scope.launch {
+            var was = false
+            _run.collect {
+                app.setExporting(isRunning)
+                if (was && !isRunning) loadRecords()
+                was = isRunning
+            }
+        }
         scope.launch { engines.status.collect { recompute() } }
         scope.launch { engines.all.collect { recompute() } }
+    }
+
+    /** Reads the render record of the open sequence off the calling thread. Call it when a sequence opens; it runs itself after each export. */
+    fun loadRecords() {
+        val seq = app.sequence.value
+        if (seq == null) {
+            _records.value = emptyMap()
+            return
+        }
+        scope.launch(ioContext) {
+            val read = RenderRecordStore(session.renderRecordFile(seq.project)).load()
+            // A sequence opened meanwhile has its own load.
+            if (app.sequence.value?.file == seq.file) _records.value = read
+        }
     }
 
     // ---- the dialog ----

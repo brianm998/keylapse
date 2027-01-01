@@ -25,6 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -69,17 +73,32 @@ internal fun trackBrush(colour: TrackColour, neutralAt: Float): Brush {
         TrackColour.BLUE_YELLOW -> twoColour(KeylapseColors.TrackBlue, KeylapseColors.TrackYellow)
         TrackColour.GREEN_MAGENTA -> twoColour(KeylapseColors.TrackGreen, KeylapseColors.TrackMagenta)
         TrackColour.MAGENTA_GREEN -> twoColour(KeylapseColors.TrackMagenta, KeylapseColors.TrackGreen)
-        TrackColour.GREY_MULTICOLOUR -> Brush.horizontalGradient(
-            0f to grey, 0.2f to KeylapseColors.TrackRed, 0.4f to KeylapseColors.TrackYellow,
-            0.6f to KeylapseColors.TrackGreen, 0.8f to KeylapseColors.TrackCyan, 1f to KeylapseColors.TrackMagenta,
-        )
+        TrackColour.GREY_MULTICOLOUR ->
+            Brush.horizontalGradient(*KeylapseColors.MulticolourStops.toTypedArray())
     }
 }
 
-/** Below this width the slider cannot share a line with the label and the value and still be usable. */
-internal val INLINE_MIN_WIDTH = 208.dp
-/** Wide enough for the longest common one-word label at 12 sp. */
-internal val LABEL_WIDTH = 76.dp
+/** The narrowest the label column gets; [labelColumnWidth] widens it where the font needs more. */
+internal val MIN_LABEL_WIDTH = 76.dp
+internal val LABEL_FONT_SIZE = 12.sp
+
+/**
+ * Below this width the slider cannot share a line with the label and the value and still be usable:
+ * label column, three gaps, the value field and at least 62 dp of slider.
+ */
+internal fun inlineMinWidth(labelWidth: Dp): Dp = labelWidth + 6.dp + 6.dp + 6.dp + 52.dp + 62.dp
+
+/** The label column: [MIN_LABEL_WIDTH], or the measured width of the model's longest one-word label plus 4 dp where that is more. */
+@Composable
+internal fun labelColumnWidth(model: ControlsModel): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.merge(TextStyle(fontSize = LABEL_FONT_SIZE))
+    return remember(measurer, density, style, model.longestOneWordLabel) {
+        val px = measurer.measure(model.longestOneWordLabel, style, maxLines = 1, softWrap = false).size.width
+        maxOf(MIN_LABEL_WIDTH, with(density) { px.toDp() } + 4.dp)
+    }
+}
 
 /** Said on the rows whose sliders Boost holds at the maximum. */
 internal const val BOOST_TEXT = "Set to maximum by Boost"
@@ -116,18 +135,19 @@ internal fun ControlSlider(
     )
     @Composable
     fun labelText(modifier: Modifier, align: TextAlign) = Text(
-        spec.label, color = KeylapseColors.Text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        spec.label, color = KeylapseColors.Text, fontSize = LABEL_FONT_SIZE, maxLines = 2, overflow = TextOverflow.Ellipsis,
         textAlign = align, modifier = modifier.semantics { contentDescription = spec.label },
     )
+    val labelWidth = labelColumnWidth(model)
     val rowSource = remember { MutableInteractionSource() }
     val rowOver by rowSource.collectIsHoveredAsState()
     LaunchedEffect(rowOver, spec) { if (rowOver) actions.point() }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp).hoverable(rowSource)) {
-        val inline = maxWidth >= INLINE_MIN_WIDTH
+        val inline = maxWidth >= inlineMinWidth(labelWidth)
         Column(Modifier.fillMaxWidth()) {
             if (inline) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    labelText(Modifier.width(LABEL_WIDTH), TextAlign.End)
+                    labelText(Modifier.width(labelWidth),TextAlign.End)
                     Spacer(Modifier.width(6.dp))
                     slider(Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
@@ -142,7 +162,7 @@ internal fun ControlSlider(
                 slider(Modifier.fillMaxWidth())
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (inline) Spacer(Modifier.width(LABEL_WIDTH + 6.dp))
+                if (inline) Spacer(Modifier.width(labelWidth + 6.dp))
                 SmallButton("Previous ${spec.label} keyframe", "◂", state.previousKeyframe != null) {
                     state.previousKeyframe?.let(actions.goTo)
                 }
