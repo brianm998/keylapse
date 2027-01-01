@@ -143,41 +143,28 @@ fun ApplicationScope.KeylapseWindow() {
                 normal = window.bounds
             }
         }
-        MenuBar {
-            val recent by session.recent.collectAsState()
-            val busy by session.importState.collectAsState()
-            Menu("File") {
-                Item("Open Folder…", shortcut = openFolderShortcut(meta), onClick = { folderChooser.choose()?.let { session.importFolder(it) } })
-                Menu("Open Recent", enabled = recent.isNotEmpty()) {
-                    recent.forEach { Item(it.label, onClick = { session.openProject(it.file) }) }
-                }
-                Item("Export…", enabled = app.sequence.collectAsState().value != null, onClick = exports::open)
-                // Shown only with Debug behaviours on; the controller decides, and says why when it is disabled.
-                val testDataMenu = remember(showSettings, app.sequence.collectAsState().value, exports.run.collectAsState().value) { testData.menu() }
-                if (testDataMenu !is TestDataMenu.Hidden) {
-                    Item("Export Test Data…", enabled = testDataMenu is TestDataMenu.Ready, onClick = { testDataCopy.open() })
-                    (testDataMenu as? TestDataMenu.Disabled)?.let { Item("(${it.reason})", enabled = false, onClick = {}) }
-                }
-                Item("Import from Card…", onClick = imports::open)
-                Item("Cancel Import", enabled = busy is ImportState.Running, onClick = session::cancel)
-                // Cmd+comma on a Mac, Ctrl+comma elsewhere. Compose has no app-menu hook, so it sits in File [UNTESTED on a Mac].
-                Item("Settings…", shortcut = KeyShortcut(Key.Comma, meta = meta, ctrl = !meta), onClick = { showSettings = true })
-                Item("Quit", onClick = { if (exports.requestQuit() && testDataCopy.requestQuit()) quit() })
-            }
-            commands.groupBy { it.menu }.forEach { (name, items) ->
-                Menu(name) {
-                    items.forEach { Item(it.label, shortcut = it.keys, onClick = it.invoke) }
-                    if (name == "Edit") {
-                        Separator()
-                        Item("Suggest Keyframes…", enabled = app.sequence.collectAsState().value != null, onClick = { suggest.open() })
-                    }
-                }
-            }
-            Menu(guideText("help")) {
-                Item("About Keylapse", onClick = { showAbout = true })
-                Item(guideText("menu"), onClick = { showGuide = true })
-            }
-        }
+        val recent by session.recent.collectAsState()
+        val busy by session.importState.collectAsState()
+        val opened by app.sequence.collectAsState()
+        val testDataMenu = remember(showSettings, opened, exports.run.collectAsState().value) { testData.menu() }
+        // One definition for both windows; the frame window gets the same list with its own folder chooser.
+        fun menuFor(chooser: TitledFolderChooser) = appMenuModel(AppMenuInputs(
+            meta = meta, commands = commands,
+            recent = recent.map { r -> r.label to { session.openProject(r.file) } },
+            hasSequence = opened != null,
+            importRunning = busy is ImportState.Running,
+            testDataReady = if (testDataMenu is TestDataMenu.Hidden) null else testDataMenu is TestDataMenu.Ready,
+            testDataReason = (testDataMenu as? TestDataMenu.Disabled)?.reason,
+            helpTitle = guideText("help"), guideTitle = guideText("menu"),
+            openFolder = { chooser.choose()?.let { session.importFolder(it) } },
+            export = exports::open, exportTestData = { testDataCopy.open() },
+            importFromCard = imports::open, cancelImport = session::cancel,
+            settings = { showSettings = true }, suggest = { suggest.open() },
+            about = { showAbout = true }, guide = { showGuide = true },
+            quit = { if (exports.requestQuit() && testDataCopy.requestQuit()) quit() },
+        ))
+        MenuBar { AppMenuBar(menuFor(folderChooser)) }
+        val mainWindow = window
         if (showAbout) {
             DialogWindow(
                 onCloseRequest = { showAbout = false }, title = "About Keylapse",
@@ -224,6 +211,10 @@ fun ApplicationScope.KeylapseWindow() {
             Window(onCloseRequest = app::closeFrameWindow, title = title, state = rememberWindowState(width = 960.dp, height = 680.dp)) {
                 // A request for Frame while popped out brings this window forward [UNTESTED: real window focus].
                 LaunchedEffect(raise) { if (raise > 0) { window.toFront(); window.requestFocus() } }
+                val frameChooser = remember(window) { TitledFolderChooser.of(Platform.current().fileDialog, window) }
+                MenuBar {
+                    AppMenuBar(menuFor(frameChooser)) { mainWindow.toFront(); mainWindow.requestFocus() }
+                }
                 content()
             }
         }
