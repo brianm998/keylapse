@@ -15,6 +15,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 - Coloured slider tracks: blue to yellow for Temperature, green to magenta for Tint (magenta to green in RawTherapee, direction not yet checked against a render), and grey to multicolour for Vibrance and Saturation. The neutral point sits at the default value.
 - Compact slider rows: label, slider and value share one line, with the keyframe buttons and reset on a slim line below. In a narrow right panel the slider moves to a line of its own.
 - Over a slider's number the cursor is a hand with up and down arrows, and the Up and Down keys change the value by one step (Shift: ten) without a click. The look of the cursor on a real screen is [UNTESTED].
+- Up and Down on a slider's number use the same fast preview as dragging the slider: each step shows at once from the prepared pictures, and the real render follows half a second after the key is released. How it feels on a real screen is [UNTESTED].
 - Tiles in the grid and the thumbnail strip keep their last picture until the new one is loaded, with Boost on or off.
 - A new look for every slider: a thin recessed track with ticks and a small grip, with hover, drag and disabled states.
 - With Boost on, the boosted picture stays on screen while a new one is calculated, and a slider drag no longer shows the normal or the pre-drag picture in between.

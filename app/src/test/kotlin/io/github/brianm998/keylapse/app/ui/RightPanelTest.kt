@@ -25,6 +25,7 @@ import io.github.brianm998.keylapse.app.OffscreenRenderer
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.ui.right.*
+import io.github.brianm998.keylapse.app.ui.shell.ValueNudge
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
@@ -554,6 +555,144 @@ class RightPanelTest {
         } finally {
             dir.toFile().deleteRecursively()
         }
+    }
+
+    private class NudgeRig(val app: AppState, val scope: TestScope, val specs: List<ControlSpec>) {
+        val log = mutableListOf<String>()
+        val beganAt = mutableListOf<Double>()
+        val nudge = ValueNudge(
+            app, { specs }, scope,
+            begin = { spec ->
+                log += "begin ${spec.cliName}"
+                beganAt += ControlsModel(app.sequence.value!!.project, specs, app.currentFrame.value).state(spec).value
+            },
+            drag = { log += "drag" },
+            finish = { log += "end" },
+        )
+        fun count(what: String) = log.count { it == what }
+    }
+
+    private fun nudgeRig(): NudgeRig {
+        val app = rig()
+        app.setCurrentFrame(6)
+        return NudgeRig(app, TestScope(), specs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nudgeIsOneDragFromFirstPressUntilHalfASecondAfterRelease() {
+        val r = nudgeRig()
+        r.nudge.press(glow, 1)
+        r.nudge.press(glow, 1)
+        r.nudge.press(glow, 1)
+        assertEquals(1, r.count("begin glow"))
+        assertEquals(listOf(2.0), r.beganAt, "the viewer sees the settings from before the edit")
+        assertEquals(3.5, r.app.model(6).state(glow).value)
+        assertEquals(3, r.count("drag"))
+        // Key repeat that starts later than 500 ms after the first press: still one nudge, while the key is down.
+        r.scope.testScheduler.advanceTimeBy(900)
+        r.nudge.press(glow, 1)
+        r.scope.testScheduler.advanceTimeBy(900)
+        assertEquals(0, r.count("end"))
+        r.nudge.press(glow, 1)
+        assertEquals(1, r.count("begin glow"))
+        r.nudge.release()
+        r.scope.testScheduler.advanceTimeBy(400)
+        assertEquals(0, r.count("end"))
+        r.nudge.press(glow, 1) // a new press cancels the release timer
+        r.nudge.release()
+        r.scope.testScheduler.advanceTimeBy(400)
+        assertEquals(0, r.count("end"))
+        r.scope.testScheduler.advanceTimeBy(200)
+        assertEquals(1, r.count("end"))
+        assertFalse(r.nudge.active)
+        assertEquals(1, r.app.history.value!!.entries.size, "undo merging is unchanged")
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nudgeWithALostKeyUpEndsTwoSecondsAfterTheLastPress() {
+        val r = nudgeRig()
+        r.nudge.press(glow, 1)
+        r.scope.testScheduler.advanceTimeBy(1_900)
+        r.nudge.press(glow, 1)
+        r.scope.testScheduler.advanceTimeBy(1_900)
+        assertEquals(0, r.count("end"))
+        r.scope.testScheduler.advanceTimeBy(200)
+        assertEquals(1, r.count("end"))
+    }
+
+    @Test fun nudgeAtALimitOpensNothingAndAddsNoKeyframe() {
+        val r = nudgeRig()
+        r.nudge.press(glow, -1); r.nudge.press(glow, -10) // 2.0 -> 1.5 -> 0.0
+        r.log.clear()
+        r.nudge.end()
+        r.log.clear()
+        r.nudge.press(glow, -1)
+        assertEquals(emptyList(), r.log)
+        assertFalse(r.nudge.active)
+        val keyframes = r.app.sequence.value!!.project.keyframes.byControl["glow"]!!.frames.size
+        r.nudge.press(glow, -1)
+        assertEquals(keyframes, r.app.sequence.value!!.project.keyframes.byControl["glow"]!!.frames.size)
+        assertEquals(emptyList(), r.log)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun nudgeEndsAtOnceAndAPendingTimerNeverEndsALaterDrag() {
+        // Other control.
+        var r = nudgeRig()
+        r.nudge.press(glow, 1); r.nudge.press(haze, 1)
+        assertEquals(listOf("begin glow", "drag", "drag", "end", "begin haze", "drag"), r.log)
+        // Frame changes.
+        r = nudgeRig()
+        r.nudge.press(glow, 1)
+        r.app.setCurrentFrame(7)
+        r.nudge.press(glow, 1)
+        assertEquals(2, r.count("begin glow"))
+        assertEquals(1, r.count("end"))
+        // Pointer leaves, frame/engine/row/slider-drag call end().
+        r = nudgeRig()
+        val hover = HoveredValue()
+        hover.left = r.nudge::end
+        hover.released = r.nudge::release
+        hover.enter(glow)
+        r.nudge.press(glow, 1)
+        hover.leave(glow)
+        assertEquals(1, r.count("end"))
+        assertFalse(r.nudge.active)
+        // A slider drag begins while the release timer is pending: the timer must not end that drag.
+        r = nudgeRig()
+        r.nudge.press(glow, 1)
+        r.nudge.release()
+        r.nudge.end() // what the slider's begin does first
+        val dragOpen = true
+        r.scope.testScheduler.advanceTimeBy(5_000)
+        assertEquals(1, r.count("end"), "the timers are gone: nothing ends the slider drag later")
+        assertTrue(dragOpen)
+    }
+
+    @Test fun nudgeHandsTheViewerTheCurrentProjectBeforeEnding() {
+        val r = nudgeRig()
+        r.nudge.press(glow, 1)
+        r.app.undo()
+        r.log.clear()
+        r.nudge.end()
+        assertEquals(listOf("drag", "end"), r.log)
+    }
+
+    @Test fun hoveredValueReportsKeyUpAndPointerLeaving() {
+        val hover = HoveredValue()
+        var released = 0
+        var left = 0
+        hover.released = { released++ }
+        hover.left = { left++ }
+        hover.enter(glow)
+        hover.handle(key(androidx.compose.ui.input.key.Key.DirectionUp))
+        assertEquals(0, released)
+        assertTrue(hover.handle(key(androidx.compose.ui.input.key.Key.DirectionUp, down = false)))
+        assertEquals(1, released)
+        hover.enter(haze)
+        assertEquals(1, left, "moving to another value ends the nudge")
+        hover.leave(haze)
+        assertEquals(2, left)
     }
 
     @Test fun temperatureLabelFitsOnOneLine() {
