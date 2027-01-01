@@ -264,11 +264,12 @@ internal class StageTimer(private val nanoTime: () -> Long) {
 }
 
 /** How far one stage of an export is. [total] is null while there is no count (joining and compressing). */
-data class StageCount(val stage: RenderStage, val done: Int, val total: Int?) {
-    val finished: Boolean get() = total != null && done >= total
+data class StageCount(val stage: RenderStage, val done: Int, val total: Int?, val checking: Boolean = false) {
+    /** A stage whose output is still being checked is not finished. */
+    val finished: Boolean get() = !checking && total != null && done >= total
 
     /** For diagnostics: "ENCODE 25 of 100", or just the stage when it has no count. */
-    val text: String get() = if (total == null) stage.name else "${stage.name} $done of $total"
+    val text: String get() = (if (total == null) stage.name else "${stage.name} $done of $total") + if (checking) " checking" else ""
 }
 
 /** How one engine of an export ended. */
@@ -1125,6 +1126,10 @@ class ExportController(
                 is RenderEvent.StageProgress -> {
                     timer.seen(event.stage, event.done)
                     stages = stages.map { if (it.stage == event.stage) StageCount(event.stage, event.done, event.total) else it }
+                    publish()
+                }
+                is RenderEvent.StageChecking -> {
+                    stages = stages.map { if (it.stage == event.stage) it.copy(checking = true) else it }
                     publish()
                 }
                 is RenderEvent.Resumed -> { continued = true; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }

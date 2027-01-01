@@ -96,6 +96,53 @@ class ProcessRunnerTest {
     }
 
     @Test
+    fun `consumed lines stay out of the log and other lines stay in`() = runBlocking {
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val listener: (String, String) -> Boolean = { stream, line ->
+            seen += "$stream:$line"
+            stream == "out" && (line.startsWith("frame=") || line.startsWith("fps=") || line.startsWith("progress="))
+        }
+        val result = log(tail = 5).use {
+            runner.run(ProcessSpec(FakeTool.command("progress", "200"), lineListener = listener), it, acceptAll)
+        }
+        assertEquals(Ending.EXITED, result.ending)
+        val logged = Files.readAllLines(result.logPath)
+        assertTrue(logged.none { it.startsWith("out| frame=") || it.startsWith("out| fps=") || it.startsWith("out| progress=") }, "$logged")
+        assertTrue("err| real error from the tool" in logged)
+        assertTrue("out| a line that is not progress" in logged)
+        assertTrue(result.tail.none { "frame=" in it || "progress=" in it }, "${result.tail}")
+        assertTrue("out:frame=200" in seen)
+    }
+
+    @Test
+    fun `an exception in the listener does not stop the reading and the line is logged`() = runBlocking {
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val listener: (String, String) -> Boolean = { _, _ -> calls.incrementAndGet(); error("listener broke") }
+        val result = log().use {
+            runner.run(ProcessSpec(FakeTool.command("progress", "20"), lineListener = listener), it, acceptAll)
+        }
+        assertEquals(Ending.EXITED, result.ending)
+        assertTrue(result.accepted)
+        val logged = Files.readAllLines(result.logPath)
+        assertTrue("out| frame=20" in logged)
+        assertTrue("out| a line that is not progress" in logged)
+        assertTrue(calls.get() > 40)
+    }
+
+    @Test
+    fun `consumed lines still count as progress for the stall timeout`() = runBlocking {
+        val result = log().use {
+            runner.run(
+                ProcessSpec(FakeTool.command("chatter"), totalTimeout = 4.seconds, stallTimeout = 2.seconds, lineListener = { _, _ -> true }),
+                it,
+                acceptAll,
+            )
+        }
+        assertEquals(Ending.TIMED_OUT, result.ending)
+        assertTrue(Files.readAllLines(result.logPath).none { it == "out| tick" })
+    }
+
+    @Test
     fun `a probe that sees files grow counts as progress`() = runBlocking {
         val file = dir.resolve("growing.bin")
         Files.write(file, byteArrayOf())

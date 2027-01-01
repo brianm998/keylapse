@@ -1,8 +1,16 @@
 # SPDX-License-Identifier: MIT
-# direct: tests pass, then the base branch moves forward. `mason init --landing` can change it
-# (`direct-ci` waits for CI on a candidate branch first).
-mode = "direct"
+# direct-ci: ready tasks are merged into one candidate branch, the suites run over the union,
+# the branch is pushed as `mason/ci/<batch>`, the project's CI workflow (`[ci]` in the project
+# registration: ci.yml) is dispatched on it, and a green run moves `develop` forward. So a
+# change that fails only on Linux or only on Windows never reaches `develop`.
+# ci.yml runs both `test` legs (Linux, Windows) on such a branch and skips them for a batch that
+# changes only documentation; the `native` jobs stay with pushes to `develop`.
+mode = "direct-ci"
 base = "develop"
+# The collecting window: one CI run serves the tasks that arrive within it (47 tasks landed on
+# 2026-12-31). The `test` legs took 4.5 min (Linux) and 6.2 min (Windows) in two sampled runs.
+window = "5m"
+max_size = 10
 # A merge conflict goes to a short session with a light model first, both when a
 # task catches up with the base and at landing. The result is dropped if conflict
 # markers remain or a landed line was removed.
@@ -12,3 +20,8 @@ agent_resolver = true
 [[tier]]
 name = "batch"
 suites = ["gradle", "native-bundle"]
+
+[on_red]
+# A red CI run is rerun once (the failed jobs) before any task is blamed, so a flaky job does not
+# send a task back; a second red goes on to blame and bisect.
+ladder = ["rerun-failed", "blame-by-author", "blame-by-impact", "bisect", "ask"]

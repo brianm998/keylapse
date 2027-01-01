@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+task = 4808
+project = "keylapse"
+head = "3c6782652e0991fa9a79479e7af7f6f3947fbd22"
+step = "explore"
+title = "Add [watch.ci] to .mason/mason.toml with CI as the gate"
+body = """
+This task touches protected files (`.mason/mason.toml`) and waits for the owner's approval before it lands.
+
+## Change
+
+Add this section to `.mason/mason.toml` (there is no `[watch.ci]` there today):
+
+'''toml
+[watch.ci]
+enabled = true
+gate = "ci.yml"
+freeze_on_gate = false
+'''
+
+The gate is the `CI` workflow, `.github/workflows/ci.yml`. The owner chose it, with the freeze off.
+
+## Why no workflow change
+
+`ci.yml` already runs on pushes to `develop` (`ci.yml:3-5`), on pull requests and by hand, so MASON's watch of the base branch needs no new trigger. Do not edit any workflow file.
+
+## Acceptance criteria
+
+- `.mason/mason.toml` contains the `[watch.ci]` table above, and nothing else in the file changes.
+- The file still parses as TOML.
+- No file under `.github/` changes."""
+expect = ["The result takes the owner's correction into account: corpus-small is no longer in the test step (develop 62a312a); the last round ran on the old suite list. Your change was not at fault."]
