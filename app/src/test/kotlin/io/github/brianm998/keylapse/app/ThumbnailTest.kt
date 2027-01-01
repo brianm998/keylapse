@@ -158,8 +158,10 @@ class ThumbnailTest {
                         mutableStateOf(0), mutableStateOf(io.github.brianm998.keylapse.app.state.Selection()),
                         mutableStateOf(keys.toSet()), mutableStateOf(browser.shown), mutableStateOf(unreviewed),
                         mutableStateOf(browser.keyframeList)) }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) {
                     tile.Tile(frame, Modifier.size(widthDp.dp, tileHeight.dp), keyframeLabel = label,
                         caption = { if (marks) { Mark("▲", androidx.compose.ui.graphics.Color.Red); Mark("Boost", androidx.compose.ui.graphics.Color.Blue) } })
+                    }
                 }
             }
             try {
