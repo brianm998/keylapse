@@ -83,6 +83,7 @@ class RenderCommandTest {
     private var joined: ExpectedVideo? = null
     private var engineFormats: Set<PhotoFormat> = PhotoFormat.entries.toSet()
     private var encoderFails = false
+    private var hevcReady = false
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
 
@@ -106,6 +107,12 @@ class RenderCommandTest {
         override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>) = done(target, images.count, expected)
         override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) =
             done(target, segments.sumOf { it.frames }, expected).also { joined = expected }
+        override suspend fun hevcUnavailableReason(): String? = if (hevcReady) null else super.hevcUnavailableReason()
+        override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) =
+            VideoOutcome.Done(
+                Files.writeString(target, "hevc"),
+                StreamInfo("hevc", expected.profile.pixelFormat, expected.width, expected.height, expected.rate, expected.frames, "bt709", "bt709", "bt709", "tv", "hvc1"),
+            )
     }
 
     private var facts: io.github.brianm998.keylapse.verify.EngineFacts? = null
@@ -240,6 +247,23 @@ class RenderCommandTest {
         val (code, text) = cli(*base, "--format", "prores-4444", "--width", "1920")
         assertEquals(EXIT_OK, code, text)
         assertEquals(ExpectedVideo(VideoProfile.PRORES_4444, 1920, 1440, FrameRate(24), 6), joined)
+    }
+
+    @Test fun sayOnceWhenJoiningStartsAndOnceWhenCompressionStartsAndNothingPerFrame() {
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertEquals(1, Regex("Joining the segments").findAll(text).count(), text)
+        assertFalse("Compressing" in text, text)
+        assertTrue(text.indexOf("Frames 6 of 6") < text.indexOf("Joining the segments"), text)
+        Files.delete(movie())
+        hevcReady = true
+        val (code2, text2) = cli(*base, "--format", "hevc")
+        assertEquals(0, code2, text2)
+        assertEquals(1, Regex("Joining the segments").findAll(text2).count(), text2)
+        assertEquals(1, Regex("Compressing the video to HEVC").findAll(text2).count(), text2)
+        assertTrue(text2.indexOf("Joining the segments") < text2.indexOf("Compressing the video"), text2)
+        // Per-frame lines are not added: one progress line for the single chunk of six frames.
+        assertEquals(1, Regex("Frames \\d+ of 6").findAll(text2).count(), text2)
     }
 
     @Test fun rendersARange() {

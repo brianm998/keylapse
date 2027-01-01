@@ -4,8 +4,20 @@ import java.nio.file.Path
 
 data class MissingFrame(val index: Int, val source: Path, val reason: String)
 
+/** The stages of an export, in the order they are announced. A render uses only some of them. */
+enum class RenderStage { DEVELOP, ENCODE, SAVE_PHOTOS, JOIN, COMPRESS }
+
 sealed interface RenderEvent {
     data class Started(val directory: Path, val frames: Int, val requiredBytes: Long) : RenderEvent
+
+    /** Sent once, right after [Started]: the stages this render will use, in order. */
+    data class StagesPlanned(val stages: List<RenderStage>) : RenderEvent
+
+    /**
+     * How far [stage] is. [total] is null when there is no count (joining and compressing while they run).
+     * Joining and compressing are announced with done 0 before their work starts and with done = total when finished.
+     */
+    data class StageProgress(val stage: RenderStage, val done: Int, val total: Int?) : RenderEvent
     data class Retrying(val source: Path, val reason: String) : RenderEvent
     data class Skipped(val frame: MissingFrame) : RenderEvent
     data class SegmentReady(val file: Path, val frames: Int) : RenderEvent

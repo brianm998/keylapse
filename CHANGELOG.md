@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- Export progress, part 1 of 6: while an export runs, the renderer reports which stage it is in (developing, encoding, saving photos, joining, compressing) and how far that stage is, so the dialog and the command line no longer look stuck at "1569 of 1569 frames" while the video is joined, checked and compressed. The Copy diagnostics text names the stage, and `keylapse render` prints one line when joining starts and one when HEVC compression starts. Counts move once per chunk for now; the frame counts, the journal and the way a stopped export continues are unchanged. Covered by tests with the fake engine and encoder, offscreen; the look of the dialog is not changed yet and nothing was tried on a real screen or with real engines **[UNTESTED]**.
 - While Boost is shown, the Vibrance and Saturation sliders show the engine's maximum, are disabled and say "Set to maximum by Boost", so they can no longer write keyframes that do nothing on screen. The real values return when Boost goes off or playback runs. Turning Boost on mid-drag ends the drag as one undo step.
 - Undoing a slider change before its real render is ready brings back the original picture, unmarked, instead of leaving the approximate one showing.
 - Pressing a slider or arrow key again before the sharp render has arrived goes on with the last drag's sharp picture instead of starting from a softer or older one. A change of frame, engine, control, Boost or any other setting in between starts afresh.
