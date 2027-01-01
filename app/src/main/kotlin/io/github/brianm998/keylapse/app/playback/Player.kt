@@ -18,7 +18,8 @@ internal class Player(private val app: AppState, val count: Int) {
     fun play() {
         if (count == 0) return
         if (app.currentFrame.value == count) app.setCurrentFrame(1)
-        app.setViewMode(ViewMode.FRAME)
+        // Popped out, the frame window already shows the frame: leave the main view alone and do not raise the window.
+        if (!app.frameDetached.value) app.setViewMode(ViewMode.FRAME)
         previous = null
         fraction = 0
         dropped = 0

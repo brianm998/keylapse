@@ -418,6 +418,9 @@ private class ViewerShape(val file: Any?, val frameCount: Int, val project: io.g
     override fun hashCode() = key.hashCode()
 }
 
+/** True when no frame view is visible: the main view is not Frame and the frame is not popped out. Playback pauses then. */
+internal fun frameHidden(mode: ViewMode, detached: Boolean) = mode != ViewMode.FRAME && !detached
+
 @Composable
 internal fun rememberViewer(session: Session, mode: ViewMode, previews: SequencePreviews?): Viewer? {
     val app = session.app
@@ -518,8 +521,9 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             }
             viewer.ring.request(window)
         }
-        LaunchedEffect(playback, mode) {
-            if (mode != ViewMode.FRAME) player.pause()
+        val detached by app.frameDetached.collectAsState()
+        LaunchedEffect(playback, mode, detached) {
+            if (frameHidden(mode, detached)) player.pause()
             while (app.playback.value == PlaybackState.PLAYING) {
                 withFrameNanos { now -> player.tick(now) { viewer.picture(it).mark == null } }
             }
