@@ -6,6 +6,8 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyShortcut
 import androidx.compose.ui.unit.Density
 import io.github.brianm998.keylapse.app.playback.*
 import io.github.brianm998.keylapse.app.state.*
@@ -428,4 +430,41 @@ class PlaybackTest {
         next.invoke()
         assertEquals(1, asked)
     }
+
+    /** Offscreen only; the real menu bar and window are [UNTESTED]. */
+    @Test
+    fun theFrameWindowCommandFollowsTheStateAndDoesWhatTheButtonDoes() = runBlocking {
+        val app = AppState(this)
+        for (meta in listOf(true, false)) {
+            val commands = shortcuts(meta, app) {}
+            assertEquals(commands.size, commands.map { it.keys }.distinct().size)
+            val c = commands.single { it.keys == KeyShortcut(Key.F, meta = meta, ctrl = !meta, shift = true) }
+            assertEquals("View", c.menu)
+            // No sequence: disabled, and the shortcut does nothing.
+            assertFalse(c.enabled())
+            assertEquals("Open Frame in New Window", c.title())
+            c.invoke()
+            assertFalse(app.frameDetached.value)
+            app.open(Path.of("test"), project(Path.of("src"), 10))
+            assertTrue(c.enabled())
+            c.invoke()
+            assertTrue(app.frameDetached.value)
+            assertEquals("Close Frame Window", c.title())
+            val item = appMenuModel(menuInputs(meta, commands)).single { it.name == "View" }.entries.single { it.keys == c.keys }
+            assertEquals("Close Frame Window", item.label)
+            assertTrue(item.enabled)
+            item.run()
+            assertFalse(app.frameDetached.value)
+            assertEquals(ViewMode.FRAME, app.viewMode.value)
+            app.closeSequence()
+            assertFalse(appMenuModel(menuInputs(meta, commands)).single { it.name == "View" }.entries.single { it.keys == c.keys }.enabled)
+        }
+    }
+
+    private fun menuInputs(meta: Boolean, commands: List<Shortcut>) = AppMenuInputs(
+        meta = meta, commands = commands, recent = emptyList(), hasSequence = false, importRunning = false,
+        testDataReady = null, testDataReason = null, helpTitle = "Help", guideTitle = "Guide",
+        openFolder = {}, export = {}, exportTestData = {}, importFromCard = {}, cancelImport = {},
+        settings = {}, suggest = {}, about = {}, guide = {}, quit = {},
+    )
 }
