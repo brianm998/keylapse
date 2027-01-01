@@ -466,6 +466,7 @@ class SessionTest {
         val file = r.app.sequence.value!!.file
         r.session.flushStatus()
         r.app.closeSequence()
+        r.session.awaitStatusWrites()
         Files.delete(r.root.resolve("sequence-status.json"))
         val fresh = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
         assertEquals(listOf(file), fresh.recent.value.map { it.file })
