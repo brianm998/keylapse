@@ -428,4 +428,152 @@ class PlaybackTest {
         next.invoke()
         assertEquals(1, asked)
     }
+
+    private fun readiness(app: AppState, ready: Int, waiting: Int, failed: List<Int> = emptyList(), why: String? = null) =
+        PreviewReadiness(app.sequence.value!!.project, ready, waiting, failed, why)
+
+    private fun openTen(scope: CoroutineScope): AppState =
+        AppState(scope).also { it.open(Path.of("test"), project(Path.of("src"), 10)) }
+
+    private fun edit(app: AppState, value: Double) =
+        app.execute(EditCommand.ChangeBaseValue(ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), SettingValue.Numeric(value)))
+
+    @Test
+    fun previewSequencePlaysFromFrameOneAtOnceWhenEveryFrameIsReadyAndDropsNothing() = runBlocking {
+        val app = openTen(this)
+        app.chooseFrame(7)
+        app.sequencePreview.observe(readiness(app, 10, 0))
+        app.sequencePreview.request()
+        assertEquals(SequencePreviewState.Playing(emptyList()), app.sequencePreview.state.value)
+        withTimeout(5_000) { app.sequencePreview.starts.first() }
+        val player = Player(app, 10)
+        player.playFromStart()
+        assertEquals(1, app.currentFrame.value)
+        assertEquals(PlaybackState.PLAYING, app.playback.value)
+        player.tick(0) { true }
+        player.tick(41_666_667) { true }
+        assertEquals(2, app.currentFrame.value)
+        assertEquals(0L, player.dropped)
+        player.tick(1_000_000_000) { true }
+        assertEquals(PlaybackState.STOPPED, app.playback.value)
+        assertEquals(SequencePreviewState.Finished(emptyList()), app.sequencePreview.state.value)
+    }
+
+    @Test
+    fun previewSequenceWaitsShowsTheProgressAndStartsByItself() = runBlocking {
+        var now = 0L
+        val app = AppState(this).also { it.open(Path.of("test"), project(Path.of("src"), 10)) }
+        val preview = SequencePreview({ app.sequence.value?.project }, { now })
+        preview.request()
+        preview.observe(readiness(app, 4, 6))
+        val waiting = preview.state.value as SequencePreviewState.Waiting
+        assertEquals(4, waiting.ready)
+        assertEquals(10, waiting.total)
+        assertEquals("4 of 10", SequencePreview.waitingText(waiting))
+        assertEquals("412 of 832, about 6 min left", SequencePreview.waitingText(SequencePreviewState.Waiting(412, 832, 360, emptyList())))
+        assertEquals(PlaybackState.STOPPED, app.playback.value, "nothing plays while waiting")
+        preview.observe(readiness(app, 10, 0))
+        assertEquals(SequencePreviewState.Playing(emptyList()), preview.state.value)
+    }
+
+    @Test
+    fun playNowStartsAtOnceAndCancelAndOrdinaryPlayAndClosingEndTheWait() = runBlocking {
+        val app = openTen(this)
+        val preview = app.sequencePreview
+        preview.request()
+        preview.observe(readiness(app, 3, 7))
+        preview.playNow()
+        assertIs<SequencePreviewState.Playing>(preview.state.value)
+        app.setPlayback(PlaybackState.PLAYING)
+        app.setPlayback(PlaybackState.STOPPED)
+        assertEquals(SequencePreviewState.Finished(emptyList()), preview.state.value)
+
+        preview.request()
+        assertIs<SequencePreviewState.Waiting>(preview.state.value)
+        preview.cancel()
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+
+        preview.request()
+        Player(app, 10).play()
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+        app.setPlayback(PlaybackState.STOPPED)
+
+        preview.request()
+        app.closeSequence()
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+    }
+
+    @Test
+    fun anEditWhileWaitingKeepsWaitingForTheNewPicturesAndAnEngineSwitchEndsTheWait() = runBlocking {
+        val app = openTen(this)
+        val preview = app.sequencePreview
+        val before = readiness(app, 10, 0)
+        preview.request()
+        preview.observe(readiness(app, 6, 4))
+        edit(app, 1.0)
+        // The previews have not seen the edit yet: what they still say is about the old pictures.
+        preview.observe(before)
+        assertIs<SequencePreviewState.Waiting>(preview.state.value)
+        preview.observe(readiness(app, 9, 1))
+        assertIs<SequencePreviewState.Waiting>(preview.state.value)
+        app.undo()
+        // Undo gives back the old project, whose pictures are all there.
+        preview.observe(before)
+        assertIs<SequencePreviewState.Playing>(preview.state.value)
+
+        val second = AppState(this).also { it.open(Path.of("test"), twoEngineProject(Path.of("src"), 10)) }
+        val other = second.sequencePreview
+        other.request()
+        other.observe(readiness(second, 2, 8))
+        assertTrue(second.switchEngine(EngineRef("rawtherapee", "1")))
+        other.observe(PreviewReadiness(second.sequence.value!!.project, 2, 8, emptyList()))
+        assertEquals(SequencePreviewState.Idle(), other.state.value)
+    }
+
+    @Test
+    fun failedFramesDoNotBlockTheStartAreListedAndAnEngineThatCannotRenderEndsItWithTheReason() = runBlocking {
+        val app = openTen(this)
+        val preview = app.sequencePreview
+        preview.request()
+        preview.observe(readiness(app, 6, 2, failed = listOf(9, 10)))
+        assertEquals(listOf(9, 10), (preview.state.value as SequencePreviewState.Waiting).failed)
+        preview.observe(readiness(app, 8, 0, failed = listOf(9, 10)))
+        assertEquals(SequencePreviewState.Playing(listOf(9, 10)), preview.state.value)
+        assertEquals("2 frames failed", SequencePreview.failedText(listOf(9, 10)))
+        app.setPlayback(PlaybackState.PLAYING)
+        app.setPlayback(PlaybackState.STOPPED)
+        assertEquals(SequencePreviewState.Finished(listOf(9, 10)), preview.state.value)
+
+        preview.observe(readiness(app, 0, 0, why = "RawTherapee is not installed"))
+        preview.request()
+        assertEquals(SequencePreviewState.Idle("RawTherapee is not installed"), preview.state.value)
+    }
+
+    @Test
+    fun previewSequenceFromTheFrameWindowLeavesTheMainViewAndDoesNotRaiseIt() = runBlocking {
+        val app = openTen(this)
+        app.setViewMode(ViewMode.COMPARE)
+        app.openFrameWindow()
+        app.setViewMode(ViewMode.COMPARE)
+        app.chooseFrame(6)
+        val raised = app.frameRaise.value
+        app.sequencePreview.observe(readiness(app, 10, 0))
+        app.sequencePreview.request()
+        withTimeout(5_000) { app.sequencePreview.starts.first() }
+        Player(app, 10).playFromStart()
+        assertEquals(1, app.currentFrame.value)
+        assertEquals(PlaybackState.PLAYING, app.playback.value)
+        assertEquals(ViewMode.COMPARE, app.viewMode.value)
+        assertEquals(raised, app.frameRaise.value)
+    }
+
+    @Test
+    fun viewMenuHasPreviewSequence() = runBlocking {
+        val app = openTen(this)
+        val item = shortcuts(true, app) {}.single { it.label == "Preview Sequence" }
+        assertEquals("View", item.menu)
+        app.sequencePreview.observe(readiness(app, 10, 0))
+        item.invoke()
+        assertIs<SequencePreviewState.Playing>(app.sequencePreview.state.value)
+    }
 }

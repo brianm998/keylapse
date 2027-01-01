@@ -1,0 +1,88 @@
+{
+    "schemaVersion": 7,
+    "sourceFolder": "src",
+    "frames": [
+        {
+            "name": "1.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "2.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "3.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "4.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "5.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "6.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "7.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "8.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "9.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        },
+        {
+            "name": "10.raw",
+            "size": 1,
+            "modifiedMillis": 1
+        }
+    ],
+    "engine": {
+        "id": "fake",
+        "version": "1.0"
+    },
+    "engines": {
+        "fake": {
+            "version": "1.0",
+            "base": {
+                "exposure": {
+                    "number": 0.25,
+                    "text": null
+                }
+            },
+            "keyframes": [],
+            "deflicker": {
+                "1": 1.0
+            },
+            "analysis": null,
+            "unreviewed": []
+        }
+    },
+    "preview": {
+        "width": 64,
+        "height": 48,
+        "jpegQuality": 90
+    },
+    "export": {
+        "fps": 25,
+        "codec": "h264",
+        "bitDepth": 16
+    },
+    "exportPhotoFormat": null
+}

@@ -31,6 +31,7 @@ fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, toggle:
         Shortcut("View", "Show only keyframes", chord(Key.K)) {
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
+        Shortcut("View", "Preview Sequence", chord(Key.P, shift = true)) { app.sequencePreview.request() },
         Shortcut("View", "Next engine", chord(Key.E)) { nextEngine() },
         Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },
