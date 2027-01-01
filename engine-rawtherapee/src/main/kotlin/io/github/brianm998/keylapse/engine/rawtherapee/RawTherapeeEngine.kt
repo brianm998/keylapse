@@ -156,6 +156,7 @@ class RawTherapeeEngine internal constructor(
     private fun render(jobs: List<FrameJob>, edge: Int?, format: PhotoFormat?): Flow<FrameResult> = flow {
         if (jobs.isEmpty()) return@flow
         var completed = 0
+        val tally = FinalsTally.current()
         try {
             val run = Files.createTempDirectory(workingRoot(jobs), "render-")
             val scratch = Files.createDirectory(run.resolve("scratch"))
@@ -177,7 +178,7 @@ class RawTherapeeEngine internal constructor(
                 val dimensions = Dimensions(edge, format)
                 val batches = batchArguments(inputs, { it.raw.toString() }, fixed, maxCount = batchSize)
                 for ((number, batch) in batches.withIndex()) {
-                    val results = renderBatch(batch, detection.version, edge, command, fixed, run, number, dimensions)
+                    val results = renderBatch(batch, detection.version, edge, command, fixed, run, number, dimensions, tally)
                     for (result in results) {
                         emit(result)
                         completed++
@@ -202,6 +203,7 @@ class RawTherapeeEngine internal constructor(
         run: Path,
         number: Int,
         dimensions: Dimensions,
+        tally: FinalsTally,
     ): List<FrameResult> {
         val results = mutableMapOf<Input, FrameResult>()
         for (input in batch) {
@@ -221,13 +223,17 @@ class RawTherapeeEngine internal constructor(
             val spec = ProcessSpec(
                 fixed + ready.map { it.raw.toString() }, command.directory, command.environment,
                 totalTimeout = 30.minutes, stallTimeout = 3.minutes,
-                progressProbe = { ready.sumOf { it.output.toFile().length() } },
+                progressProbe = {
+                    tally.finished(FinalsTally.behindNewest(ready) { outputTime(it.output) }.map { it.job.index })
+                    ready.sumOf { it.output.toFile().length() }
+                },
             )
             val result = JobLog(run.resolve("batch-$number.log")).use { log ->
                 ProcessRunner().run(spec, log) {
                     for (input in ready) {
                         results[input] = dimensions.check(input, run)
                     }
+                    tally.finished(results.values.filterIsInstance<FrameResult.Ok>().map { it.index })
                     val failed = results.values.filterIsInstance<FrameResult.Failed>()
                     if (failed.isEmpty()) Verdict.Accepted else Verdict.Rejected(failed.first().reason)
                 }
@@ -243,6 +249,12 @@ class RawTherapeeEngine internal constructor(
             Files.deleteIfExists(input.raw)
         }
         return batch.map { results.getValue(it) }
+    }
+
+    private fun outputTime(file: Path): Long? = try {
+        if (Files.isRegularFile(file, NOFOLLOW_LINKS)) Files.getLastModifiedTime(file).toMillis() else null
+    } catch (e: IOException) {
+        null
     }
 
     /** The first valid output establishes the size for this collection, including later batches. */

@@ -53,6 +53,8 @@ object FakeDngConverter {
                     println("Converted ${raw.fileName}")
                 }
             }
+            // `slow` is `ok` that takes a while, so a test can see the count move within a batch.
+            if (mode == "slow") Thread.sleep(700)
         }
     }
 }
