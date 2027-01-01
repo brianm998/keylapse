@@ -479,6 +479,7 @@ class SessionTest {
         r.session.importFolder(r.source).join()
         r.brighten(1.0)
         r.closeAndRead()
+        r.session.awaitStatusWrites()
         Files.move(r.root.resolve("sequence-status.json"), r.root.resolve("kept.json"))
         val bare = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
         Files.move(r.root.resolve("kept.json"), r.root.resolve("sequence-status.json"))
