@@ -191,6 +191,8 @@ class ViewerBoostHoldTest {
         fun move(value: Double) { set(value); v.dragTo(app.sequence.value!!.project) }
         v.beginDrag(exposure)
         val first = v.live
+        // The sharp base is decoded before the first step, as it is in a real drag.
+        v.until { first!!.frame.value.picture != null }
         move(exposure.max)
         v.endDrag()
         assertEquals(1, v.dragFrame)
