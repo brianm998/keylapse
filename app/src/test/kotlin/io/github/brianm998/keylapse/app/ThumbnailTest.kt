@@ -174,15 +174,16 @@ class ThumbnailTest {
             }
         }
         fun IntArray.count(colour: Int) = count { it and 0xffffff == colour }
+        // Thin glyphs such as ◇ are anti-aliased, so count pixels that are mostly yellow.
+        fun IntArray.yellowish() = count { val r = it shr 16 and 255; val g = it shr 8 and 255; val b = it and 255; r > 150 && g > 100 && b < 110 && r - b > 90 }
         fun IntArray.captionRows(): IntRange {
             val canvas = 0x1A1A1A
             val rows = (0 until tileHeight).filter { y -> (0 until 400).any { x -> this[y * 400 + x] and 0xffffff == canvas } }
             return rows.first()..rows.last()
         }
-        val yellow = 0xFFCA60
-        assertTrue(render(1429, 300, label = false, marks = false).count(yellow) > 0, "◆ with All frames")
-        assertEquals(0, render(1429, 300, label = true, marks = false).count(yellow), "no ◆ with Keyframes")
-        assertTrue(render(1429, 300, label = true, marks = false, unreviewed = setOf(1429)).count(yellow) > 0, "◇ stays")
+        assertTrue(render(1429, 300, label = false, marks = false).yellowish() > 0, "◆ with All frames")
+        assertEquals(0, render(1429, 300, label = true, marks = false).yellowish(), "no ◆ with Keyframes")
+        assertTrue(render(1429, 300, label = true, marks = false, unreviewed = setOf(1429)).yellowish() > 0, "◇ stays")
         // Label alone, and with marks beside it on a wide tile: one line. On 112 dp the marks move above it.
         val alone = render(1429, 300, label = true, marks = false)
         val wide = render(1429, 300, label = true, marks = true)
