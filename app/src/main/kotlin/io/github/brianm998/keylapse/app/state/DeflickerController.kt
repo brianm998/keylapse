@@ -51,6 +51,7 @@ internal class DeflickerController(private val app: AppState, private val scope:
         val project = sequence.project
         val options = state.value.options
         state.value = DeflickerControls(options, progress = DeflickerEvent.Pass(0, null))
+        var releasedOwnership = false
         val running = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 val (engine, cache) = open(project)
@@ -73,13 +74,21 @@ internal class DeflickerController(private val app: AppState, private val scope:
                 lock.locked {
                     if (isActive) state.value = state.value.copy(message = ex.message ?: "Deflicker failed.")
                 }
+            } finally {
+                // Release the job before anyone joining it can resume, so start() after join() never sees it.
+                lock.locked {
+                    if (job === coroutineContext[Job]) {
+                        job = null
+                        releasedOwnership = true
+                    }
+                }
             }
         }
         job = running
         running.invokeOnCompletion { cause ->
             lock.locked {
-                if (job === running) {
-                    job = null
+                if (releasedOwnership || job === running) {
+                    if (job === running) job = null
                     val message = when (cause) {
                         null -> state.value.message
                         is CancellationException -> "Cancelled"
