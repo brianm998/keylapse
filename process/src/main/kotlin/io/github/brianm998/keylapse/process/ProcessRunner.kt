@@ -33,6 +33,10 @@ import kotlin.time.Duration.Companion.seconds
  *   Progress is any output on either stream, or a change in the value of [progressProbe].
  * @property progressProbe called every [pollInterval] on an I/O thread; a changed return value
  *   counts as progress. Use it for things output does not show, such as output files growing.
+ * @property lineListener sees every complete line with the stream it came from (`out` or `err`), on a reader
+ *   thread. Returning true consumes the line: it is not written to the [JobLog], so a program that prints
+ *   thousands of progress lines cannot push real errors out of the log's tail. A consumed line still counts as
+ *   progress for [stallTimeout]. An exception in the listener is ignored and the line is logged as usual.
  */
 class ProcessSpec(
     command: List<String>,
@@ -42,6 +46,7 @@ class ProcessSpec(
     val stallTimeout: Duration? = null,
     val progressProbe: (() -> Any?)? = null,
     val pollInterval: Duration = 50.milliseconds,
+    val lineListener: ((stream: String, line: String) -> Boolean)? = null,
 ) {
     val command: List<String> = command.toList()
 
@@ -140,8 +145,8 @@ class ProcessRunner(
             // and must never hold up cancelling the run.
             val pumpScope = CoroutineScope(dispatcher + SupervisorJob())
             val pumps = listOf(
-                pumpScope.launch { pump(process.inputStream, "out", log, lastProgress) },
-                pumpScope.launch { pump(process.errorStream, "err", log, lastProgress) },
+                pumpScope.launch { pump(process.inputStream, "out", log, lastProgress, spec.lineListener) },
+                pumpScope.launch { pump(process.errorStream, "err", log, lastProgress, spec.lineListener) },
             )
 
             val ending = try {
@@ -242,7 +247,21 @@ class ProcessRunner(
         }
     }
 
-    private fun pump(stream: InputStream, name: String, log: JobLog, lastProgress: AtomicLong) {
+    private fun pump(
+        stream: InputStream,
+        name: String,
+        log: JobLog,
+        lastProgress: AtomicLong,
+        listener: ((String, String) -> Boolean)?,
+    ) {
+        fun emit(text: String) {
+            val consumed = listener != null && try {
+                listener(name, text)
+            } catch (e: Exception) {
+                false
+            }
+            if (!consumed) log.line(name, text)
+        }
         try {
             val reader = InputStreamReader(stream, StandardCharsets.UTF_8)
             val buffer = CharArray(8192)
@@ -255,18 +274,18 @@ class ProcessRunner(
                     val c = buffer[i]
                     if (c == '\n') {
                         if (line.isNotEmpty() && line.last() == '\r') line.setLength(line.length - 1)
-                        log.line(name, line.toString())
+                        emit(line.toString())
                         line.setLength(0)
                     } else {
                         line.append(c)
                         if (line.length >= MAX_LINE_CHARS) {
-                            log.line(name, line.toString())
+                            emit(line.toString())
                             line.setLength(0)
                         }
                     }
                 }
             }
-            if (line.isNotEmpty()) log.line(name, line.toString())
+            if (line.isNotEmpty()) emit(line.toString())
         } catch (e: IOException) {
             // The stream was closed under us after the process ended.
         }

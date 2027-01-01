@@ -30,9 +30,9 @@ class HevcEncoder(
         }
     }
 
-    suspend fun encode(master: Path, expected: ExpectedVideo, target: Path, log: JobLog): VideoOutcome {
+    suspend fun encode(master: Path, expected: ExpectedVideo, target: Path, log: JobLog, onFrames: ((Int) -> Unit)? = null): VideoOutcome {
         require(expected.profile == VideoProfile.HEVC && expected.width % 2 == 0 && expected.height % 2 == 0)
-        return job.run(target, false, expected, log) { FfmpegCommand.hevc(ffmpeg, master, expected, it) }
+        return job.run(target, false, expected, log, onFrames) { FfmpegCommand.hevc(ffmpeg, master, expected, it) }
     }
 
     internal companion object {
