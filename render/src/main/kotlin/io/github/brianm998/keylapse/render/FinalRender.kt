@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.video.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -115,12 +117,14 @@ class FinalRender(
             emit(RenderEvent.Failed("Another render of this project is running (it holds $run). Wait for it to finish, then run this again."))
             return@flow
         }
+        var used: RawEngine? = null
         try {
             val directory = run ?: Files.createTempDirectory(parent ?: photoParent!!, ".keylapse-")
             val rawOutput = directory.resolve("engine")
             if (Files.exists(rawOutput, NOFOLLOW_LINKS)) deleteTree(rawOutput)
             Files.createDirectory(rawOutput)
             val engine = engineFor(rawOutput)
+            used = engine
 
             val fingerprint = if (run != null) fingerprint(engine, plan, rate, target, photoTarget) else null
             val masterFile = directory.resolve("master.mov")
@@ -291,6 +295,7 @@ class FinalRender(
                 if (file != null) emit(RenderEvent.SegmentReady(file, sequence.count)) else emit(RenderEvent.PhotosReady(sequence.count))
             }
 
+            finish(engine)
             if (survivors == 0) {
                 emit(RenderEvent.Incomplete(null, missing))
                 return@flow
@@ -339,6 +344,7 @@ class FinalRender(
                 emit(RenderEvent.Incomplete(movie, missing, photosDir?.resolveSibling(photoName + PARTIAL)?.takeIf { Files.isDirectory(photoPartial!!, NOFOLLOW_LINKS) }))
             }
         } finally {
+            used?.let { finish(it) }
             lock?.close()
         }
     }.catch { error ->
@@ -515,6 +521,15 @@ class FinalRender(
         }
     }
 
+    /** The finals are made or given up: lets the engine close its program, also when the render was cancelled. */
+    private suspend fun finish(engine: RawEngine) = withContext(NonCancellable) {
+        try {
+            engine.finishFinals()
+        } catch (_: Exception) {
+            // It should not throw; if it does, the frames are made all the same.
+        }
+    }
+
     /** Preserve results already received if the engine stops partway through a batch. */
     private suspend fun attempt(engine: RawEngine, jobs: List<FrameJob>): Map<Int, FrameResult> {
         val results = mutableMapOf<Int, FrameResult>()
@@ -524,6 +539,8 @@ class FinalRender(
             "Engine returned no result"
         } catch (e: CancellationException) {
             throw e
+        } catch (e: EngineStoppedException) {
+            throw e // it would stop again for every frame
         } catch (e: Exception) {
             e.message ?: e.javaClass.simpleName
         }

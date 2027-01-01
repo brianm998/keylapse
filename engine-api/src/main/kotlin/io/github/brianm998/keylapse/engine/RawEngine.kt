@@ -154,6 +154,13 @@ interface RawEngine {
     /** Renders full-size finals in [format]; one result per job. */
     suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat = PhotoFormat.TIFF16): Flow<FrameResult>
 
+    /**
+     * No more finals are needed for now, so a program kept open between calls of [renderFinals] can be closed.
+     * Call it on every way out, cancellation included, and more than once if that is easier. It reports its own
+     * problems and never throws, because the finals are already made. [renderFinals] may be called again afterwards.
+     */
+    suspend fun finishFinals() {}
+
     /** The formats [renderFinals] can produce. */
     fun supportedFormats(): Set<PhotoFormat> = setOf(PhotoFormat.TIFF16)
 
@@ -163,6 +170,12 @@ interface RawEngine {
     /** For live sliders; null when the engine has none. */
     fun approximatePreview(): ApproximatePreview? = null
 }
+
+/**
+ * The program that makes the finals cannot go on. Trying each frame again is pointless and it says nothing about
+ * the frames or the engine's quality, so a render ends and a check stores nothing. The message is for the user.
+ */
+class EngineStoppedException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** Who makes the finals: stored checks, export journals and the version lock of an export go by this [id] and version. */
 data class FinalsMaker(val id: String, val detection: Detection)

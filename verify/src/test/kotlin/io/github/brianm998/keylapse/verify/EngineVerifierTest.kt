@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FinalsMaker
+import io.github.brianm998.keylapse.engine.EngineStoppedException
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
@@ -263,5 +264,29 @@ class EngineVerifierTest {
         }
         assertEquals(BitDepthVerdict.FAIL, EngineVerifier(store()).verify(engine, "1", sample).bitDepth)
         assertEquals(BitDepthVerdict.FAIL, store().lookup("gradient", "1")?.bitDepth)
+    }
+
+    /** An engine whose program stops at call [stopsAt] of its finals, and counts how often it is told to finish. */
+    private inner class Stopping(private val stopsAt: Int?, private val inner: RawEngine = GradientEngine(out("a"))) : RawEngine by inner {
+        var finished = 0
+        private var calls = 0
+        override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
+            if (calls++ == stopsAt) throw EngineStoppedException("Quit Lightroom Classic.")
+            return inner.renderFinals(jobs, format)
+        }
+        override suspend fun finishFinals() { finished++ }
+    }
+
+    @Test fun anEngineThatStopsStoresNothingAndIsFinished() = runBlocking {
+        // The second call makes the finals that are compared with the previews.
+        for (stopsAt in 0..1) {
+            val engine = Stopping(stopsAt)
+            assertEquals("Quit Lightroom Classic.", assertFailsWith<EngineStoppedException> { EngineVerifier(store()).verify(engine, "1", sample) }.message)
+            assertEquals(1, engine.finished)
+            assertNull(store().lookup("gradient", "1"))
+        }
+        val good = Stopping(null)
+        assertTrue(EngineVerifier(store()).verify(good, "1", sample).passed)
+        assertEquals(1, good.finished)
     }
 }
