@@ -41,16 +41,24 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
             if (seq != null) {
                 val model = ControlsModel(seq.project, context.controls, frame, selection.frames.size)
                 val app = context.session.app
+                val scope = rememberCoroutineScope()
+                val nudge = remember(app, context.viewer, context.controls) {
+                    ValueNudge(
+                        app, { context.controls }, scope,
+                        begin = { spec -> context.viewer?.beginDrag(spec) },
+                        drag = { project -> context.viewer?.dragTo(project) },
+                        finish = { context.viewer?.endDrag() },
+                    )
+                }
+                // The frame or engine changed: the nudge ends. The row leaving the panel ends it too.
+                LaunchedEffect(nudge, frame, seq.project.engine) { nudge.end() }
+                DisposableEffect(nudge) { onDispose { nudge.end() } }
                 context.hover?.let { hover ->
-                    DisposableEffect(hover, app, context.controls) {
-                        // Read the latest project on every press, so fast repeats start from the value just written.
-                        hover.adjust = { spec, steps ->
-                            app.sequence.value?.let { latest ->
-                                val now = ControlsModel(latest.project, context.controls, app.currentFrame.value)
-                                ControlsModel.stepped(spec, now.state(spec).value, steps)?.let { app.execute(now.setValue(spec, it)) }
-                            }
-                        }
-                        onDispose { hover.adjust = null }
+                    DisposableEffect(hover, nudge) {
+                        hover.adjust = { spec, steps -> nudge.press(spec, steps) }
+                        hover.released = nudge::release
+                        hover.left = nudge::end
+                        onDispose { hover.adjust = null; hover.released = null; hover.left = null; nudge.end() }
                     }
                 }
                 ControlsPanel(model, context.hover) { spec ->
@@ -59,7 +67,7 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                             app.execute(model.setValue(spec, it))
                             app.sequence.value?.let { s -> context.viewer?.dragTo(s.project) }
                         },
-                        begin = { app.beginGesture(); context.viewer?.beginDrag(spec) },
+                        begin = { nudge.end(); app.beginGesture(); context.viewer?.beginDrag(spec) },
                         end = { app.endGesture(); context.viewer?.endDrag() },
                         reset = { app.execute(model.reset(spec)) },
                         toggleKeyframe = { app.execute(model.toggleKeyframe(spec)) },
