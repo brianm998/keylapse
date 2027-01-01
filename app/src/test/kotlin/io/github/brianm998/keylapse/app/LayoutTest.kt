@@ -46,6 +46,27 @@ class LayoutTest {
     }
 
     @Test
+    fun aLayoutSavedBeforeTheStepsGroupStillLoads(@TempDir dir: Path) {
+        val dirs = object : AppDirs {
+            override val dataDir = dir
+            override val cacheDir = dir.resolve("cache")
+        }
+        val screens = listOf(Rectangle(0, 0, 1920, 1080))
+        val saved = WindowLayout(10, 10, 1100, 800, PanelLayout().toggle(Group.History).toggle(Group.Deflicker), ViewMode.FRAME, false)
+        val store = LayoutStore(dirs)
+        store.save(saved)
+        // The file as an older build wrote it: the group names it knew and no Steps.
+        val file = dir.resolve("layout.json")
+        assertFalse("Steps" in Files.readString(file))
+        assertEquals(saved, store.load(screens))
+        assertFalse(Group.Steps in store.load(screens)!!.arrangement.collapsed)
+        // Folding the new group is saved and restored like the others.
+        val folded = saved.copy(arrangement = saved.arrangement.toggle(Group.Steps))
+        store.save(folded)
+        assertEquals(folded, store.load(screens))
+    }
+
+    @Test
     fun limitsApplyEvenWhenBothNeighboursAreLarge() {
         val panels = PanelLayout().resize(Area.LEFT, 999).resize(Area.RIGHT, 999).resize(Area.CURVES, -1)
         assertEquals(480 to 480, panels.fit(Area.LEFT, Area.RIGHT, 1000))

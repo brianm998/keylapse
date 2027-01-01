@@ -175,6 +175,7 @@ internal class SequencePreviews(
     private val exportingNow = exporting.let { flow ->
         MutableStateFlow(false).also { state -> scope.launch { flow.collect { state.value = it } } }
     }
+    private val playingNow = MutableStateFlow(false).also { state -> scope.launch { playing.collect { state.value = it } } }
     private val pointed = MutableStateFlow<ControlSpec?>(null)
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
@@ -193,6 +194,9 @@ internal class SequencePreviews(
 
     /** Per engine id: frames ready, waiting and failed; the reason when it renders nothing. */
     val progress: StateFlow<Map<String, EngineProgress>> get() = _progress
+
+    /** True while rendering is held back for playback or a slider drag. */
+    val held: Flow<Boolean> get() = combine(playingNow, frozen) { play, drag -> play || drag }.distinctUntilChanged()
 
     /** Per engine id: why it could not be opened at all. */
     val failures: StateFlow<Map<String, String>> get() = _failures

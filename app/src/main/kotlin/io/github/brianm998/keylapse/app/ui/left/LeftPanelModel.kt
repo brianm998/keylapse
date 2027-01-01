@@ -33,6 +33,8 @@ data class LeftPanelModel(
     val hasSequence: Boolean,
     /** How many of the active engine's keyframe frames are not reviewed yet. */
     val unreviewedCount: Int = 0,
+    /** The open project, for the Steps group; null when no sequence is open. */
+    val project: io.github.brianm998.keylapse.project.Project? = null,
 ) {
     /** "9 of 12 to review", or null when nothing is left to review (a project that never switched engine). */
     val reviewSummary: String? get() = if (unreviewedCount > 0) "$unreviewedCount of ${keyframes.size} to review" else null
@@ -73,6 +75,7 @@ data class LeftPanelModel(
                 metadata = metadataRows(project.frames.getOrNull(currentFrame - 1)?.name, current),
                 hasSequence = true,
                 unreviewedCount = keyframes.count { it.unreviewed },
+                project = project,
             )
         }
 
