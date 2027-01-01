@@ -134,6 +134,12 @@ interface RawEngine {
 
     suspend fun detect(): Detection
 
+    /**
+     * The program that makes the finals when it is not the one [detect] reports, so that choosing it does not look
+     * like an engine update. Null, the default, means the engine itself. Read it through [finalsMaker].
+     */
+    suspend fun separateFinalsMaker(): FinalsMaker? = null
+
     /** The controls that are exposed: for an engine version, only those that passed the slider check. */
     fun controls(version: String): List<ControlSpec>
 
@@ -156,6 +162,28 @@ interface RawEngine {
 
     /** For live sliders; null when the engine has none. */
     fun approximatePreview(): ApproximatePreview? = null
+}
+
+/** Who makes the finals: stored checks, export journals and the version lock of an export go by this [id] and version. */
+data class FinalsMaker(val id: String, val detection: Detection)
+
+/** A [FinalsMaker] that is installed. */
+data class FinalsRef(val id: String, val version: String)
+
+/**
+ * Who makes this engine's finals, looked up now. An extension, not a member: an engine wrapped with `by` would
+ * otherwise answer with the version of the engine inside it.
+ */
+suspend fun RawEngine.finalsMaker(): FinalsMaker = separateFinalsMaker() ?: FinalsMaker(id, detect())
+
+/** Who makes the finals, given that the engine itself is installed as [engineVersion]. Throws when a separate program is not usable. */
+suspend fun RawEngine.finalsRef(engineVersion: String): FinalsRef {
+    val maker = separateFinalsMaker() ?: return FinalsRef(id, engineVersion)
+    return when (val d = maker.detection) {
+        is Detection.Installed -> FinalsRef(maker.id, d.version)
+        Detection.NotInstalled -> throw IllegalStateException("${maker.id}, which makes the finals, is not installed.")
+        is Detection.Broken -> throw IllegalStateException("${maker.id}, which makes the finals, does not work: ${d.reason}.")
+    }
 }
 
 /**

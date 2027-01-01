@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
@@ -12,7 +13,13 @@ import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
 import io.github.brianm998.keylapse.engine.TiffWriter
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -24,6 +31,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -205,5 +213,55 @@ class EngineVerifierTest {
         EngineVerifier(store()).verify(GradientEngine(out("a")), "2", sample)
         assertTrue(store().isVerified16Bit("gradient", "1"))
         assertTrue(store().isVerified16Bit("gradient", "2"))
+    }
+
+    private val separate = FinalsMaker("gradient-finals", Detection.Installed("16.1", Path.of("y")))
+
+    private fun withMaker(maker: FinalsMaker): RawEngine = object : RawEngine by GradientEngine(out("a")) {
+        override suspend fun separateFinalsMaker() = maker
+    }
+
+    @Test fun theResultOfASeparateFinalsProgramIsStoredUnderItsOwnNameAndVersion() = runBlocking {
+        val engine = withMaker(separate)
+        val r = EngineVerifier(store()).verify(engine, "1", sample)
+        assertTrue(r.passed, "${r.bitDepthMessage} / ${r.settingsMessage}")
+        assertEquals(r, store().lookup("gradient-finals", "16.1"))
+        assertNull(store().lookup("gradient", "1"), "the engine's own finals were not checked")
+        assertTrue(EngineVerifier(store()).mayDescribeAs16Bit(engine, "1"))
+        assertFalse(EngineVerifier(store()).mayDescribeAs16Bit(GradientEngine(out("a")), "1"))
+    }
+
+    @Test fun aSeparateFinalsProgramThatIsNotThereStoresNothing() = runBlocking {
+        for (d in listOf(Detection.NotInstalled, Detection.Broken("no program"))) {
+            assertFailsWith<IllegalStateException> { EngineVerifier(store()).verify(withMaker(FinalsMaker("gradient-finals", d)), "1", sample) }
+        }
+        assertFalse(Files.exists(storage.resolve(VerificationStore.RESULTS)))
+    }
+
+    /** Cancels while the finals, or the previews after them, are being rendered. */
+    private fun cancelledDuring(previews: Boolean) = runBlocking {
+        val reached = CompletableDeferred<Unit>()
+        val inner = GradientEngine(out("a"))
+        val engine = object : RawEngine by inner {
+            private val hang = flow<FrameResult> { reached.complete(Unit); awaitCancellation() }
+            override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat) = if (previews) inner.renderFinals(jobs, format) else hang
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int) = hang
+        }
+        val check = launch(Dispatchers.Default) { EngineVerifier(store()).verify(engine, "1", sample) }
+        reached.await()
+        check.cancelAndJoin()
+        assertNull(store().lookup("gradient", "1"))
+    }
+
+    @Test fun aCheckCancelledDuringTheFinalsIsNotStoredAsAFailure() = cancelledDuring(previews = false)
+
+    @Test fun aCheckCancelledDuringThePreviewsIsNotStored() = cancelledDuring(previews = true)
+
+    @Test fun anEngineThatBreaksIsStillStoredAsAFailure() = runBlocking {
+        val engine = object : RawEngine by GradientEngine(out("a")) {
+            override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> = throw java.io.IOException("broke")
+        }
+        assertEquals(BitDepthVerdict.FAIL, EngineVerifier(store()).verify(engine, "1", sample).bitDepth)
+        assertEquals(BitDepthVerdict.FAIL, store().lookup("gradient", "1")?.bitDepth)
     }
 }

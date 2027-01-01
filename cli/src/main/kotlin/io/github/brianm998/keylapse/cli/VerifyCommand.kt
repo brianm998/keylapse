@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.finalsRef
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.project.WorkingFolder
 import io.github.brianm998.keylapse.verify.EngineChoice
@@ -69,16 +70,17 @@ class VerifyCommand(
                 print("${probe.id} ${installed.version}: only ${EngineChoice.EIGHT_BIT_LABEL} output is possible without Photoshop, so there is no 16-bit check to run.")
                 return EXIT_OK
             }
-            print("Checking ${probe.id} ${installed.version}: 16-bit output, working settings and preview match")
+            val finals = probe.finalsRef(installed.version)
+            print("Checking ${finals.id} ${finals.version}: 16-bit output, working settings and preview match")
             val record = wiring.verifier(store).verify(probe, installed.version, sample)
             print("16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
             print("Settings check: ${record.settings}. ${record.settingsMessage}")
             print("Preview match: ${record.previewMatch}. ${record.previewMatchMessage}")
             if (record.passed) {
-                print("${probe.id} ${installed.version} passed and may be described as 16-bit on this machine.")
+                print("${finals.id} ${finals.version} passed and may be described as 16-bit on this machine.")
                 return EXIT_OK
             }
-            printError("${probe.id} ${installed.version} did not pass, so it is not called 16-bit. The result is stored.")
+            printError("${finals.id} ${finals.version} did not pass, so it is not called 16-bit. The result is stored.")
             return EXIT_FAILED
         } finally {
             try {

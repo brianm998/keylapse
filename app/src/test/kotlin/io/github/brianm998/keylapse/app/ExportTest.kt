@@ -14,7 +14,9 @@ import io.github.brianm998.keylapse.app.ui.export.WidthChoice
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
@@ -26,6 +28,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import io.github.brianm998.keylapse.verify.VerificationStore
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -118,6 +121,19 @@ class ExportTest {
         assertTrue(e.summary.value.bitDepthText.contains("8-bit final"))
         assertTrue(e.summary.value.bitDepthWarning!!.contains("8-bit"))
         assertNull(e.summary.value.photoshopNotice, "the 8-bit route does not use Photoshop")
+    }
+
+    @Test fun aSeparateFinalsProgramIsCheckedOnItsOwnAndLeavesTheProjectsEngineAlone() = runBlocking {
+        val (r, c) = opened(3)
+        val engine = r.app.sequence.value!!.project.engine
+        r.finalsMaker = FinalsMaker("other-finals", Detection.Installed("16.1", Path.of("other")))
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        val store = VerificationStore(r.wiring.verificationFolder)
+        assertTrue(store.isVerified16Bit("other-finals", "16.1"))
+        assertNull(store.lookup(engine.id, engine.version), "the engine's own finals were not checked")
+        assertEquals(engine, r.app.sequence.value!!.project.engine)
+        assertNull(r.engines.refresh().versionChange, "it is not an engine update")
     }
 
     @Test fun photoshopIsAnnouncedBeforeItStarts() = runBlocking {

@@ -11,9 +11,11 @@ import io.github.brianm998.keylapse.core.SettingsLayers
 import io.github.brianm998.keylapse.core.resolveFrame
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FinalsRef
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.finalsRef
 import io.github.brianm998.keylapse.metadata.FolderImport
 import io.github.brianm998.keylapse.metadata.ImportIssue
 import io.github.brianm998.keylapse.metadata.IssueKind
@@ -145,6 +147,8 @@ class RenderRunner(
             Detection.NotInstalled -> throw WiringException("The ${probe.id} engine is not installed. Run 'keylapse doctor'.")
             is Detection.Broken -> throw WiringException("The ${probe.id} engine does not work: ${d.reason}. Run 'keylapse doctor'.")
         }
+        // The checks and the version lock go by who makes the finals; the settings and previews go by the engine.
+        val finals = probe.finalsRef(installed.version)
         val controls = probe.controls(installed.version)
         val plan = planSettings(request, sequence.size, controls)
 
@@ -170,9 +174,9 @@ class RenderRunner(
             // The explicit 8-bit route is never called 16-bit, so the 16-bit check does not apply to it.
             out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (${EightBit.LABEL}, no Photoshop)")
         } else {
-            if (!checkEngine(wiring, store, probe, installed.version, samplesOf(baseline.map { it.source }), verifyDirectory, format)) return EXIT_FAILED
-            if (eightBitFormat) out("Engine: ${probe.id} ${installed.version}; final bit depth: 8-bit (settings checked on this machine; not 16-bit)")
-            else out("Engine: ${probe.id} ${installed.version}; final bit depth: 16-bit (checked on this machine)")
+            if (!checkEngine(wiring, store, probe, installed.version, finals, samplesOf(baseline.map { it.source }), verifyDirectory, format)) return EXIT_FAILED
+            if (eightBitFormat) out("Engine: ${finals.id} ${finals.version}; final bit depth: 8-bit (settings checked on this machine; not 16-bit)")
+            else out("Engine: ${finals.id} ${finals.version}; final bit depth: 16-bit (checked on this machine)")
         }
 
         val sourceId = RenderJournal.sha256(source.toString().toByteArray()).take(16)
@@ -233,7 +237,7 @@ class RenderRunner(
         val journalDirectory = RenderJournal.runDirectory(work.segments, source, probe.id)
         var completed = false
         val finalRender = FinalRender(
-            selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = installed.version,
+            selected.engineFor, wiring.encoder, wiring.disk, lockedVersion = finals.version,
             format = format, export = request.export, save = save,
         )
         finalRender.render(chunks, request.rate, target, journalDirectory, request.restart, photosTarget).flowOn(Dispatchers.IO).collect { event ->
@@ -374,11 +378,11 @@ class RenderRunner(
      * On first use of an engine version (or when its stored result is not a pass) runs the bit-depth and settings
      * checks and stores the result. Returns false, after explaining, when they do not pass.
      */
-    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, samples: List<Path>, directory: Path, format: PhotoFormat): Boolean {
+    private suspend fun checkEngine(wiring: Wiring, store: VerificationStore, engine: RawEngine, version: String, finals: FinalsRef, samples: List<Path>, directory: Path, format: PhotoFormat): Boolean {
         val verifier: EngineVerifier = wiring.verifier(store)
-        var found = store.lookup(engine.id, version)
+        var found = store.lookup(finals.id, finals.version)
         if (found == null || !found.allows(format)) {
-            out("Checking ${engine.id} $version for the first time: ${if (format.bitsPerSample == 16) "16-bit output and " else ""}working settings (four test renders)")
+            out("Checking ${finals.id} ${finals.version} for the first time: ${if (format.bitsPerSample == 16) "16-bit output and " else ""}working settings (four test renders)")
             try {
                 // A frame that is blown out or black cannot show 16 bits or a setting at work, and says nothing
                 // about the engine. Try the next sample then; a real failure stops at once.
@@ -393,7 +397,7 @@ class RenderRunner(
         }
         val record = found!!
         if (record.allows(format)) return true
-        err("Error: ${engine.id} $version did not pass its checks on this machine, so no render was started.")
+        err("Error: ${finals.id} ${finals.version} did not pass its checks on this machine, so no render was started.")
         if (format.bitsPerSample == 16) err("  16-bit check: ${record.bitDepth}. ${record.bitDepthMessage}")
         err("  Settings check: ${record.settings}. ${record.settingsMessage}")
         err("The result is stored; the checks run again at the next render until they pass.")

@@ -21,7 +21,7 @@ class FinalRender(
     private val engineFor: (Path) -> RawEngine,
     private val encoder: RenderEncoder,
     private val disk: DiskSpace = DiskSpace.SYSTEM,
-    /** The engine version the render started with. When set, it is checked before every chunk. */
+    /** The version of the program that makes the finals ([finalsRef]) when the render started. When set, it is checked before every chunk. */
     private val lockedVersion: String? = null,
     /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
     private val format: PhotoFormat = PhotoFormat.TIFF16,
@@ -302,7 +302,8 @@ class FinalRender(
     }
 
     private suspend fun fingerprint(engine: RawEngine, plan: ChunkPlan, rate: FrameRate, target: Path?, photoTarget: Path?): RenderFingerprint {
-        val version = lockedVersion ?: when (val d = engine.detect()) {
+        val maker = engine.finalsMaker()
+        val version = lockedVersion ?: when (val d = maker.detection) {
             is Detection.Installed -> d.version
             Detection.NotInstalled -> "not installed"
             is Detection.Broken -> "not working"
@@ -331,7 +332,7 @@ class FinalRender(
             (if (save.video) " output=$target" else "") +
             (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "")
         fun h(text: CharSequence) = RenderJournal.sha256(text.toString().toByteArray(Charsets.UTF_8))
-        return RenderFingerprint(engine.id, version, h(settings), h(sources), h(exportText))
+        return RenderFingerprint(maker.id, version, h(settings), h(sources), h(exportText))
     }
 
     /**
@@ -391,13 +392,14 @@ class FinalRender(
 
     /** Stops the render when the installed engine is no longer the version it started with. */
     private suspend fun checkVersion(engine: RawEngine, locked: String) {
-        val now = when (val d = engine.detect()) {
+        val maker = engine.finalsMaker()
+        val now = when (val d = maker.detection) {
             is Detection.Installed -> d.version
             Detection.NotInstalled -> "not installed"
             is Detection.Broken -> "not working (${d.reason})"
         }
         check(now == locked) {
-            "The ${engine.id} engine changed from version $locked to $now during the render. " +
+            "The ${maker.id} engine changed from version $locked to $now during the render. " +
                 "Frames from two versions are never mixed, so the render was stopped. Render again from the start."
         }
     }
