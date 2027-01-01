@@ -778,18 +778,26 @@ class RightPanelTest {
     @Test fun temperatureLabelFitsOnOneLine() {
         var width = 0f
         var lines = 0
+        var column = 0f
+        var threshold = 0f
         val scene = ImageComposeScene(300, 100, Density(1f)) {
             KeylapseTheme {
                 val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                val r = measurer.measure("Temperature", androidx.compose.ui.text.TextStyle(fontSize = 12.sp))
+                val style = androidx.compose.material3.LocalTextStyle.current
+                    .merge(androidx.compose.ui.text.TextStyle(fontSize = 12.sp))
+                val r = measurer.measure(LONGEST_LABEL, style, maxLines = 2)
                 width = r.size.width.toFloat()
                 lines = r.lineCount
+                val w = labelColumnWidth()
+                column = w.value
+                threshold = inlineMinWidth(w).value
             }
         }
         try { repeat(2) { scene.render().close() } } finally { scene.close() }
         assertEquals(1, lines)
-        assertTrue(width > 0 && width <= LABEL_WIDTH.value - 4, "Temperature is $width dp wide, label column ${LABEL_WIDTH.value} dp")
-        assertTrue(INLINE_MIN_WIDTH.value - LABEL_WIDTH.value - 6 - 6 - 6 - 52 >= 62, "slider stays usable")
+        assertTrue(width > 0 && width <= column - 4, "Temperature is $width dp wide, label column $column dp")
+        assertTrue(column >= 76, "the column is never narrower than the floor")
+        assertTrue(threshold - column - 6 - 6 - 6 - 52 >= 62, "slider stays usable")
     }
 
     @Test fun rendersGroupsOffscreen() {
