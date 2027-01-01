@@ -34,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -407,5 +408,87 @@ class SessionTest {
         }
         kotlinx.coroutines.delay(500)
         r.assertFollows()
+    }
+
+    private fun TestRig.closeAndRead(): String? {
+        val file = app.sequence.value!!.file
+        app.closeSequence()
+        session.flushStatus()
+        return session.status.value[io.github.brianm998.keylapse.app.state.SequenceStatusStore.key(file)]?.line()
+    }
+
+    private fun TestRig.record(complete: Boolean = true, edited: Boolean = false) {
+        val p = app.sequence.value!!.project
+        val id = p.engine.id
+        val fp = io.github.brianm998.keylapse.project.RenderFingerprint.of(p, id) + if (edited) "x" else ""
+        session.updateLive(app.sequence.value!!.file, null, io.github.brianm998.keylapse.project.RenderEntry(id, fp, 1, p.frames.size, p.frames.size, complete))
+    }
+
+    @Test fun theRecentListShowsTheLastKnownStatusAlsoAfterARestart() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        r.brighten(1.5)
+        r.session.updateLive(r.app.sequence.value!!.file, io.github.brianm998.keylapse.app.thumbs.EngineProgress(1, 1, 0), null)
+        val line = r.closeAndRead()
+        assertEquals("2 frames · 1 keyframe · Previews 1 of 2 · Not deflickered · Not exported", line)
+        val restarted = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+        assertEquals(line, restarted.status.value.values.single().line())
+    }
+
+    @Test fun editingAfterAnExportSaysSo() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        r.record()
+        assertTrue(assertNotNull(r.session.status.value.values.single().line()).endsWith("Exported"))
+        r.brighten(1.0)
+        assertTrue(assertNotNull(r.closeAndRead()).endsWith("Edited since the last export"))
+    }
+
+    @Test fun aDamagedOrUnknownStatusFileIsNoStatusAndProjectsStillOpen() = runBlocking {
+        val r = rig { photos("a.ARW") }
+        val status = r.root.resolve("sequence-status.json")
+        for (text in listOf("{ not json", """{"version":99,"entries":{"x":{"frames":1,"keyframes":0}}}""")) {
+            Files.writeString(status, text)
+            val s = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+            assertTrue(s.status.value.isEmpty())
+            s.importFolder(r.source).join()
+            assertEquals(ImportState.Finished(1), s.importState.value)
+            r.app.closeSequence()
+        }
+        Files.delete(status)
+        assertTrue(io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines).status.value.isEmpty())
+    }
+
+    @Test fun anEntryWithoutASummaryShowsOnlyItsNameAndNothingIsWrittenToTheSource() = runBlocking {
+        val r = rig { photos("a.ARW") }
+        val before = r.sourceSnapshot()
+        r.session.importFolder(r.source).join()
+        val file = r.app.sequence.value!!.file
+        r.session.flushStatus()
+        r.app.closeSequence()
+        Files.delete(r.root.resolve("sequence-status.json"))
+        val fresh = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+        assertEquals(listOf(file), fresh.recent.value.map { it.file })
+        assertTrue(fresh.status.value.isEmpty())
+        assertEquals(before, r.sourceSnapshot())
+        assertTrue(Files.list(file.parent).use { s -> s.toList().map { it.fileName.toString() } }.none { it.contains("status") })
+    }
+
+    @Test fun theStartScreenShowsTheStatusLineOffscreen() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW") }
+        r.session.importFolder(r.source).join()
+        r.brighten(1.0)
+        r.closeAndRead()
+        Files.move(r.root.resolve("sequence-status.json"), r.root.resolve("kept.json"))
+        val bare = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+        Files.move(r.root.resolve("kept.json"), r.root.resolve("sequence-status.json"))
+        val plain = OffscreenRenderer.render("start-screen-status-none", 700, 400) {
+            io.github.brianm998.keylapse.app.ui.start.StartScreen(bare, io.github.brianm998.keylapse.app.ui.start.FolderChooser { null }, emptyList())
+        }
+        val shown = OffscreenRenderer.render("start-screen-status", 700, 400) {
+            io.github.brianm998.keylapse.app.ui.start.StartScreen(r.session, io.github.brianm998.keylapse.app.ui.start.FolderChooser { null }, emptyList())
+        }
+        assertTrue(Files.size(shown.file) > 0 && Files.size(plain.file) > 0)
+        assertNotEquals(Files.size(plain.file), Files.size(shown.file))
     }
 }
