@@ -79,9 +79,10 @@ internal fun FrameGrid(
                             if (captions && project != null) {
                                 val wb = remember(project, controls, frame) { whiteBalanceAt(project, controls, frame) }
                                 browser.Tile(frame, tile.tileClicks(browser, frame), edge,
-                                    lines = listOf({ TemperatureCaption(wb) }, { TintCaption(wb, " ") }), stackBelow = STACK_BELOW)
+                                    lines = listOf({ TemperatureCaption(wb) }, { TintCaption(wb, " ") }), stackBelow = STACK_BELOW,
+                                    keyframeLabel = true)
                             } else {
-                                browser.Tile(frame, tile.fillMaxSize().tileClicks(browser, frame), edge)
+                                browser.Tile(frame, tile.fillMaxSize().tileClicks(browser, frame), edge, keyframeLabel = captions)
                             }
                         }
                     }

@@ -39,6 +39,8 @@ import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.left.LeftPanel
 import io.github.brianm998.keylapse.app.ui.left.StepsFeed
+import io.github.brianm998.keylapse.app.ui.left.reveal
+import io.github.brianm998.keylapse.app.state.StepKind
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
 import io.github.brianm998.keylapse.app.ui.start.FolderChooser
@@ -51,6 +53,7 @@ import io.github.brianm998.keylapse.app.ui.frame.Viewer
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import java.awt.Cursor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -140,6 +143,16 @@ fun Workspace(
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute(); exports.loadRecords() }
         }
+        // The Recent list shows the last known state of each sequence; the session keeps it and writes it sparingly.
+        if (shell != null && sequence != null) {
+            val id = sequence.project.engine.id
+            val progress = previews?.progress
+            val records = shell.exports?.records
+            LaunchedEffect(shell, sequence.file, id, progress, records) {
+                combine(progress ?: MutableStateFlow(emptyMap()), records ?: MutableStateFlow(emptyMap())) { p, r -> p[id] to r[id] }
+                    .collect { (p, r) -> shell.session.updateLive(sequence.file, p, r) }
+            }
+        }
         val steps = if (shell == null) null else remember(shell, previews) {
             StepsFeed(
                 previews?.progress ?: MutableStateFlow(emptyMap()), previews?.held ?: MutableStateFlow(false),
@@ -202,7 +215,7 @@ fun Workspace(
                     if (browser != null) browser.Tile(frame, modifier) else Box(modifier.background(KeylapseColors.Graph))
                 }
             }
-            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit, showDeflicker = { update(layout.reveal(StepKind.Deflicker)) }) }
             shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
             shell?.testData?.let { TestDataOverlay(it, shell.quit) }

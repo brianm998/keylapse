@@ -19,6 +19,7 @@ import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.ToolProblem
 import io.github.brianm998.keylapse.app.state.ImportState
+import io.github.brianm998.keylapse.app.state.SequenceStatusStore
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.left.ActionButton
@@ -55,6 +56,7 @@ fun Modifier.folderDrop(session: Session, onCard: ((Path) -> Unit)? = null): Mod
 fun StartScreen(session: Session, chooser: FolderChooser, toolProblems: List<ToolProblem>, onImportFromCard: (() -> Unit)? = null) {
     val state by session.importState.collectAsState()
     val recent by session.recent.collectAsState()
+    val status by session.status.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Note("Open a folder of raw photos", bright = true)
@@ -77,7 +79,10 @@ fun StartScreen(session: Session, chooser: FolderChooser, toolProblems: List<Too
                 Note("Recent", bright = true, modifier = Modifier.padding(top = 12.dp))
                 for (entry in recent) {
                     Box(Modifier.fillMaxWidth().clickable { session.openProject(entry.file) }.padding(vertical = 3.dp)) {
-                        Label(entry.label, dim = false)
+                        Column {
+                            Label(entry.label, dim = false)
+                            status[SequenceStatusStore.key(entry.file)]?.let { Label(it.line(), dim = true) }
+                        }
                     }
                 }
             }

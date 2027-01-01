@@ -3,10 +3,10 @@ package io.github.brianm998.keylapse.app.state
 import io.github.brianm998.keylapse.app.playback.PreviewJobs
 import io.github.brianm998.keylapse.app.ui.export.ExportPreset
 import io.github.brianm998.keylapse.app.ui.export.WidthChoice
-import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.export.lengthText
 import io.github.brianm998.keylapse.app.ui.export.rateText
 import io.github.brianm998.keylapse.app.ui.export.sizeText
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.project.Project
@@ -106,6 +106,12 @@ data class EngineSummary(
 /** One line of the engine list in the dialog: shown when two or more engines are set up. */
 data class EngineTick(val id: String, val name: String, val ticked: Boolean)
 
+/**
+ * A warning that an engine's deflicker is not up to date for the export. It never stops the start. [canRun] is true
+ * only for the active engine, the one the deflicker controller works on, and when no run is going on.
+ */
+data class DeflickerWarning(val engineId: String, val engineName: String, val text: String, val canRun: Boolean)
+
 /** What the choices come to, worked out from the open sequence and the engine. [problems] stop the start. */
 data class ExportSummary(
     val frames: Int = 0,
@@ -134,6 +140,8 @@ data class ExportSummary(
     val engines: List<EngineSummary> = emptyList(),
     /** The set-up engines to tick from; empty unless two or more are set up. */
     val engineChoices: List<EngineTick> = emptyList(),
+    /** Ticked engines whose deflicker is out of date or still running. Separate from [problems]: they do not stop the start. */
+    val deflickerWarnings: List<DeflickerWarning> = emptyList(),
 ) {
     val multiple: Boolean get() = engines.size > 1
     val canStart: Boolean get() = problems.isEmpty()
@@ -164,7 +172,25 @@ sealed interface ExportRun {
 
         /** The stage being worked on: the first one not yet finished. Null before the stages are known or when all are finished. */
         val stage: StageCount? get() = stages.firstOrNull { !it.finished }
+
+        /**
+         * Where [count] stands: done, working, or not started. Developing, encoding and saving alternate in chunks, so
+         * once they have counts they work together until each reaches its total; joining and compressing wait their turn.
+         */
+        fun stateOf(count: StageCount): StageState = when {
+            count.finished -> StageState.DONE
+            count.stage == stage?.stage -> StageState.WORKING
+            count.stage in ALTERNATING && count.total != null -> StageState.WORKING
+            else -> StageState.WAITING
+        }
+
+        /** How far the stage being worked on is; null when it has no count (joining, compressing) or nothing is known yet. */
+        val stageFraction: Float?
+            get() = stage?.let { s -> s.total?.takeIf { it > 0 }?.let { (s.done.toFloat() / it).coerceIn(0f, 1f) } }
     }
+
+    /** What a stage row says. */
+    enum class StageState { WAITING, WORKING, DONE }
 
     /** [file] is the video and [photos] the photo folder; each is null when it was not saved. */
     data class Finished(val file: Path?, val frames: Int, val photos: Path? = null) : ExportRun
@@ -187,6 +213,53 @@ sealed interface ExportRun {
     data class Results(val results: List<EngineResult>, val expected: Int) : ExportRun {
         val allFinished: Boolean get() = results.size == expected && results.all { it.state == EngineResult.State.FINISHED }
         val canContinue: Boolean get() = results.any { it.canContinue }
+    }
+}
+
+/** The stages whose work alternates in groups of chunks. */
+private val ALTERNATING = setOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS)
+
+/** The stage as a row of the progress list. */
+val RenderStage.title: String
+    get() = when (this) {
+        RenderStage.DEVELOP -> "Develop photos"
+        RenderStage.ENCODE -> "Encode video"
+        RenderStage.SAVE_PHOTOS -> "Save photos"
+        RenderStage.JOIN -> "Join and check video"
+        RenderStage.COMPRESS -> "Compress for sharing"
+    }
+
+/** What is being done in this stage, for the heading and the strip. */
+val RenderStage.action: String
+    get() = when (this) {
+        RenderStage.DEVELOP -> "developing photos"
+        RenderStage.ENCODE -> "encoding video"
+        RenderStage.SAVE_PHOTOS -> "saving photos"
+        RenderStage.JOIN -> "joining and checking video"
+        RenderStage.COMPRESS -> "compressing for sharing"
+    }
+
+/**
+ * Works out the time left for one stage from that stage's own rate in this run. The first count seen for a stage is
+ * its starting point, so frames an earlier run finished (which arrive in that first count) are not in the rate.
+ * Nothing is said until at least one frame of the stage was done in this run, and never for a stage without a count.
+ */
+internal class StageTimer(private val nanoTime: () -> Long) {
+    private class Start(val at: Long, val done: Int)
+
+    private val starts = HashMap<RenderStage, Start>()
+
+    /** Notes a count of [stage]; the first one is the starting point. */
+    fun seen(stage: RenderStage, done: Int) {
+        starts.getOrPut(stage) { Start(nanoTime(), done) }
+    }
+
+    fun secondsLeft(stage: RenderStage, done: Int, total: Int?): Long? {
+        val start = starts[stage] ?: return null
+        val fresh = done - start.done
+        if (total == null || fresh <= 0 || done >= total) return null
+        val elapsed = (nanoTime() - start.at) / 1e9
+        return if (elapsed <= 0.0) null else (elapsed / fresh * (total - done)).toLong()
     }
 }
 
@@ -323,6 +396,35 @@ class ExportController(
         }
         scope.launch { engines.status.collect { recompute() } }
         scope.launch { engines.all.collect { recompute() } }
+        // The deflicker warning follows edits, undo and the deflicker run while the dialog is open.
+        scope.launch { app.sequence.collect { if (_dialog.value && !isRunning) recompute() } }
+        scope.launch { app.deflicker.controls.collect { if (_dialog.value && !isRunning) recompute() } }
+    }
+
+    /** Closes the dialog and starts a deflicker run of the active engine with its current options. The choices stay for the next time. */
+    fun runDeflicker(): Job? {
+        close()
+        return app.deflicker.start(session::deflickerEngine)
+    }
+
+    private fun deflickerWarnings(project: Project, ids: List<String>, multi: Boolean): List<DeflickerWarning> {
+        val running = app.deflicker.controls.value.progress != null
+        return ids.mapNotNull { id ->
+            val active = id == project.engine.id
+            val stale = (if (active) project.analysis else project.withEngine(project.engineRef(id)).analysis)?.state == DeflickerState.STALE
+            val name = engineName(id)
+            val prefix = if (multi) "$name: " else ""
+            when {
+                active && running -> DeflickerWarning(id, name, prefix + "Deflicker is running now. Its result will not be in this export.", canRun = false)
+                stale -> DeflickerWarning(
+                    id, name,
+                    prefix + "Deflicker is out of date: it was measured before your last edits. The export uses the old correction." +
+                        if (active) "" else " To run it again, switch to $name first.",
+                    canRun = active,
+                )
+                else -> null
+            }
+        }
     }
 
     /** Reads the render record of the open sequence off the calling thread. Call it when a sequence opens; it runs itself after each export. */
@@ -464,7 +566,7 @@ class ExportController(
         }
         val setUp = project.setUpEngines.map { it.id }
         val choices = if (setUp.size < 2) emptyList() else setUp.map { EngineTick(it, engineName(it), it in ids) }
-        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices)
+        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices, deflickerWarnings = deflickerWarnings(project, ids, ids.size > 1))
     }
 
     /** Ticks or unticks [id] in the engine list of the dialog. */
@@ -1005,15 +1107,14 @@ class ExportController(
 
         val failedFrames = ArrayList<MissingFrame>()
         var done = 0
-        var carried = 0
         var continued = false
         var shown: String? = null
         var stages = emptyList<StageCount>()
         var result: EngineResult? = null
-        val started = nanoTime()
+        val timer = StageTimer(nanoTime)
         fun publish() {
-            val fresh = done - carried
-            val left = if (fresh <= 0 || done >= jobs.size) null else ((nanoTime() - started) / 1e9 / fresh * (jobs.size - done)).toLong()
+            // The time left is for the stage being worked on only, from its own rate in this run.
+            val left = stages.firstOrNull { !it.finished }?.let { timer.secondsLeft(it.stage, it.done, it.total) }
             _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count, stages)
         }
         publish()
@@ -1022,10 +1123,11 @@ class ExportController(
                 is RenderEvent.Started -> { shown = null; publish() }
                 is RenderEvent.StagesPlanned -> { stages = event.stages.map { StageCount(it, 0, null) }; publish() }
                 is RenderEvent.StageProgress -> {
+                    timer.seen(event.stage, event.done)
                     stages = stages.map { if (it.stage == event.stage) StageCount(event.stage, event.done, event.total) else it }
                     publish()
                 }
-                is RenderEvent.Resumed -> { continued = true; carried = event.frames; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }
+                is RenderEvent.Resumed -> { continued = true; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }
                 is RenderEvent.Restarting -> { shown = event.reason; note(event.reason); publish() }
                 is RenderEvent.Retrying -> { shown = "Trying ${event.source.fileName} again: ${event.reason}"; note("Retry ${event.source.fileName}: ${event.reason}"); publish() }
                 is RenderEvent.Skipped -> {
@@ -1301,11 +1403,25 @@ class ExportController(
         private const val LOG_LINES = 200
         private const val QUIT_WAIT_MILLIS = 5_000L
 
-        /** A line for the progress view: "Frame 40 of 120, about 3 min 5 s left". */
+        private fun engineLead(run: ExportRun.Running): String =
+            if (run.engineCount > 1 && run.engine != null) "${engineName(run.engine)}, engine ${run.engineNumber} of ${run.engineCount}: " else ""
+
+        /** What is being done now, for the dialog's heading: "developing photos", "compressing for sharing". */
+        fun headline(run: ExportRun.Running): String {
+            val what = when {
+                run.stages.isEmpty() -> "getting ready"
+                else -> run.stage?.stage?.action ?: "finishing"
+            }
+            return engineLead(run) + what
+        }
+
+        /** A line for the strip: the stage and its count, "developing photos, 640 of 1569"; without a count, the stage alone. */
         fun progressLine(run: ExportRun.Running): String {
-            val left = run.secondsLeft?.let { ", about ${durationText(it)} left" } ?: ""
-            val which = if (run.engineCount > 1 && run.engine != null) "${engineName(run.engine)}, engine ${run.engineNumber} of ${run.engineCount}: " else ""
-            return "$which${run.done} of ${run.total} frames$left"
+            val stage = run.stage
+            if (run.stages.isEmpty()) return "${engineLead(run)}${run.done} of ${run.total} frames"
+            if (stage == null) return "${engineLead(run)}finishing"
+            val count = stage.total?.let { ", ${stage.done} of $it" } ?: ""
+            return "${engineLead(run)}${stage.stage.action}$count"
         }
     }
 }
