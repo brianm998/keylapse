@@ -1,6 +1,8 @@
 package io.github.brianm998.keylapse.app.ui
 
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
@@ -339,6 +341,56 @@ class RightPanelTest {
         val opaque = (0 until 32).sumOf { x -> (0 until 32).count { y -> (image.getRGB(x, y) ushr 24) > 0 } }
         assertTrue(opaque in 100..900, "cursor drawing: $opaque opaque pixels")
         assertNotNull(valueCursor)
+    }
+
+    @Test fun boostLocksOnlyTheNamedControlsWhileShown() {
+        val values = mapOf("glow" to SettingValue.Numeric(10.0))
+        assertEquals(10.0, io.github.brianm998.keylapse.app.ui.shell.boostLock(values, true, glow))
+        assertNull(io.github.brianm998.keylapse.app.ui.shell.boostLock(values, true, haze))
+        assertNull(io.github.brianm998.keylapse.app.ui.shell.boostLock(values, false, glow), "Boost off or paused: free")
+        assertNull(io.github.brianm998.keylapse.app.ui.shell.boostLock(null, true, glow), "engine without Boost")
+        assertEquals("Set to maximum by Boost", BOOST_TEXT)
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun lockedSliderIgnoresDragsAndBoostMidDragEndsTheGestureOnce() {
+        val app = rig()
+        var lock by androidx.compose.runtime.mutableStateOf<Double?>(10.0)
+        val calls = mutableListOf<String>()
+        val scene = ImageComposeScene(320, 80, Density(1f)) {
+            KeylapseTheme {
+                val model = ControlsModel(app.sequence.collectAsState().value!!.project, specs, 1)
+                ControlSlider(model.state(glow), model, SliderActions(
+                    { calls += "set" }, { calls += "begin" }, { calls += "end" }, { calls += "reset" }, { calls += "toggle" }, {}, {},
+                ), lockedAt = lock)
+            }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            scene.sendPointerEvent(PointerEventType.Press, Offset(100f, 18f))
+            scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 18f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(150f, 18f))
+            repeat(2) { scene.render().close() }
+            assertEquals(emptyList(), calls, "a locked slider changes nothing")
+            // Free, start a drag, then lock in the middle of it.
+            lock = null
+            repeat(3) { scene.render().close() }
+            scene.sendPointerEvent(PointerEventType.Press, Offset(100f, 18f))
+            scene.sendPointerEvent(PointerEventType.Move, Offset(130f, 18f))
+            repeat(2) { scene.render().close() }
+            assertEquals("begin", calls.first())
+            lock = 10.0
+            repeat(3) { scene.render().close() }
+            val before = calls.count { it == "set" }
+            scene.sendPointerEvent(PointerEventType.Move, Offset(200f, 18f))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(200f, 18f))
+            repeat(2) { scene.render().close() }
+            assertEquals(1, calls.count { it == "end" })
+            assertEquals(before, calls.count { it == "set" }, "the rest of the drag is ignored")
+            assertEquals("end", calls.last())
+        } finally {
+            scene.close()
+        }
     }
 
     @Test fun interfaceCodeNamesNoControl() {

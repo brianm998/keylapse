@@ -81,18 +81,35 @@ internal val INLINE_MIN_WIDTH = 208.dp
 /** Wide enough for the longest common one-word label at 12 sp. */
 internal val LABEL_WIDTH = 76.dp
 
+/** Said on the rows whose sliders Boost holds at the maximum. */
+internal const val BOOST_TEXT = "Set to maximum by Boost"
+
+/** The state as shown while Boost holds the control at [lockedAt]: that value, no clamp marker. */
+private fun SliderState.shown(lockedAt: Double?): SliderState =
+    if (lockedAt == null) this else copy(value = lockedAt, clamp = null)
+
 @Composable
-internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: SliderActions, hover: HoveredValue? = null) {
+internal fun ControlSlider(
+    actual: SliderState, model: ControlsModel, actions: SliderActions, hover: HoveredValue? = null,
+    /** The value this control is forced to show (and cannot be edited at) while Boost is shown; null when it is free. */
+    lockedAt: Double? = null,
+) {
+    val state = actual.shown(lockedAt)
     val spec = state.spec
+    val locked = lockedAt != null
     var dragging by remember { mutableStateOf(false) }
+    // Boost switched on mid-drag: end the gesture once and ignore the rest of the drag.
+    LaunchedEffect(locked) { if (locked && dragging) { dragging = false; actions.end() } }
     @Composable
     fun slider(modifier: Modifier) = KeylapseSlider(
         value = ControlsModel.positionOf(spec, state.value).toFloat(),
+        enabled = !locked,
         onValueChange = {
+            if (locked) return@KeylapseSlider
             if (!dragging) { dragging = true; actions.begin() }
             actions.set(model.snap(spec, ControlsModel.valueAt(spec, it.toDouble())))
         },
-        onValueChangeFinished = { dragging = false; actions.end() },
+        onValueChangeFinished = { if (dragging) { dragging = false; actions.end() } },
         valueRange = 0f..1f,
         modifier = modifier.semantics { contentDescription = "${spec.label} slider"; stateDescription = format(state.value) },
         trackBrush = trackBrush(spec.trackColour, ControlsModel.positionOf(spec, spec.default).toFloat()),
@@ -114,13 +131,13 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
                     Spacer(Modifier.width(6.dp))
                     slider(Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
-                    NumberField(state, actions, hover)
+                    NumberField(state, actions, hover, !locked)
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     labelText(Modifier.weight(1f), TextAlign.Start)
                     Spacer(Modifier.width(4.dp))
-                    NumberField(state, actions, hover)
+                    NumberField(state, actions, hover, !locked)
                 }
                 slider(Modifier.fillMaxWidth())
             }
@@ -134,6 +151,7 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
                 SmallButton(
                     if (state.isKeyframe) "Delete ${spec.label} keyframe at this frame" else "Add ${spec.label} keyframe at this frame",
                     if (state.isKeyframe) "◆" else "◇",
+                    enabled = !locked,
                     click = actions.toggleKeyframe,
                 )
                 Spacer(Modifier.width(4.dp))
@@ -142,12 +160,12 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
                 }
                 if (inline) {
                     Spacer(Modifier.width(6.dp))
-                    Box(Modifier.weight(1f)) { Label(state.keyframeText) }
+                    Box(Modifier.weight(1f)) { Label(if (locked) BOOST_TEXT else state.keyframeText) }
                 } else Spacer(Modifier.weight(1f))
                 Spacer(Modifier.width(4.dp))
-                SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault, click = actions.reset)
+                SmallButton("Reset ${spec.label}", "↺", enabled = !state.isDefault && !locked, click = actions.reset)
             }
-            if (!inline) Label(state.keyframeText)
+            if (!inline) Label(if (locked) BOOST_TEXT else state.keyframeText)
             state.clampText?.let {
                 Text("⚠ $it", color = KeylapseColors.Text, fontSize = 13.sp)
             }
@@ -156,7 +174,7 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
 }
 
 @Composable
-private fun NumberField(state: SliderState, actions: SliderActions, hover: HoveredValue?) {
+private fun NumberField(state: SliderState, actions: SliderActions, hover: HoveredValue?, editable: Boolean = true) {
     var text by remember(state.value) { mutableStateOf(format(state.value)) }
     val source = remember { MutableInteractionSource() }
     val over by source.collectIsHoveredAsState()
@@ -176,6 +194,8 @@ private fun NumberField(state: SliderState, actions: SliderActions, hover: Hover
             it.trim().toDoubleOrNull()?.takeIf(Double::isFinite)?.let(actions.type)
         },
         singleLine = true,
+        readOnly = !editable,
+        enabled = editable,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),
         cursorBrush = SolidColor(Color.White),
         modifier = Modifier.width(52.dp)

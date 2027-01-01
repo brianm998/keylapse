@@ -15,6 +15,8 @@ import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.deflickerEngine
 import io.github.brianm998.keylapse.app.ui.right.DeflickerPanel
 import io.github.brianm998.keylapse.engine.ControlSpec
+import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.app.state.boostShown
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 /** What the right panel shows of the open sequence. Without it the panel is the empty shell. */
@@ -27,7 +29,13 @@ internal class RightPanelContext(
     val viewer: Viewer? = null,
     /** Which value the pointer is over, for the Up and Down keys. */
     val hover: HoveredValue? = null,
+    /** What Boost forces, by engine key; null when the engine has no Boost. */
+    val boostValues: Map<String, SettingValue>? = null,
 )
+
+/** The value Boost holds [spec] at while Boost is shown, or null when the control is free. */
+internal fun boostLock(values: Map<String, SettingValue>?, shown: Boolean, spec: ControlSpec): Double? =
+    if (!shown) null else (values?.get(spec.key) as? SettingValue.Numeric)?.value
 
 @Composable
 internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) -> Unit, context: RightPanelContext? = null) {
@@ -36,6 +44,8 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
         if (context != null) {
             val sequence by context.session.app.sequence.collectAsState()
             val frame by context.session.app.currentFrame.collectAsState()
+            val boost by context.session.app.boost.collectAsState()
+            val playback by context.session.app.playback.collectAsState()
             val selection by context.session.app.selection.collectAsState()
             val seq = sequence
             if (seq != null) {
@@ -54,14 +64,18 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
                 LaunchedEffect(nudge, frame, seq.project.engine) { nudge.end() }
                 DisposableEffect(nudge) { onDispose { nudge.end() } }
                 context.hover?.let { hover ->
-                    DisposableEffect(hover, nudge) {
-                        hover.adjust = { spec, steps -> nudge.press(spec, steps) }
+                    DisposableEffect(hover, nudge, context.boostValues) {
+                        hover.adjust = adjust@{ spec, steps ->
+                            if (boostLock(context.boostValues, boostShown(app.boost.value, app.playback.value), spec) != null) return@adjust
+                            nudge.press(spec, steps)
+                        }
                         hover.released = nudge::release
                         hover.left = { if (!hover.typing) nudge.end() }
                         onDispose { hover.adjust = null; hover.released = null; hover.left = null; nudge.end() }
                     }
                 }
-                ControlsPanel(model, context.hover) { spec ->
+                val shown = boostShown(boost, playback)
+                ControlsPanel(model, context.hover, { boostLock(context.boostValues, shown, it) }) { spec ->
                     SliderActions(
                         set = {
                             app.execute(model.setValue(spec, it))
