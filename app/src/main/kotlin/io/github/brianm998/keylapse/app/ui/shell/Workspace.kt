@@ -3,7 +3,9 @@ package io.github.brianm998.keylapse.app.ui.shell
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import io.github.brianm998.keylapse.app.ui.curves.CurvesStrip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import io.github.brianm998.keylapse.app.ui.right.HoveredValue
@@ -39,6 +41,8 @@ import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.left.LeftPanel
 import io.github.brianm998.keylapse.app.ui.left.StepsFeed
+import io.github.brianm998.keylapse.app.ui.left.reveal
+import io.github.brianm998.keylapse.app.state.StepKind
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
 import io.github.brianm998.keylapse.app.ui.start.FolderChooser
@@ -136,7 +140,7 @@ fun Workspace(
         val detached = app?.frameDetached?.collectAsState()?.value == true
         val name = sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() }
         // One viewer for both windows: no second viewer and no second preview queues.
-        if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer) }
+        if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer, browser) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute(); exports.loadRecords() }
@@ -213,7 +217,7 @@ fun Workspace(
                     if (browser != null) browser.Tile(frame, modifier) else Box(modifier.background(KeylapseColors.Graph))
                 }
             }
-            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit, showDeflicker = { update(layout.reveal(StepKind.Deflicker)) }) }
             shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
             shell?.testData?.let { TestDataOverlay(it, shell.quit) }
@@ -223,9 +227,16 @@ fun Workspace(
 
 /** The frame window's content: only the photo and its zoom controls. Testable without a `Window`. */
 @Composable
-internal fun FrameWindowContent(viewer: Viewer) {
+internal fun FrameWindowContent(viewer: Viewer, browser: FrameBrowser? = null, focus: FocusRequester = remember { FocusRequester() }) {
+    // Its own focus requester: browser.focus belongs to the main window. Up and Down follow the single-photo rule (columns = 0).
+    val keys = if (browser == null) Modifier
+    else Modifier.focusRequester(focus).onKeyEvent { browser.navigate(it, 0) }.focusable()
+    LaunchedEffect(browser) {
+        // A request before the node is placed can succeed without taking the focus, so ask again on the next frames.
+        if (browser != null) repeat(3) { withFrameNanos { }; runCatching { focus.requestFocus() } }
+    }
     KeylapseTheme {
-        Box(Modifier.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
+        Box(keys.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
     }
 }
 

@@ -38,6 +38,8 @@ fun ExportOverlay(
     chooseFolder: (startFolder: String) -> Path? = { null },
     copy: (String) -> Unit = {},
     quit: () -> Unit = {},
+    /** Shows the right panel with the Deflicker group expanded; called when Run deflicker is clicked. */
+    showDeflicker: () -> Unit = {},
 ) {
     val open by controller.dialogOpen.collectAsState()
     val ask by controller.quitAsk.collectAsState()
@@ -64,7 +66,7 @@ fun ExportOverlay(
                     }
                 }
                 run !is ExportRun.Idle -> ExportProgressView(controller, copy)
-                else -> ExportChoices(controller, chooseFolder)
+                else -> ExportChoices(controller, chooseFolder, showDeflicker)
             }
         }
     }
@@ -81,7 +83,7 @@ private fun QuitQuestion(controller: ExportController, quit: () -> Unit) {
 }
 
 @Composable
-private fun ExportChoices(controller: ExportController, chooseFolder: (startFolder: String) -> Path?) {
+private fun ExportChoices(controller: ExportController, chooseFolder: (startFolder: String) -> Path?, showDeflicker: () -> Unit) {
     val form by controller.form.collectAsState()
     val summary by controller.summary.collectAsState()
     var technical by remember { mutableStateOf(false) }
@@ -217,6 +219,10 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
         }
     }
     summary.problems.forEach { Note("Cannot start: $it", bright = true) }
+    summary.deflickerWarnings.forEach { warning ->
+        Note(warning.text, bright = true)
+        if (warning.canRun) ActionButton("Run deflicker") { showDeflicker(); controller.runDeflicker() }
+    }
 
     if (video) Box(Modifier.clickable { technical = !technical }.padding(vertical = 2.dp)) { Label((if (technical) "▾  " else "▸  ") + "Technical details") }
     if (video && technical) Note(summary.technical + (summary.size?.let { ", ${it.width}×${it.height}" } ?: ""))
