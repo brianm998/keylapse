@@ -69,10 +69,8 @@ internal fun trackBrush(colour: TrackColour, neutralAt: Float): Brush {
         TrackColour.BLUE_YELLOW -> twoColour(KeylapseColors.TrackBlue, KeylapseColors.TrackYellow)
         TrackColour.GREEN_MAGENTA -> twoColour(KeylapseColors.TrackGreen, KeylapseColors.TrackMagenta)
         TrackColour.MAGENTA_GREEN -> twoColour(KeylapseColors.TrackMagenta, KeylapseColors.TrackGreen)
-        TrackColour.GREY_MULTICOLOUR -> Brush.horizontalGradient(
-            0f to grey, 0.2f to KeylapseColors.TrackRed, 0.4f to KeylapseColors.TrackYellow,
-            0.6f to KeylapseColors.TrackGreen, 0.8f to KeylapseColors.TrackCyan, 1f to KeylapseColors.TrackMagenta,
-        )
+        TrackColour.GREY_MULTICOLOUR ->
+            Brush.horizontalGradient(*KeylapseColors.MulticolourStops.toTypedArray())
     }
 }
 
