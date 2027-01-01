@@ -495,6 +495,8 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             viewer.otherFailure = versus?.let { allFailures[it] ?: allProgress[it]?.unavailable }
         }
         LaunchedEffect(viewer) { viewer.ring.run(p.edge) }
+        // Preview Sequence starts here, on the interface thread, once every picture is ready (or Play now was pressed).
+        LaunchedEffect(viewer, app) { app.sequencePreview.starts.collect { viewer.player.playFromStart() } }
         LaunchedEffect(current) { viewer.settle() }
         // A picture that finishes loading ends a drag that waits for it.
         LaunchedEffect(viewer) { snapshotFlow { viewer.waitOver() }.collect { if (it) viewer.settle() } }

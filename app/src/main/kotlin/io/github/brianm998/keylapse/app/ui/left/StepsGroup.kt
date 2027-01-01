@@ -89,7 +89,7 @@ internal fun openStep(kind: StepKind, layout: PanelLayout, update: (PanelLayout)
     val revealed = layout.reveal(kind)
     if (revealed != layout) update(revealed)
     when (kind) {
-        StepKind.Preview -> actions.showFrameView()
+        StepKind.Preview -> { actions.showFrameView(); actions.previewSequence() }
         StepKind.Export -> actions.openExport()
         else -> {}
     }

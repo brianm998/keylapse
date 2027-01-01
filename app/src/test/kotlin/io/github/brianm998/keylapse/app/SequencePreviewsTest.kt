@@ -261,4 +261,49 @@ class SequencePreviewsTest {
         assertTrue(Files.exists(kept) && Files.exists(cached) && Files.exists(outside) && Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS))
         assertTrue(Files.exists(photo), "the source folder is untouched")
     }
+
+    /** A fake engine with Boost values; each call writes into its own folder. */
+    private class Boostable(private val out: Path) : RawEngine by FakeEngine(out, boostable = true) {
+        private val calls = AtomicInteger()
+        @Volatile var delayMs = 0L
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flow {
+            if (delayMs > 0) delay(delayMs)
+            emitAll(FakeEngine(out.resolve("run-${calls.incrementAndGet()}"), boostable = true).renderPreviews(jobs, longEdge))
+        }
+    }
+
+    @Test
+    fun withBoostOnTheNormalQueueRendersEveryFrameOnlyWhileASequencePreviewWaits(@TempDir dir: Path) = runBlocking {
+        run {
+            val count = 12
+            val p = project(sources(dir, count), count, otherSetUp = false)
+            val projects = MutableStateFlow(p)
+            val waiting = MutableStateFlow(false)
+            val engine = Boostable(dir.resolve("out"))
+            val previews = SequencePreviews(
+                scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
+                boost = flowOf(true), playing = flowOf(false), sequenceWaiting = waiting,
+            )
+            try {
+                previews.setViewer(Viewport(1, null, emptyList()))
+                until("the boosted current frame") {
+                    previews.active.value?.boosted?.statuses?.value?.get(1) is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready
+                }
+                delay(400)
+                assertTrue((previews.progress.value["fake"]?.ready ?: 0) < count, "Boost holds the normal queue")
+                waiting.value = true
+                until("every normal picture") { (previews.progress.value["fake"]?.ready ?: 0) == count }
+                // The readiness is for the project the queues were given, and says all are ready.
+                val r = withTimeout(10_000) { previews.readiness.first { it.project == p && it.ready == count } }
+                assertTrue(r.finished)
+                assertEquals(emptyList(), r.failed)
+                // An edit is reported for the new project, with its pictures waiting, never with the old count.
+                engine.delayMs = 60_000
+                val edited = p.withKeyframes(layer(1 to 0.0, count to 2.0))
+                projects.value = edited
+                val after = withTimeout(10_000) { previews.readiness.first { it.project == edited } }
+                assertTrue(after.ready < count, "the new pictures are not there yet: $after")
+            } finally { previews.close() }
+        }
+    }
 }

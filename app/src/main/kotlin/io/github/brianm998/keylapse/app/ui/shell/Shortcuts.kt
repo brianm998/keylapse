@@ -39,6 +39,7 @@ fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, toggle:
         Shortcut("View", "Show only keyframes", chord(Key.K)) {
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
+        Shortcut("View", "Preview Sequence", chord(Key.P, shift = true)) { app.sequencePreview.request() },
         // The same as the icon button on the frame; does nothing with no sequence open.
         Shortcut("View", "Open Frame in New Window", chord(Key.F, shift = true),
             title = { if (app.frameDetached.value) "Close Frame Window" else "Open Frame in New Window" },

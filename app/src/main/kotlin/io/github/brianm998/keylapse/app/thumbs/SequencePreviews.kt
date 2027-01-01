@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.app.playback.PreviewJobs
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.playback.boostFrames
 import io.github.brianm998.keylapse.app.state.OpenSequence
+import io.github.brianm998.keylapse.app.state.PreviewReadiness
 import io.github.brianm998.keylapse.app.state.PlaybackState
 import io.github.brianm998.keylapse.app.state.Session
 import io.github.brianm998.keylapse.app.state.boostShown
@@ -153,6 +154,8 @@ internal class SequencePreviews(
     private val dragProxies: ((EngineRef) -> PreviewInputProvider?)? = null,
     /** How long the current frame and its edits must have rested before the slider ladders start rendering (decision 4637). */
     private val ladderRestMs: Long = LADDER_REST_MS,
+    /** True while Preview Sequence waits for every picture: the normal queue then works even with Boost on, since playback shows its pictures. */
+    sequenceWaiting: Flow<Boolean> = flowOf(false),
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
@@ -162,6 +165,7 @@ internal class SequencePreviews(
         /** A slider drag renders the dragged frame itself: the queues keep their jobs and hold all other frames. */
         val frozen: Boolean,
         val exporting: Boolean,
+        val sequenceWaiting: Boolean,
         /** The control the pointer is over: its ladder is prepared too. */
         val pointed: ControlSpec?,
     )
@@ -176,6 +180,7 @@ internal class SequencePreviews(
         MutableStateFlow(false).also { state -> scope.launch { flow.collect { state.value = it } } }
     }
     private val playingNow = MutableStateFlow(false).also { state -> scope.launch { playing.collect { state.value = it } } }
+    private val sequenceWaitingNow = MutableStateFlow(false).also { state -> scope.launch { sequenceWaiting.collect { state.value = it } } }
     private val pointed = MutableStateFlow<ControlSpec?>(null)
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
@@ -188,6 +193,8 @@ internal class SequencePreviews(
     private val _active = MutableStateFlow<EngineQueues?>(null)
     private val _progress = MutableStateFlow<Map<String, EngineProgress>>(emptyMap())
     private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** The project the queues were last given; what [readiness] reports is valid for it. */
+    private val _applied = MutableStateFlow<Project?>(null)
 
     /** The queues of the active engine; null until they exist, or when that engine cannot be opened (see [failures]). */
     val active: StateFlow<EngineQueues?> get() = _active
@@ -197,6 +204,29 @@ internal class SequencePreviews(
 
     /** True while rendering is held back for playback or a slider drag. */
     val held: Flow<Boolean> get() = combine(playingNow, frozen) { play, drag -> play || drag }.distinctUntilChanged()
+
+    /**
+     * What the normal pictures of the active engine say, for the project the queues were last given. Read straight
+     * from the queue, so that nothing older than the last edit is reported for the new project.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val readiness: Flow<PreviewReadiness> = _applied.filterNotNull().flatMapLatest { p ->
+        val id = p.engine.id
+        val q = queuesOf(id)
+        if (q == null) {
+            combine(_failures, _progress) { f, pr -> PreviewReadiness(p, 0, 1, emptyList(), f[id] ?: pr[id]?.unavailable) }
+        } else {
+            combine(q.normal.statuses, q.unavailable) { s, why ->
+                PreviewReadiness(
+                    p,
+                    s.values.count { it is PreviewStatus.Ready },
+                    s.values.count { it == PreviewStatus.Waiting || it == PreviewStatus.Rendering },
+                    s.filterValues { it is PreviewStatus.Failed }.keys.sorted(),
+                    why,
+                )
+            }
+        }
+    }
 
     /** Per engine id: why it could not be opened at all. */
     val failures: StateFlow<Map<String, String>> get() = _failures
@@ -217,8 +247,10 @@ internal class SequencePreviews(
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
-                combine(frozen, exportingNow, pointed) { f, e, c -> Triple(f, e, c) },
-            ) { (p, b, pl), (v, w, bs), (f, e, c) -> Inputs(p, b, pl, v, w, bs, f, e, c) }
+                combine(frozen, exportingNow, pointed, sequenceWaitingNow) { f, e, c, sw -> listOf(f, e, c, sw) },
+            ) { (p, b, pl), (v, w, bs), (f, e, c, sw) ->
+                Inputs(p, b, pl, v, w, bs, f as Boolean, e as Boolean, sw as Boolean, c as ControlSpec?)
+            }
             inputs.conflate().collect { apply(it) }
         }
     }
@@ -446,7 +478,8 @@ internal class SequencePreviews(
             val values = q.boostValues
             val on = (isActive || isVersus) && inputs.boost && values != null
             // Boosted visible frames must not wait behind the normal queue's other work.
-            q.normal.setHold(on)
+            // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
+            q.normal.setHold(on && !(isActive && inputs.sequenceWaiting))
             if (!on || values == null) {
                 q.boosted.setFrames(emptyList())
                 q.boostedBefore.setFrames(emptyList())
@@ -459,6 +492,7 @@ internal class SequencePreviews(
             q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
         }
         applyLadders(inputs, activeId, current)
+        _applied.value = project
         _active.value = synchronized(queues) { queues[activeId] }
     }
 
@@ -626,6 +660,7 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             playing = app.playback.map { it == PlaybackState.PLAYING },
             proxies = proxies,
             exporting = app.exporting,
+            sequenceWaiting = app.sequencePreview.waiting,
             dragProxies = if (proxyStore == null || wiring.proxyConverter == null) null else { _ -> ProxyInputProvider(proxyStore, wiring.proxyConverter.version) { _, _ -> true } },
             accuracyFor = if (proxies == null || proxyStore == null || wiring.proxyConverter == null) null else fun(idle: Flow<Boolean>): ProxyAccuracy? {
                 val machine = try {
@@ -645,6 +680,7 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             },
         )
         publish(previews)
+        launch { previews.readiness.collect { app.sequencePreview.observe(it) } }
         try {
             awaitCancellation()
         } finally {

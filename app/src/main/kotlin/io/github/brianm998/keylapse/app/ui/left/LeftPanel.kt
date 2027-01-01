@@ -39,6 +39,7 @@ class LeftPanelActions(
     val markAllReviewed: () -> Unit = {},
     val showFrameView: () -> Unit = {},
     val openExport: () -> Unit = {},
+    val previewSequence: () -> Unit = {},
 ) {
     companion object {
         fun from(session: Session, export: (() -> Unit)? = null, suggest: (() -> Unit)? = null) = LeftPanelActions(
@@ -52,6 +53,7 @@ class LeftPanelActions(
             markAllReviewed = { session.app.markAllReviewed() },
             showFrameView = { session.app.setViewMode(ViewMode.FRAME) },
             openExport = export ?: {},
+            previewSequence = { session.app.sequencePreview.request() },
         )
     }
 }
