@@ -139,6 +139,69 @@ class ThumbnailTest {
     }
 
     @Test
+    fun keyframeLabelReadsFrameAndPositionWithoutSolidDiamondAndMarksStackOnNarrowTiles(@TempDir dir: Path) = runTest {
+        assertEquals("1429 (21/30)", keyframeCaption(1429, 21, 30))
+        val source = Files.createDirectory(dir.resolve("source"))
+        val keys = (1409..1438).toList()
+        val app = AppState(backgroundScope)
+        val control = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        app.open(dir.resolve("test.keylapse"), Project(source.toString(),
+            (1..2000).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
+        for (f in keys) app.execute(EditCommand.AddKeyframe(control, f, SettingValue.Numeric(1.0)))
+        val tileHeight = 60
+        // Renders one tile of the given width and returns its pixels.
+        fun render(frame: Int, widthDp: Int, label: Boolean, marks: Boolean, unreviewed: Set<Int> = emptySet()): IntArray {
+            val scene = ImageComposeScene(400, tileHeight, Density(1f)) {
+                KeylapseTheme {
+                    val browser = rememberBrowser(app)!!
+                    val tile = androidx.compose.runtime.remember { FrameBrowser(browser.app, app.sequence.value!!, null, null, mutableStateOf(false), { _, _ -> }, emptyMap(),
+                        mutableStateOf(0), mutableStateOf(io.github.brianm998.keylapse.app.state.Selection()),
+                        mutableStateOf(keys.toSet()), mutableStateOf(browser.shown), mutableStateOf(unreviewed),
+                        mutableStateOf(browser.keyframeList)) }
+                    tile.Tile(frame, Modifier.size(widthDp.dp, tileHeight.dp), keyframeLabel = label,
+                        caption = { if (marks) { Mark("▲", androidx.compose.ui.graphics.Color.Red); Mark("Boost", androidx.compose.ui.graphics.Color.Blue) } })
+                }
+            }
+            try {
+                repeat(4) { scene.render().close() }
+                val image = scene.render()
+                val pixels = IntArray(400 * tileHeight)
+                image.toComposeImageBitmap().readPixels(pixels)
+                image.close()
+                return pixels
+            } finally {
+                scene.close()
+            }
+        }
+        fun IntArray.count(colour: Int) = count { it and 0xffffff == colour }
+        fun IntArray.captionRows(): IntRange {
+            val canvas = 0x1A1A1A
+            val rows = (0 until tileHeight).filter { y -> (0 until 400).any { x -> this[y * 400 + x] and 0xffffff == canvas } }
+            return rows.first()..rows.last()
+        }
+        val yellow = 0xFFCA60
+        assertTrue(render(1429, 300, label = false, marks = false).count(yellow) > 0, "◆ with All frames")
+        assertEquals(0, render(1429, 300, label = true, marks = false).count(yellow), "no ◆ with Keyframes")
+        assertTrue(render(1429, 300, label = true, marks = false, unreviewed = setOf(1429)).count(yellow) > 0, "◇ stays")
+        // Label alone, and with marks beside it on a wide tile: one line. On 112 dp the marks move above it.
+        val alone = render(1429, 300, label = true, marks = false)
+        val wide = render(1429, 300, label = true, marks = true)
+        val narrow = render(1429, 112, label = true, marks = true)
+        val line = alone.captionRows().count()
+        assertEquals(line, wide.captionRows().count(), "one line on a wide tile")
+        assertTrue(narrow.captionRows().count() >= 2 * line - 2, "two lines on a 112 dp tile")
+        // The bottom line of the narrow tile holds only the label, whole: as many label pixels as alone.
+        val bottom = alone.captionRows()
+        fun IntArray.labelPixels(rows: IntRange, width: Int) =
+            rows.sumOf { y -> (0 until width).count { x -> val c = this[y * 400 + x] and 0xffffff; c != 0x1A1A1A && c != 0x242424 } }
+        assertEquals(alone.labelPixels(bottom, 120), narrow.labelPixels(bottom, 120), "label whole on the bottom line")
+        // Marks are above: no mark-coloured pixel in the bottom line.
+        val red = 0xFF0000
+        assertTrue((bottom.first..bottom.last).none { y -> (0 until 400).any { x -> narrow[y * 400 + x] and 0xffffff == red } }, "marks not on the number's line")
+        assertTrue(narrow.count(red) > 0, "marks shown")
+    }
+
+    @Test
     fun gridCaptionsShowWhiteBalanceOnlyWithTheKeyframeFilterAtBothSizes(@TempDir dir: Path) = runTest {
         val source = Files.createDirectory(dir.resolve("source"))
         val temperature = io.github.brianm998.keylapse.engine.ControlSpec("Temperature", io.github.brianm998.keylapse.engine.SharedControl.TEMPERATURE,
