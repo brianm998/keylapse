@@ -206,6 +206,22 @@ class ResumeRenderTest {
         assertEquals(reference(), Files.readString(out))
     }
 
+    /** The counts of a continued render start from the finished chunks. The journal's format has no stage in it, so older ones resume as before. */
+    @Test fun aContinuedRenderStartsItsCountsFromTheFinishedChunks() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        assertFalse(Files.readString(journal.resolve(RenderJournal.FILE)).contains("stage", ignoreCase = true))
+        val events = render(out).toList()
+        assertEquals(RenderEvent.Complete(out), events.last())
+        val develop = events.filterIsInstance<RenderEvent.StageProgress>().filter { it.stage == RenderStage.DEVELOP }
+        val encode = events.filterIsInstance<RenderEvent.StageProgress>().filter { it.stage == RenderStage.ENCODE }
+        assertEquals(RenderEvent.StageProgress(RenderStage.DEVELOP, 50, 76), develop.first())
+        assertEquals(RenderEvent.StageProgress(RenderStage.ENCODE, 50, 76), encode.first())
+        assertEquals(RenderEvent.StageProgress(RenderStage.DEVELOP, 76, 76), develop.last())
+        assertEquals(RenderEvent.StageProgress(RenderStage.ENCODE, 76, 76), encode.last())
+        assertEquals(listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.JOIN), events.filterIsInstance<RenderEvent.StagesPlanned>().single().stages)
+    }
+
     @Test fun journalRoundTripsAndRejectsEdits() {
         val fingerprint = RenderFingerprint("e", "1", "a", "b", "c")
         val j = RenderJournal(

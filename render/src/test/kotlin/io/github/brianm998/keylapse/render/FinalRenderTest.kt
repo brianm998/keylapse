@@ -283,6 +283,112 @@ class FinalRenderTest {
         assertEquals("hevc", Files.readString(output))
     }
 
+    // ---- the stages of an export ----
+
+    /** Every event and every call of the encoder, in the order they happen. */
+    private val timeline = mutableListOf<Any>()
+
+    private val recordingCodec = object : RenderEncoder {
+        override suspend fun hevcUnavailableReason(): String? = null
+
+        private fun done(expected: ExpectedVideo, target: Path, text: String, @Suppress("UNUSED_PARAMETER") codec: String): VideoOutcome {
+            val t = expected.profile.tags
+            return VideoOutcome.Done(
+                Files.writeString(target, text),
+                StreamInfo(
+                    expected.profile.codecName, expected.profile.pixelFormat, expected.width, expected.height, expected.rate, expected.frames,
+                    t.primaries, t.transfer, t.matrix, t.range, if (expected.profile.codecName == "hevc") "hvc1" else null,
+                ),
+            )
+        }
+
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
+            timeline += "encode"
+            return done(expected, target, "segment", "prores")
+        }
+
+        override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
+            timeline += "join"
+            return done(expected, target, "master", "prores")
+        }
+
+        override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome {
+            timeline += "transcode"
+            return done(expected, target, "hevc", "hevc")
+        }
+    }
+
+    private fun stageRun(
+        count: Int, save: SaveMode, export: ExportSettings = ExportSettings(), journal: Path? = null,
+        photosDir: Path? = root.resolve("stage-photos"), video: Path? = root.resolve("stage.mov"),
+    ): List<RenderEvent> = runBlocking {
+        val jobs = (1..count).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val out = mutableListOf<RenderEvent>()
+        FinalRender(::engine, recordingCodec, DiskSpace { free }, export = export, save = save)
+            .render(ChunkPlan(jobs, 32, 24), FrameRate(24), video?.takeIf { save.video }, journal, false, photosDir?.takeIf { save.photos })
+            .collect { timeline += it; out += it }
+        out
+    }
+
+    private fun planned(events: List<RenderEvent>) = events.filterIsInstance<RenderEvent.StagesPlanned>().single().stages
+    private fun progress(events: List<RenderEvent>, stage: RenderStage) =
+        events.filterIsInstance<RenderEvent.StageProgress>().filter { it.stage == stage }
+
+    @Test fun announcesExactlyTheStagesThatAreUsed() {
+        val hevc = ExportSettings(VideoProfile.HEVC, 64)
+        val expected = mapOf(
+            "video prores" to (stageRun(3, SaveMode.VIDEO) to listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.JOIN)),
+            "video hevc" to (stageRun(3, SaveMode.VIDEO, hevc, video = root.resolve("h.mov")) to
+                listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.JOIN, RenderStage.COMPRESS)),
+            "photos" to (stageRun(3, SaveMode.PHOTOS, photosDir = root.resolve("p1")) to listOf(RenderStage.DEVELOP, RenderStage.SAVE_PHOTOS)),
+            "both prores" to (stageRun(3, SaveMode.BOTH, photosDir = root.resolve("p2"), video = root.resolve("b.mov")) to
+                listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS, RenderStage.JOIN)),
+            "both hevc" to (stageRun(3, SaveMode.BOTH, hevc, photosDir = root.resolve("p3"), video = root.resolve("bh.mov")) to
+                listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS, RenderStage.JOIN, RenderStage.COMPRESS)),
+        )
+        for ((name, pair) in expected) {
+            val (events, stages) = pair
+            assertIs<RenderEvent.Complete>(events.last(), name)
+            assertEquals(stages, planned(events), name)
+            // Only announced stages report progress, and each announced stage reports.
+            assertEquals(stages.toSet(), events.filterIsInstance<RenderEvent.StageProgress>().map { it.stage }.toSet(), name)
+            for (stage in listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.SAVE_PHOTOS).filter { it in stages }) {
+                assertEquals(RenderEvent.StageProgress(stage, 3, 3), progress(events, stage).last(), "$name $stage")
+            }
+        }
+    }
+
+    @Test fun joiningIsReportedBeforeJoinAndCompressingBeforeTranscode() {
+        val events = stageRun(3, SaveMode.VIDEO, ExportSettings(VideoProfile.HEVC, 64))
+        assertIs<RenderEvent.Complete>(events.last())
+        fun at(item: Any) = timeline.indexOf(item).also { assertTrue(it >= 0, "$item") }
+        val join = at(RenderEvent.StageProgress(RenderStage.JOIN, 0, null))
+        val compress = at(RenderEvent.StageProgress(RenderStage.COMPRESS, 0, null))
+        assertTrue(join < at("join"), "JOIN before join")
+        assertTrue(at("join") < at(RenderEvent.StageProgress(RenderStage.JOIN, 3, 3)))
+        assertTrue(at(RenderEvent.StageProgress(RenderStage.JOIN, 3, 3)) < compress)
+        assertTrue(compress < at("transcode"), "COMPRESS before transcode")
+        assertTrue(at("transcode") < at(RenderEvent.StageProgress(RenderStage.COMPRESS, 3, 3)))
+        assertTrue(at(RenderEvent.StageProgress(RenderStage.COMPRESS, 3, 3)) < timeline.indexOf(events.last()))
+    }
+
+    @Test fun aSkippedFrameStillCompletesDevelopAndEncodeEndsAtTheGoodFrames() {
+        faults = mapOf(2 to FakeEngine.Fault.FAIL_ALWAYS)
+        val events = stageRun(6, SaveMode.BOTH, photosDir = root.resolve("p4"), video = root.resolve("s.mov"))
+        assertIs<RenderEvent.Incomplete>(events.last())
+        assertEquals(RenderEvent.StageProgress(RenderStage.DEVELOP, 6, 6), progress(events, RenderStage.DEVELOP).last())
+        assertEquals(RenderEvent.StageProgress(RenderStage.ENCODE, 5, 5), progress(events, RenderStage.ENCODE).last())
+        assertEquals(RenderEvent.StageProgress(RenderStage.SAVE_PHOTOS, 5, 5), progress(events, RenderStage.SAVE_PHOTOS).last())
+    }
+
+    @Test fun countsMoveOncePerChunkAndOtherEventsAreUnchanged() {
+        val events = stageRun(51, SaveMode.VIDEO)
+        assertEquals(listOf(0, 25, 50, 51), progress(events, RenderStage.DEVELOP).map { it.done })
+        assertEquals(3, events.filterIsInstance<RenderEvent.SegmentReady>().size)
+        val kinds = events.map { it::class.simpleName }.filter { it != "StageProgress" && it != "StagesPlanned" }
+        assertEquals(listOf("Started", "SegmentReady", "SegmentReady", "SegmentReady", "Complete"), kinds)
+    }
+
     @Test fun verifiesAndReleasesEachChunkBeforeTheNext() = runBlocking {
         val events = render(51).toList()
         assertEquals(RenderEvent.Complete(output), events.last())

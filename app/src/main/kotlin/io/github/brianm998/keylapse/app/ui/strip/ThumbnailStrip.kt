@@ -11,6 +11,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.thumbs.*
 
@@ -23,6 +24,7 @@ internal fun ThumbnailStrip(browser: FrameBrowser, height: Dp, state: LazyListSt
     val pitch = with(LocalDensity.current) { width.roundToPx() }
     val current = browser.current
     val shown = browser.shown
+    val keyframesOnly = browser.app.frameFilter.collectAsState().value == FrameFilter.KEYFRAMES
     LaunchedEffect(state, browser) {
         snapshotFlow {
             val shown = browser.shown
@@ -73,7 +75,7 @@ internal fun ThumbnailStrip(browser: FrameBrowser, height: Dp, state: LazyListSt
                 }
             }) {
             items(shown.size, key = { shown.frameAt(it) }) { index ->
-                browser.Tile(shown.frameAt(index), Modifier.width(width).fillMaxHeight())
+                browser.Tile(shown.frameAt(index), Modifier.width(width).fillMaxHeight(), keyframeLabel = keyframesOnly)
             }
         }
         if (shown.size == 0) NoKeyframes(browser, Modifier.fillMaxSize())

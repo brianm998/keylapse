@@ -155,6 +155,18 @@ class FinalRender(
             }
 
             emit(RenderEvent.Started(directory, plan.jobs.size, Math.addExact(required, photoNeed)))
+            emit(
+                RenderEvent.StagesPlanned(
+                    listOfNotNull(
+                        RenderStage.DEVELOP,
+                        RenderStage.ENCODE.takeIf { save.video },
+                        RenderStage.SAVE_PHOTOS.takeIf { save.photos },
+                        RenderStage.JOIN.takeIf { save.video },
+                        RenderStage.COMPRESS.takeIf { save.video && export.hevc },
+                    ),
+                ),
+            )
+            val frameTotal = plan.jobs.size
             val missing = mutableListOf<MissingFrame>()
             val segments = mutableListOf<Segment>()
             if (done.isNotEmpty()) {
@@ -171,6 +183,13 @@ class FinalRender(
                 }
             }
             var survivors = done.sumOf { it.frames }
+            // Each count starts from the finished chunks of an earlier render.
+            suspend fun counts(develop: Boolean, encode: Boolean, photos: Boolean) {
+                if (develop) emit(RenderEvent.StageProgress(RenderStage.DEVELOP, survivors + missing.size, frameTotal))
+                if (encode && save.video) emit(RenderEvent.StageProgress(RenderStage.ENCODE, survivors, frameTotal - missing.size))
+                if (photos && save.photos) emit(RenderEvent.StageProgress(RenderStage.SAVE_PHOTOS, survivors, frameTotal - missing.size))
+            }
+            counts(develop = true, encode = true, photos = true)
             val record = done.toMutableList()
             fun journal() {
                 if (run != null && fingerprint != null) {
@@ -213,10 +232,12 @@ class FinalRender(
                         }
                     }
                 }
+                emit(RenderEvent.StageProgress(RenderStage.DEVELOP, survivors + accepted + missing.size, frameTotal))
                 if (accepted == 0) {
                     record.add(JournalChunk(number, 0, 0, "", null, chunkMissing))
                     journal()
                     deleteTree(images)
+                    counts(develop = false, encode = true, photos = true)
                     continue
                 }
                 val sequence = numbering.copy(count = accepted)
@@ -226,6 +247,7 @@ class FinalRender(
                     val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, sequence.count) }
                     verify(encoder.encode(sequence, expected, videoFile, sourceFormats), videoFile, expected)
                     file = videoFile
+                    emit(RenderEvent.StageProgress(RenderStage.ENCODE, survivors + accepted, frameTotal - missing.size))
                 }
                 currentCoroutineContext().ensureActive()
                 val photos = mutableListOf<JournalPhoto>()
@@ -241,6 +263,7 @@ class FinalRender(
                     sequence.all.forEach(Files::delete)
                 }
                 deleteTree(images)
+                if (photoPartial != null) emit(RenderEvent.StageProgress(RenderStage.SAVE_PHOTOS, survivors + accepted, frameTotal - missing.size))
                 survivors += sequence.count
                 if (file != null) segments.add(Segment(file, sequence.count))
                 if (run != null) {
@@ -266,17 +289,21 @@ class FinalRender(
                 val frames = segments.sumOf { it.frames }
                 val expected = checkNotNull(reference).let { export.master(it.width, it.height, rate, frames) }
                 if (masterHash == null) {
+                    emit(RenderEvent.StageProgress(RenderStage.JOIN, 0, null))
                     verify(encoder.join(segments, expected, master), master, expected)
                     if (export.hevc && run != null) {
                         masterHash = RenderJournal.sha256(master)
                         journal()
                     }
                 }
+                emit(RenderEvent.StageProgress(RenderStage.JOIN, frames, frames))
                 if (export.hevc) {
                     currentCoroutineContext().ensureActive()
                     val delivery = export.output(expected.width, expected.height, rate, frames)
+                    emit(RenderEvent.StageProgress(RenderStage.COMPRESS, 0, null))
                     verify(encoder.transcode(master, delivery, joined), joined, delivery)
                     Files.delete(master)
+                    emit(RenderEvent.StageProgress(RenderStage.COMPRESS, frames, frames))
                 }
                 movie = joined
             }

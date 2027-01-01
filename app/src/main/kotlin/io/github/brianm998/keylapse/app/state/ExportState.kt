@@ -21,6 +21,7 @@ import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.PhotoFiles
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
@@ -156,8 +157,13 @@ sealed interface ExportRun {
         val engine: String? = null,
         val engineNumber: Int = 1,
         val engineCount: Int = 1,
+        /** The stages this render uses, in order, with their counts; empty until the render has announced them. */
+        val stages: List<StageCount> = emptyList(),
     ) : ExportRun {
         val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+
+        /** The stage being worked on: the first one not yet finished. Null before the stages are known or when all are finished. */
+        val stage: StageCount? get() = stages.firstOrNull { !it.finished }
     }
 
     /** [file] is the video and [photos] the photo folder; each is null when it was not saved. */
@@ -182,6 +188,14 @@ sealed interface ExportRun {
         val allFinished: Boolean get() = results.size == expected && results.all { it.state == EngineResult.State.FINISHED }
         val canContinue: Boolean get() = results.any { it.canContinue }
     }
+}
+
+/** How far one stage of an export is. [total] is null while there is no count (joining and compressing). */
+data class StageCount(val stage: RenderStage, val done: Int, val total: Int?) {
+    val finished: Boolean get() = total != null && done >= total
+
+    /** For diagnostics: "ENCODE 25 of 100", or just the stage when it has no count. */
+    val text: String get() = if (total == null) stage.name else "${stage.name} $done of $total"
 }
 
 /** How one engine of an export ended. */
@@ -994,17 +1008,23 @@ class ExportController(
         var carried = 0
         var continued = false
         var shown: String? = null
+        var stages = emptyList<StageCount>()
         var result: EngineResult? = null
         val started = nanoTime()
         fun publish() {
             val fresh = done - carried
             val left = if (fresh <= 0 || done >= jobs.size) null else ((nanoTime() - started) / 1e9 / fresh * (jobs.size - done)).toLong()
-            _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count)
+            _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count, stages)
         }
         publish()
         render.render(plan, form.rate, target, dir, restart, photosTarget).flowOn(ioContext).collect { event ->
             when (event) {
                 is RenderEvent.Started -> { shown = null; publish() }
+                is RenderEvent.StagesPlanned -> { stages = event.stages.map { StageCount(it, 0, null) }; publish() }
+                is RenderEvent.StageProgress -> {
+                    stages = stages.map { if (it.stage == event.stage) StageCount(event.stage, event.done, event.total) else it }
+                    publish()
+                }
                 is RenderEvent.Resumed -> { continued = true; carried = event.frames; note("Continuing: ${event.chunks} chunks (${event.frames} frames) were already done and were checked"); publish() }
                 is RenderEvent.Restarting -> { shown = event.reason; note(event.reason); publish() }
                 is RenderEvent.Retrying -> { shown = "Trying ${event.source.fileName} again: ${event.reason}"; note("Retry ${event.source.fileName}: ${event.reason}"); publish() }
@@ -1249,6 +1269,8 @@ class ExportController(
         ExportRun.Idle -> "not started"
         is ExportRun.Checking -> "checking: ${run.what}"
         is ExportRun.Running -> "running, ${run.done} of ${run.total} frames, ${run.failed.size} failed" +
+            (run.stage?.let { ", stage ${it.text}" } ?: "") +
+            (if (run.stages.isEmpty()) "" else " (stages: ${run.stages.joinToString(", ") { it.text }})") +
             if (run.engineCount > 1) ", engine ${run.engineNumber} of ${run.engineCount} (${run.engine})" else ""
         is ExportRun.Finished -> "finished, ${run.frames} frames"
         is ExportRun.Incomplete -> "incomplete, ${run.missing.size} of ${run.total} frames missing"
