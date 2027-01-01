@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- With the Keyframes filter on, filmstrip and grid tiles read `FRAME (K/N)` such as `1429 (21/30)` and no longer show the solid ◆ (◇ for unreviewed keyframes stays); on narrow tiles the marks move to a line above the number. With All frames nothing changes. Compare and the Frame view are unchanged. Covered by offscreen tests [TESTED]; not yet tried by hand [UNTESTED].
 - While Boost is shown, the Vibrance and Saturation sliders show the engine's maximum, are disabled and say "Set to maximum by Boost", so they can no longer write keyframes that do nothing on screen. The real values return when Boost goes off or playback runs. Turning Boost on mid-drag ends the drag as one undo step.
 - Pressing a slider or arrow key again before the sharp render has arrived goes on with the last drag's sharp picture instead of starting from a softer or older one. A change of frame, engine, control, Boost or any other setting in between starts afresh.
 - The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.

@@ -249,7 +249,7 @@ internal fun FrameBrowser.Tile(
         val labelText = if (keyframeLabel && keyframeList.positionOf(frame) >= 0)
             keyframeCaption(frame, keyframeList.positionOf(frame) + 1, keyframeList.size) else frame.toString()
         @Composable fun Number() { Label(labelText, dim = !selected && frame != current) }
-        @Composable fun Marks(stackedLines: Boolean) {
+        @Composable fun RowScope.Marks(stackedLines: Boolean) {
             if (frame in unreviewed) Mark("◇", KeylapseColors.Keyframe)
             else if (!keyframeLabel && frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
             if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
