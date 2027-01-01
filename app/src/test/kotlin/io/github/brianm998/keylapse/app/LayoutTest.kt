@@ -46,6 +46,32 @@ class LayoutTest {
     }
 
     @Test
+    fun theFrameWindowBoundsAreKeptAndJudgedApart(@TempDir dir: Path) {
+        val dirs = object : AppDirs {
+            override val dataDir = dir
+            override val cacheDir = dir.resolve("cache")
+        }
+        val store = LayoutStore(dirs)
+        val both = listOf(Rectangle(0, 0, 1920, 1080), Rectangle(1920, 0, 1920, 1080))
+        val panels = PanelLayout().toggle(Group.History)
+        val saved = WindowLayout(10, 10, 1100, 800, panels, ViewMode.GRID, false, FrameBounds(2000, 50, 900, 700, true))
+        store.save(saved)
+        assertEquals(saved, LayoutStore(dirs).load(both))
+        // The second display is gone: the frame window takes the default, the main window keeps everything.
+        assertEquals(saved.copy(frame = null), store.load(listOf(both[0])))
+        // A layout from before the frame window bounds existed loads with everything it held.
+        val file = dir.resolve("layout.json")
+        val old = saved.copy(frame = null)
+        store.save(old)
+        val text = Files.readString(file).replace(Regex(",\"frame\"\\s*:\\s*null"), "")
+        assertFalse("frame" in text)
+        Files.writeString(file, text)
+        assertEquals(old, store.load(both))
+        // A saved view of Frame is only a view: the frame window is never restored open.
+        assertNull(store.load(both)!!.frame)
+    }
+
+    @Test
     fun aLayoutSavedBeforeTheStepsGroupStillLoads(@TempDir dir: Path) {
         val dirs = object : AppDirs {
             override val dataDir = dir
