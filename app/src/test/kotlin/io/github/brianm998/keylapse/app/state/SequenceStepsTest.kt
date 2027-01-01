@@ -5,7 +5,7 @@ import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.project.*
-import io.github.brianm998.keylapse.render.deflicker.DeflickerEvent
+import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,10 +80,10 @@ class SequenceStepsTest {
     @Test fun deflickerStates() {
         fun deflicker(p: Project, controls: DeflickerControls = DeflickerControls()) = step(derive(p, controls = controls), StepKind.Deflicker)
         assertEquals(StepState.NotStarted, deflicker(project()).state)
-        val running = deflicker(project(), DeflickerControls(progress = DeflickerEvent.Pass(2, null)))
+        val running = deflicker(project(), DeflickerControls(progress = DeflickerProgress(pass = 2, stage = DeflickerStage.PASS)))
         assertEquals(StepState.Working, running.state)
-        assertEquals("Pass 2 of 5", running.text)
-        assertEquals("Measuring", deflicker(project(), DeflickerControls(progress = DeflickerEvent.Pass(0, null))).text)
+        assertEquals("Pass 2 of at most 5", running.text)
+        assertEquals("Measuring", deflicker(project(), DeflickerControls(progress = DeflickerProgress())).text)
         val converged = deflicker(project(EngineRecord(analysis = analysis(DeflickerState.CONVERGED))))
         assertEquals(StepState.Done to "Converged", converged.state to converged.text)
         val best = deflicker(project(EngineRecord(analysis = analysis(DeflickerState.BEST_EFFORT))))
