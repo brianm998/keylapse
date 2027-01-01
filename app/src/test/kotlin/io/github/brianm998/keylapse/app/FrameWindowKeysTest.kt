@@ -1,6 +1,10 @@
 package io.github.brianm998.keylapse.app
 
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.input.key.Key
@@ -30,6 +34,21 @@ class FrameWindowKeysTest {
         val viewer = Viewer(app, 20, backgroundScope)
         var columns = 0
         var focused = "?"
+        run {
+            val probe = ImageComposeScene(400, 300, Density(1f)) {
+                rememberBrowser(app)?.let { browser ->
+                    val fr = remember { androidx.compose.ui.focus.FocusRequester() }
+                    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.focusRequester(fr).onKeyEvent { browser.navigate(it, 0) }.focusable().fillMaxSize()) {}
+                }
+            }
+            repeat(4) { probe.render().close() }
+            app.setCurrentFrame(5)
+            probe.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+            repeat(4) { probe.render().close() }
+            focused = "probe moved to ${app.currentFrame.value}"
+            probe.close()
+        }
         fun diag() = "current=${app.currentFrame.value} sel=${app.selection.value.frames}"
         val scene = ImageComposeScene(400, 300, Density(1f)) {
             rememberBrowser(app)?.let { browser ->
