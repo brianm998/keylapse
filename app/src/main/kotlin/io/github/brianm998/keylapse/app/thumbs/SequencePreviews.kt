@@ -264,6 +264,9 @@ internal class SequencePreviews(
     }
 
     private val dragLock = Any()
+
+    /** The live drag state: the combined [Inputs.frozen] snapshot can lag behind beginDrag. */
+    private fun dragOpenNow(): Boolean = synchronized(dragLock) { openDrag != null }
     private var openDrag: Any? = null
 
     /** The pointer is over the slider of [control] (null: over none): its ladder is prepared as well. */
@@ -324,7 +327,7 @@ internal class SequencePreviews(
         val q = all[activeId]
         val queue = q?.ladder
         if (q == null || queue == null) return
-        val quiet = !inputs.playing && !inputs.exporting && !inputs.frozen && activeId !in inputs.busy
+        val quiet = !inputs.playing && !inputs.exporting && !dragOpenNow() && activeId !in inputs.busy
         if (current == null || current !in 1..inputs.project.frames.size) {
             queue.setReach(Reach.NONE); queue.setFrames(emptyList())
             synchronized(ladderLock) { ladderApplied = null; ladderTimer?.cancel(); ladderTimer = null; ladderTimerFor = null }
@@ -393,7 +396,7 @@ internal class SequencePreviews(
             for ((id, ref) in wanted) if (id !in queues && id !in cannotOpen) open(ref)
             _failures.value = cannotOpen.mapValues { it.value.second }
         }
-        if (inputs.frozen) {
+        if (dragOpenNow()) {
             // A drag: the active engine's queues keep their jobs and render only what already runs and the current frame;
             // nothing else changes (no keys, no other engine, no proxies) until release.
             synchronized(queues) { queues[activeId] }?.all()?.forEach { it.setHold(true) }
