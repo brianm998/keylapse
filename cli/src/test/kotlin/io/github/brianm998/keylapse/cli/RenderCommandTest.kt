@@ -191,6 +191,14 @@ class RenderCommandTest {
         assertEquals(before, snapshot())
     }
 
+    @Test fun deflickerWindowDefaultsToAutoAndAcceptsAutoExplicitly() {
+        for (args in listOf(arrayOf("--deflicker"), arrayOf("--deflicker", "--deflicker-window", "auto"))) {
+            val (code, text) = cli(source.toString(), "--out", movie().toString(), *args)
+            assertEquals(0, code, text)
+            assertTrue("smoothing auto" in text, text)
+        }
+    }
+
     @Test fun invalidDeflickerArgumentsStopBeforeRendering() {
         for ((option, value) in listOf("--deflicker-window" to "0", "--deflicker-area" to "0,1,-2,3", "--deflicker-tolerance" to "NaN")) {
             val (code, text) = cli(*base, "--deflicker", option, value)
