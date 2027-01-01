@@ -220,4 +220,48 @@ class ViewerBoostHoldTest {
         assertNotSame(first, v.live)
         v.endDrag()
     }
+
+    private suspend fun undoWhileWaiting(dir: Path, boost: Boolean) {
+        val scope = CoroutineScope(currentCoroutineContext())
+        val app = AppState(scope); app.open(dir.resolve("t"), project(dir))
+        val exposure = FakeEngine(dir, boostable = true).controls("1.0").single { it.key == FakeEngine.EXPOSURE_KEY }
+        val key = ControlKey(exposure.cliName, exposure.interpolation, SettingValue.Numeric(exposure.default))
+        val v = viewer(app, dir)
+        v.boostActive = boost
+        v.hasBoost = boost
+        val start = if (boost) solid(dir, "b1", yellow) else solid(dir, "n1", red)
+        val startColour = if (boost) yellow else red
+        v.show(solid(dir, "n1", red), if (boost) start else null)
+        val worker = scope.launch { v.ring.run(64) }
+        try {
+            v.until { v.picture(1).mark == null }
+            v.beginDrag()
+            v.until { boost || v.live?.frame?.value?.picture != null }
+            app.execute(EditCommand.ChangeBaseValue(key, SettingValue.Numeric(exposure.max)))
+            v.dragTo(app.sequence.value!!.project)
+            v.endDrag()
+            assertEquals(1, v.dragFrame)
+            // The old status is still the one showing for the new settings: the wait goes on.
+            v.settle()
+            assertEquals(1, v.dragFrame, "no undo: the approximation stays")
+            // Undone before the new render is ready: the queue is back at the cached original.
+            app.undo()
+            v.settle()
+            assertEquals(0, v.dragFrame, "undo ends the wait")
+            v.until { v.picture(1).mark == null }
+            assertTrue(v.picture(1).near(startColour))
+            // Redone: the real render of the redone value shows when it is ready.
+            app.redo()
+            val n2 = solid(dir, "n2", green)
+            val b2 = solid(dir, "b2", blue)
+            v.show(n2, if (boost) b2 else null)
+            v.until { v.picture(1).mark == null && v.picture(1).near(if (boost) blue else green) }
+        } finally { worker.cancelAndJoin() }
+    }
+
+    @Test
+    fun undoWhileWaitingBringsBackTheOriginalWithBoostOff(@TempDir dir: Path) = runBlocking { undoWhileWaiting(dir, false) }
+
+    @Test
+    fun undoWhileWaitingBringsBackTheOriginalWithBoostOn(@TempDir dir: Path) = runBlocking { undoWhileWaiting(dir, true) }
 }

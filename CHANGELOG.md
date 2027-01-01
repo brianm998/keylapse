@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- Undoing a slider change before its real render is ready brings back the original picture, unmarked, instead of leaving the approximate one showing.
 - Pressing a slider or arrow key again before the sharp render has arrived goes on with the last drag's sharp picture instead of starting from a softer or older one. A change of frame, engine, control, Boost or any other setting in between starts afresh.
 - The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.
 - The right panel splits COLOR in two and sets the group order: WHITE BALANCE (Temperature, Tint), CONTROLS (Exposure), COLOR (Vibrance, Saturation), TONE, PRESENCE (Adobe only). Control keys, ranges, defaults and saved files are unchanged.
