@@ -13,6 +13,9 @@ import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportPreset
 import io.github.brianm998.keylapse.app.ui.export.WidthChoice
 import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.FakeEngine
@@ -35,6 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -684,6 +688,94 @@ class ExportTest {
         val c = controllerFor(r)
         c.toggleEngine(adobe)
         return r to c
+    }
+
+    // ---- the deflicker warning ----
+
+    private fun measured(state: DeflickerState = DeflickerState.CONVERGED) =
+        EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)), DeflickerAnalysis(mapOf(1 to 0.1), 5, null, state))
+
+    private fun ExportController.warnings() = summary.value.deflickerWarnings
+
+    @Test fun theWarningAppearsAfterAnEditFollowingARunAndGoesOnRunningClearingOrUndo() = runBlocking {
+        val (r, c) = opened(5) { }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        c.recompute()
+        assertEquals(emptyList(), c.warnings(), "deflicker was never run")
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals(emptyList(), c.warnings(), "up to date")
+        // The dialog is open: the edit is seen without anyone asking.
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        until("the warning") { c.warnings().isNotEmpty() }
+        val w = c.warnings().single()
+        assertEquals(rt, w.engineId)
+        assertTrue(w.canRun)
+        assertTrue(w.text.startsWith("Deflicker is out of date"), w.text)
+        assertTrue(c.summary.value.canStart, "a warning never stops the start")
+        assertTrue(c.summary.value.problems.isEmpty())
+        OffscreenRenderer.render("export-deflicker-stale", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
+        r.app.undo()
+        until("the warning to go after undo") { c.warnings().isEmpty() }
+        r.app.redo()
+        until("the warning again") { c.warnings().isNotEmpty() }
+        r.app.execute(EditCommand.ClearDeflicker)
+        until("the warning to go after clear") { c.warnings().isEmpty() }
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeBaseValue(exposure, SettingValue.Numeric(0.5)))
+        until("the warning after a base value edit") { c.warnings().isNotEmpty() }
+        r.app.execute(measured(DeflickerState.BEST_EFFORT))
+        until("no warning for a fresh best-effort result") { c.warnings().isEmpty() }
+        // Start works with the warning showing.
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(3.0)))
+        until("the warning before the start") { c.warnings().isNotEmpty() }
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun runDeflickerClosesTheDialogStartsARunAndKeepsTheChoices() = runBlocking {
+        val (r, c) = opened(6)
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        c.update { it.copy(fileName = "mine.mov", first = 2) }
+        until("the warning") { c.warnings().isNotEmpty() }
+        assertTrue(c.dialogOpen.value)
+        val job = assertNotNull(c.runDeflicker())
+        assertFalse(c.dialogOpen.value)
+        job.join()
+        assertNotNull(r.app.sequence.value!!.project.analysis, r.app.deflicker.controls.value.message)
+        assertNotEquals(DeflickerState.STALE, r.app.sequence.value!!.project.analysis!!.state)
+        c.open()
+        assertEquals("mine.mov", c.form.value.fileName)
+        assertEquals(2, c.form.value.first)
+        assertEquals(emptyList(), c.warnings())
+    }
+
+    @Test fun withTwoEnginesOnlyTheOutOfDateOneIsNamedAndOnlyTheActiveOneHasAButton() = runBlocking {
+        val (r, c) = twoEngines(5)
+        // Adobe's own record gets a result and then an edit; RawTherapee, the active one, is left alone.
+        r.engines.choose(EngineKind.ADOBE)
+        r.engines.confirmSwitch()
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.5)))
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        r.engines.confirmSwitch()
+        c.recompute()
+        val w = c.warnings().single()
+        assertEquals(adobe, w.engineId)
+        assertFalse(w.canRun)
+        assertTrue(w.text.startsWith("Adobe Photoshop") || w.text.contains("switch to"), w.text)
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        // Now the active one goes out of date as well: it, and only it, has the button.
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(1.5)))
+        c.recompute()
+        assertEquals(listOf(rt to true, adobe to false), c.warnings().map { it.engineId to it.canRun })
+        OffscreenRenderer.render("export-deflicker-two-engines", 700, 1500) { KeylapseTheme { ExportOverlay(c) } }
+        // Unticked engines are not named.
+        c.toggleEngine(adobe)
+        assertEquals(listOf(rt), c.warnings().map { it.engineId })
     }
 
     private fun ExportRun.results(): List<EngineResult> = assertIs<ExportRun.Results>(this).results

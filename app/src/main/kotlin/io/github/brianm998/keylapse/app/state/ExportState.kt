@@ -7,6 +7,7 @@ import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.export.lengthText
 import io.github.brianm998.keylapse.app.ui.export.rateText
 import io.github.brianm998.keylapse.app.ui.export.sizeText
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.project.Project
@@ -106,6 +107,12 @@ data class EngineSummary(
 /** One line of the engine list in the dialog: shown when two or more engines are set up. */
 data class EngineTick(val id: String, val name: String, val ticked: Boolean)
 
+/**
+ * A warning that an engine's deflicker is not up to date for the export. It never stops the start. [canRun] is true
+ * only for the active engine, the one the deflicker controller works on, and when no run is going on.
+ */
+data class DeflickerWarning(val engineId: String, val engineName: String, val text: String, val canRun: Boolean)
+
 /** What the choices come to, worked out from the open sequence and the engine. [problems] stop the start. */
 data class ExportSummary(
     val frames: Int = 0,
@@ -134,6 +141,8 @@ data class ExportSummary(
     val engines: List<EngineSummary> = emptyList(),
     /** The set-up engines to tick from; empty unless two or more are set up. */
     val engineChoices: List<EngineTick> = emptyList(),
+    /** Ticked engines whose deflicker is out of date or still running. Separate from [problems]: they do not stop the start. */
+    val deflickerWarnings: List<DeflickerWarning> = emptyList(),
 ) {
     val multiple: Boolean get() = engines.size > 1
     val canStart: Boolean get() = problems.isEmpty()
@@ -323,6 +332,35 @@ class ExportController(
         }
         scope.launch { engines.status.collect { recompute() } }
         scope.launch { engines.all.collect { recompute() } }
+        // The deflicker warning follows edits, undo and the deflicker run while the dialog is open.
+        scope.launch { app.sequence.collect { if (_dialog.value && !isRunning) recompute() } }
+        scope.launch { app.deflicker.controls.collect { if (_dialog.value && !isRunning) recompute() } }
+    }
+
+    /** Closes the dialog and starts a deflicker run of the active engine with its current options. The choices stay for the next time. */
+    fun runDeflicker(): Job? {
+        close()
+        return app.deflicker.start(session::deflickerEngine)
+    }
+
+    private fun deflickerWarnings(project: Project, ids: List<String>, multi: Boolean): List<DeflickerWarning> {
+        val running = app.deflicker.controls.value.progress != null
+        return ids.mapNotNull { id ->
+            val active = id == project.engine.id
+            val stale = (if (active) project.analysis else project.withEngine(project.engineRef(id)).analysis)?.state == DeflickerState.STALE
+            val name = engineName(id)
+            val prefix = if (multi) "$name: " else ""
+            when {
+                active && running -> DeflickerWarning(id, name, prefix + "Deflicker is running now. Its result will not be in this export.", canRun = false)
+                stale -> DeflickerWarning(
+                    id, name,
+                    prefix + "Deflicker is out of date: it was measured before your last edits. The export uses the old correction." +
+                        if (active) "" else " To run it again, switch to $name first.",
+                    canRun = active,
+                )
+                else -> null
+            }
+        }
     }
 
     /** Reads the render record of the open sequence off the calling thread. Call it when a sequence opens; it runs itself after each export. */
@@ -464,7 +502,7 @@ class ExportController(
         }
         val setUp = project.setUpEngines.map { it.id }
         val choices = if (setUp.size < 2) emptyList() else setUp.map { EngineTick(it, engineName(it), it in ids) }
-        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices)
+        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices, deflickerWarnings = deflickerWarnings(project, ids, ids.size > 1))
     }
 
     /** Ticks or unticks [id] in the engine list of the dialog. */

@@ -39,6 +39,8 @@ import io.github.brianm998.keylapse.app.ui.export.ExportStrip
 import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.ui.left.LeftPanel
 import io.github.brianm998.keylapse.app.ui.left.StepsFeed
+import io.github.brianm998.keylapse.app.ui.left.reveal
+import io.github.brianm998.keylapse.app.state.StepKind
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.ui.left.SessionLeftPanel
 import io.github.brianm998.keylapse.app.ui.start.FolderChooser
@@ -202,7 +204,7 @@ fun Workspace(
                     if (browser != null) browser.Tile(frame, modifier) else Box(modifier.background(KeylapseColors.Graph))
                 }
             }
-            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit) }
+            shell?.exports?.let { ExportOverlay(it, shell.chooseExportFolder, shell.copyToClipboard, shell.quit, showDeflicker = { update(layout.reveal(StepKind.Deflicker)) }) }
             shell?.let { SwitchEngineOverlay(it.session.engines) }
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
             shell?.testData?.let { TestDataOverlay(it, shell.quit) }
