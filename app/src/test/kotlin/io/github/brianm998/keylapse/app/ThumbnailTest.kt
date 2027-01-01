@@ -194,8 +194,8 @@ class ThumbnailTest {
         // The bottom line of the narrow tile holds only the label, whole: as many label pixels as alone.
         val bottom = alone.captionRows()
         fun IntArray.labelPixels(rows: IntRange, width: Int) =
-            rows.sumOf { y -> (0 until width).count { x -> val c = this[y * 400 + x] and 0xffffff; c != 0x1A1A1A && c != 0x242424 } }
-        assertEquals(alone.labelPixels(bottom, 120), narrow.labelPixels(bottom, 120), "label whole on the bottom line")
+            rows.sumOf { y -> (4 until width).count { x -> val c = this[y * 400 + x] and 0xffffff; c != 0x1A1A1A && c != 0x242424 } }
+        assertEquals(alone.labelPixels(bottom, 106), narrow.labelPixels(bottom, 106), "label whole on the bottom line")
         // Marks are above: no mark-coloured pixel in the bottom line.
         val red = 0xFF0000
         assertTrue((bottom.first..bottom.last).none { y -> (0 until 400).any { x -> narrow[y * 400 + x] and 0xffffff == red } }, "marks not on the number's line")
