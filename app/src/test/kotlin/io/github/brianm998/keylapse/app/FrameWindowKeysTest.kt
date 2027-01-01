@@ -11,7 +11,7 @@ import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
 import io.github.brianm998.keylapse.app.ui.shell.*
-import io.github.brianm998.keylapse.core.EngineRef
+import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.FrameRecord
 import io.github.brianm998.keylapse.project.Project
 import kotlinx.coroutines.test.runTest
@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /** Offscreen only; real window focus and the Mac menu bar are [UNTESTED]. */
 class FrameWindowKeysTest {
-    @OptIn(ExperimentalComposeUiApi::class)
+    @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
     @Test
     fun frameWindowKeysMoveByFrameAndIgnoreTheMainGridRows() = runTest {
         val app = AppState(backgroundScope)
