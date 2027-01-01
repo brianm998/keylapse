@@ -64,6 +64,48 @@ class PlaybackTest {
     }
 
     @Test
+    fun playWhileDetachedAdvancesAndLeavesTheMainView() = runBlocking {
+        val app = AppState(this)
+        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.setViewMode(ViewMode.COMPARE)
+        app.openFrameWindow()
+        app.setViewMode(ViewMode.COMPARE)
+        val raised = app.frameRaise.value
+        val player = Player(app, 10)
+        player.play()
+        assertEquals(PlaybackState.PLAYING, app.playback.value)
+        assertEquals(ViewMode.COMPARE, app.viewMode.value)
+        assertEquals(raised, app.frameRaise.value, "Play must not raise the window")
+        player.tick(0) { true }
+        player.tick(125_000_000) { true }
+        assertEquals(4, app.currentFrame.value)
+        // Grid and Compare switches, popping in and out: nothing here pauses, as the viewer's rule shows.
+        assertFalse(frameHidden(ViewMode.GRID, true))
+        assertFalse(frameHidden(ViewMode.COMPARE, true))
+        assertFalse(frameHidden(ViewMode.FRAME, true))
+        assertFalse(frameHidden(ViewMode.FRAME, false))
+        app.setViewMode(ViewMode.GRID)
+        assertEquals(PlaybackState.PLAYING, app.playback.value)
+        app.closeFrameWindow()
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+        assertEquals(false, frameHidden(app.viewMode.value, app.frameDetached.value))
+        app.openFrameWindow()
+        assertEquals(false, frameHidden(app.viewMode.value, app.frameDetached.value))
+        assertEquals(PlaybackState.PLAYING, app.playback.value)
+    }
+
+    @Test
+    fun dockedPlayGoesToFrameAndLeavingFramePauses() = runBlocking {
+        val app = AppState(this)
+        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.setViewMode(ViewMode.GRID)
+        Player(app, 10).play()
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+        assertTrue(frameHidden(ViewMode.GRID, app.frameDetached.value))
+        assertTrue(frameHidden(ViewMode.COMPARE, false))
+    }
+
+    @Test
     fun baseAndResolvedPreviewJobsDiffer(@TempDir dir: Path) {
         val src = Files.createDirectory(dir.resolve("src"))
         Files.write(src.resolve("1.raw"), byteArrayOf(1))
