@@ -85,8 +85,8 @@ class CurvesTest {
     fun smoothingOnlyChangesTargetAndAllLinesShareOneScale() {
         val before = mapOf(1 to -1.0, 2 to -3.0, 3 to -1.0)
         val after = before.mapValues { -2.0 }
-        val analysis = DeflickerAnalysis(before, 1, null, DeflickerState.CONVERGED, before = before, after = after)
-        val lines = lightCurves(4, emptyMap(), analysis, 9)
+        val analysis = DeflickerAnalysis(before, Smoothing.Fixed(1), null, DeflickerState.CONVERGED, before = before, after = after)
+        val lines = lightCurves(4, emptyMap(), analysis, Smoothing.Fixed(9))
         assertContentEquals(before.values.toList(), lines[0].values.take(3))
         assertTrue(lines[1].values[1] > -3.0)
         assertEquals(0.5, lines[2].unit(2))

@@ -5,7 +5,7 @@ import io.github.brianm998.keylapse.core.FrameInfo
 import io.github.brianm998.keylapse.core.ResolvedFrame
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
-import io.github.brianm998.keylapse.core.deflicker.smoothTarget
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.suggest.cameraExposure
 
 /** How a line is drawn besides its colour, so lines stay apart without colour. */
@@ -57,11 +57,11 @@ internal fun Series.runs(axis: FrameAxis, widthPx: Float): List<List<CurvePoint>
     return out
 }
 
-/** All three lines use the same EV scale. Only the target changes with the draft window. */
-internal fun lightCurves(count: Int, previews: Map<Int, Double>, result: DeflickerAnalysis?, window: Int): List<Series> {
+/** All three lines use the same EV scale. Only the target changes with the draft smoothing, computed by the same function as the run. */
+internal fun lightCurves(count: Int, previews: Map<Int, Double>, result: DeflickerAnalysis?, smoothing: Smoothing): List<Series> {
     fun samples(map: Map<Int, Double>) = DoubleArray(count) { map[it + 1] ?: Double.NaN }
     val before = samples(result?.before ?: previews)
-    val target = if (result?.window == window) samples(result.target) else smoothTarget(before, window)
+    val target = if (result?.smoothing == smoothing) samples(result.target) else smoothing.target(before)
     val after = samples(result?.after.orEmpty())
     for (i in target.indices) {
         if (before[i].isNaN() && result?.target?.containsKey(i + 1) != true) target[i] = Double.NaN
@@ -84,11 +84,11 @@ internal fun curveSeries(
     labels: Map<String, String>,
     keyframes: Map<String, Set<Int>>,
     analysis: DeflickerAnalysis? = null,
-    window: Int = 15,
+    smoothing: Smoothing = Smoothing.DEFAULT,
 ): List<Series> {
     val out = mutableListOf<Series>()
     out += Series(EXPOSURE, "Camera exposure", " EV", DoubleArray(frameCount) { cameraExposure(infos.getOrNull(it)) })
-    out += lightCurves(frameCount, luminance, analysis, window)
+    out += lightCurves(frameCount, luminance, analysis, smoothing)
     for ((id, label) in labels) {
         val values = DoubleArray(frameCount) { i ->
             (resolved.getOrNull(i)?.values?.get(id) as? SettingValue.Numeric)?.value ?: Double.NaN

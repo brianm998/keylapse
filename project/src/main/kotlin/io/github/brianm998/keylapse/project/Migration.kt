@@ -20,6 +20,9 @@ object Migration {
         5 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(6))) },
         // Version 7 adds the frames of each engine that are not reviewed yet; older files have none.
         6 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(7))) },
+        // Version 8 lets an analysis have no window (smoothing Auto). Every older analysis has a fixed window, which
+        // stays as it is, with its result; nothing is marked stale.
+        7 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(8))) },
     )
 
     /**

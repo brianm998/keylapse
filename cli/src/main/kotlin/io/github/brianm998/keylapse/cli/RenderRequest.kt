@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.FrameRange
 import io.github.brianm998.keylapse.core.deflicker.Area
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.render.deflicker.DeflickerOptions
@@ -108,8 +109,8 @@ data class RenderRequest(
                 return null
             }
             val defaults = DeflickerOptions()
-            val size = (window ?: defaults.window.toString()).toIntOrNull()?.takeIf { it > 0 }
-                ?: throw InputError("--deflicker-window needs a positive frame count")
+            val size = if (window == null || window.equals("auto", ignoreCase = true)) Smoothing.Auto
+            else Smoothing.Fixed(window.toIntOrNull()?.takeIf { it > 0 } ?: throw InputError("--deflicker-window needs auto or a positive frame count"))
             val limit = (tolerance ?: defaults.tolerance.toString()).toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
                 ?: throw InputError("--deflicker-tolerance needs a positive finite EV value")
             val rectangle = area?.let {

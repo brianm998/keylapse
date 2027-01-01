@@ -11,6 +11,7 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.deflicker.RelativeArea
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -181,7 +182,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 7
+    const val CURRENT_VERSION = 8
 
     internal val json = Json {
         prettyPrint = true
@@ -281,7 +282,8 @@ internal data class ReferenceDto(val left: Double, val top: Double, val right: D
 @Serializable
 internal data class AnalysisDto(
     val target: Map<Int, Double>,
-    val window: Int,
+    /** Frames of a fixed smoothing window; null is Auto (version 8 and later). */
+    val window: Int?,
     val area: AreaDto?,
     val state: String,
     val reference: ReferenceDto? = null,
@@ -318,13 +320,13 @@ private fun ValueDto.toValue(): SettingValue = when {
 }
 
 private fun AnalysisDto.toAnalysis() = DeflickerAnalysis(
-    target, window, area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(state),
+    target, window?.let { Smoothing.Fixed(it) } ?: Smoothing.Auto, area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(state),
     reference?.let { RelativeArea(it.left, it.top, it.right, it.bottom) },
     before, after, skipped, passes, rms,
 )
 
 private fun DeflickerAnalysis.toDto() = AnalysisDto(
-    target, window, area?.let { AreaDto(it.x, it.y, it.width, it.height) }, state.name,
+    target, (smoothing as? Smoothing.Fixed)?.frames, area?.let { AreaDto(it.x, it.y, it.width, it.height) }, state.name,
     reference?.let { ReferenceDto(it.left, it.top, it.right, it.bottom) },
     before, after, skipped, passes, rms,
 )
