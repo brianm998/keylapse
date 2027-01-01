@@ -82,7 +82,7 @@ How can Keylapse get its own empty catalog with no clicks? Lightroom 16.1 contai
 | Way | Judgement |
 |---|---|
 | Start Lightroom on an empty file named `.lrcat` | Rejected: Lightroom calls it corrupt and shows an error **[TESTED]** |
-| Build one from the structure of the catalog the user already has | **Chosen.** It opened with no dialogs, the plug-in started after 5.6 s, and 4 of 4 frames were exported **[TESTED, once]**. Always the right version, and nothing made by Adobe is shipped. Building takes 0.05 s |
+| Build one from the structure of the catalog the user already has | **Chosen.** Five newly built catalogs all opened; the plug-in started after 5.6 to 6.6 s, and each run exported 4 of 4 frames **[TESTED, 5 of 5]**. Four of the runs finished with no dialogs; in the other, Lightroom stayed open for about 11 minutes after the export and no report was written, for an unknown reason. Always the right version, and nothing made by Adobe is shipped. Building takes 0.05 s |
 | The same, with every setting that is not personal | Rejected: the catalog opened but the plug-in never started, and no message was seen **[TESTED, once]**. The cause is not known |
 | Ship a blank catalog with Keylapse | Rejected **[DESIGN]**: one per Lightroom version, and a catalog holds personal data, some of it encoded (the owner's name in the identity plate, a sync account id, paths, a hardware address) |
 | Click File > New Catalog by script | Rejected **[DESIGN]**: needs the Accessibility permission and breaks with menu changes or other languages |
@@ -94,7 +94,7 @@ Lightroom's start-up settings name the catalog it loads next, and after the firs
 
 Tested with Lightroom Classic 16.1, catalog version 1504001, Apple M5 Ultra, macOS 27.2, 2027-01-01. The source of the structure was the throwaway catalog, which Lightroom itself had made.
 
-**[UNTESTED]**: whether it opens every time; building from a large or old catalog, or after a Lightroom update that the user's catalog has not had yet; opening the user's catalog again afterwards; a user who has no catalog. Because the plug-in failed to start once, Keylapse must treat "not ready in time" as a normal error with clear guidance.
+**[UNTESTED]**: building from a large or old catalog, or after a Lightroom update that the user's catalog has not had yet; opening the user's catalog again afterwards; a user who has no catalog. Because the plug-in failed to start once (with the rejected build that copied more settings), Keylapse must treat "not ready in time" as a normal error with clear guidance.
 
 To repeat it, quit Lightroom and run `python3 scripts/spikes/lightroom/spike.py catalog`. It builds a new catalog and starts Lightroom three times (`--tries N`), and asks which dialogs appeared. Photoshop is not used. It reads only the throwaway catalog, never a real one.
 
