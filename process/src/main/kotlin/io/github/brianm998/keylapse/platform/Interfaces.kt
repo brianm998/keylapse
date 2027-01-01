@@ -56,3 +56,31 @@ interface FileCloner {
 fun interface CommandRunner {
     fun run(command: List<String>): Int?
 }
+
+/**
+ * Opens a finished file in the system's default program, or shows it in the file manager.
+ * Each returns null when the request was handed over, or the reason it failed, in words for the user.
+ * Paths are made absolute. Neither waits for the viewer to close.
+ */
+interface FileOpener {
+    fun open(path: Path): String?
+
+    fun reveal(path: Path): String?
+
+    /** The words on the button that calls [reveal]. */
+    val revealLabel: String
+}
+
+/** Starts a program with an argument list, never a shell string. Null when it started, else the reason. */
+fun interface ProgramLauncher {
+    /**
+     * Does not wait for the program to end, since a viewer may stay open. A program that ends within a moment with
+     * a non-zero code is a failure only when [trustExit] is set; Windows Explorer exits non-zero when it works.
+     */
+    fun launch(command: List<String>, trustExit: Boolean): String?
+}
+
+/** The system's own "open with the default program" call (`java.awt.Desktop` on Windows). True when it was handed over. */
+fun interface DesktopOpener {
+    fun open(file: java.io.File): Boolean
+}

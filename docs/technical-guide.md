@@ -483,6 +483,8 @@ repeat up to 5 times:
 
 ## 7. Video export
 
+**Opening the results.** `FileOpener` (`platform/Interfaces.kt`, implemented in `platform/FileOpeners.kt`, picked by `Platform.forSystem`) has `open`, `reveal` and the reveal button's words; each returns null or the reason. Paths are made absolute and checked to exist just before; programs start through `ProgramLauncher` with an argument list and are not waited for (a run that ends within 2 s with a non-zero code is a failure, except Explorer's). `ExportController.openFile/revealFile` run on the IO dispatcher and keep a note per path for the dialog. `Wiring.opener` is `NoFileOpener` unless given; tests pass `RecordingOpener`. A `Path` is an `Iterable`, so never remove one from a map with `-`. **[UNTESTED]** with real viewers on each system.
+
 10-bit ProRes 422 HQ from 16-bit TIFFs **[TESTED]**:
 
 ```bash

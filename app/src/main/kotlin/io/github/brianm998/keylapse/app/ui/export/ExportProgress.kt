@@ -1,6 +1,12 @@
 package io.github.brianm998.keylapse.app.ui.export
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
+import java.nio.file.Path
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
@@ -71,8 +77,8 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                     },
                     dim = false,
                 )
-                r.file?.let { Note("${r.frames} frames: $it") }
-                r.photos?.let { Note("${r.frames} photos: $it") }
+                r.file?.let { VideoLinks(controller, "${r.frames} frames: ", it) }
+                r.photos?.let { PhotosLinks(controller, "${r.frames} photos: ", it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ActionButton("Done") { controller.dismissResult(); controller.close() }
                 }
@@ -125,7 +131,13 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                 )
                 if (r.results.size < r.expected) Note("This shows the ${r.results.size} engines made in this go; the others of the export are not listed here.")
                 r.results.forEach { res ->
-                    Note(res.text, bright = res.state != EngineResult.State.FINISHED)
+                    if (res.hasLinks) {
+                        Note("${ExportController.engineName(res.engine)}: finished")
+                        res.file?.let { VideoLinks(controller, "video ", it) }
+                        res.photos?.let { PhotosLinks(controller, "photos ", it) }
+                    } else {
+                        Note(res.text, bright = true)
+                    }
                     if (res.state == EngineResult.State.INCOMPLETE) FrameList(res.missing)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,6 +149,44 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
             }
         }
     }
+}
+
+/** The finished video: its path plays it, and a button beside it shows it in the file manager. */
+@Composable
+private fun VideoLinks(controller: ExportController, prefix: String, file: Path) {
+    val notes by controller.openNotes.collectAsState()
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Note(prefix)
+            Box(Modifier.weight(1f, fill = false)) { PathLink(file, "Play video ${file.fileName}") { controller.openFile(file) } }
+            ActionButton(controller.revealLabel) { controller.revealFile(file) }
+        }
+        notes[file]?.let { Note(it, bright = true) }
+    }
+}
+
+/** The finished photo folder: its path opens the folder. */
+@Composable
+private fun PhotosLinks(controller: ExportController, prefix: String, folder: Path) {
+    val notes by controller.openNotes.collectAsState()
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Note(prefix)
+            Box(Modifier.weight(1f, fill = false)) { PathLink(folder, "Open photo folder ${folder.fileName}") { controller.openFile(folder) } }
+        }
+        notes[folder]?.let { Note(it, bright = true) }
+    }
+}
+
+/** A path as a link: pointer cursor, underline, keyboard focus (Enter clicks it) and a spoken name. */
+@Composable
+private fun PathLink(path: Path, description: String, onClick: () -> Unit) {
+    Text(
+        path.toString(), color = KeylapseColors.Text, fontSize = 12.sp, textDecoration = TextDecoration.Underline,
+        modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+    )
 }
 
 /** One stage of the export: a symbol as well as colour, its count, the time left for the current one, and a bar while it works. */
