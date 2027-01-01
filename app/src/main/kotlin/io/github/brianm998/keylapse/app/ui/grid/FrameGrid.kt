@@ -48,7 +48,7 @@ internal fun FrameGrid(
             browser.columns = columns
         }
     }
-    DisposableEffect(browser) { onDispose { browser.grid = emptySet(); browser.columns = 1 } }
+    DisposableEffect(browser) { onDispose { browser.grid = emptySet(); browser.columns = 0 } }
     // Scrolls to the shown frame nearest to the current one, and again whenever the shown list changes.
     LaunchedEffect(current, browser.size, browser, shown, fit) {
         val target = shown.nearestPosition(current)

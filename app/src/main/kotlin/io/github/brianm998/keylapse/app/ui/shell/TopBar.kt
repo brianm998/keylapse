@@ -14,11 +14,12 @@ import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 
 @Composable
-internal fun TopBar(mode: ViewMode, select: (ViewMode) -> Unit, title: String = "No sequence", onExport: (() -> Unit)? = null) {
+internal fun TopBar(mode: ViewMode, select: (ViewMode) -> Unit, title: String = "No sequence", onExport: (() -> Unit)? = null, detached: Boolean = false) {
     Row(Modifier.fillMaxWidth().height(40.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { Label(title) }
         views.forEach { (id, view) ->
+            if (detached && id == ViewMode.FRAME) return@forEach
             val selected = id == mode
             Box(Modifier.background(if (selected) KeylapseColors.Selected else KeylapseColors.Panel, RoundedCornerShape(4.dp))
                 .selectable(selected, role = Role.Tab) { select(id) }.padding(horizontal = 14.dp, vertical = 4.dp)) {

@@ -31,7 +31,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 - Vibrance and Saturation sliders for both engines, in a **Color** group with Temperature and Tint. Command-line names `vibrance` and `saturation` (Adobe) and `rt-vibrance` and `rt-saturation` (RawTherapee). An export interrupted by an older version is refused with a reason and must be started again.
 - Boost: a view-only switch (playback bar button, View > Boost, Command/Ctrl+B) that shows photos at maximum vibrance and saturation while you set white balance. It is labelled on the photo, paused during playback, off when a sequence is opened or closed, and never affects the project or the export.
 - Tone and Presence sliders, each shown only after it passed the slider check. Adobe: Contrast, Highlights, Shadows, Whites, Blacks (**Tone**), Clarity and Dehaze (**Presence**); command-line names `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `clarity`, `dehaze`. RawTherapee: Brightness, Contrast, Black point and Shadows/Highlights (**Tone**); names `rt-brightness`, `rt-contrast`, `rt-black`, `rt-highlights`, `rt-shadows`. All start at 0 and leave the picture as it was.
-- **All frames | Keyframes** selector at the right end of the playback bar, always visible (the transport controls scroll, it does not). It filters the grid, filmstrip and curves together, shows `12 of 832` when Keyframes is selected, and agrees with View > Show only keyframes (Command/Ctrl+K).
+- **All frames | Keyframes** selector at the right end of the playback bar, always visible (the transport controls scroll, it does not). It filters the grid, filmstrip and curves together, shows the current keyframe's number and the number of keyframes, such as `21/30` (`–/30` when the current frame is not a keyframe, nothing with no keyframes), in both modes, in a fixed width so the controls do not move, and agrees with View > Show only keyframes (Command/Ctrl+K).
 - Grid tiles show temperature and tint, with ◆ for values keyed on that frame, when **Keyframes** is selected in the playback bar selector; nothing changes with **All frames**.
 - Grid **Fit** button beside the Thumbnail size slider: shows all shown frames as large as possible without scrolling (down to the minimum photo size). On by default with **Keyframes** selected, off with **All frames**; moving the slider turns it off.
 
@@ -39,6 +39,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Changed
 
+- In the single-photo view, Up and Down no longer change the frame or the selection (Left and Right do). In the grid they still move one row.
 - The Keyframes tab is gone from the top bar (Command/Ctrl+4 is unassigned). Choose **Keyframes** in the playback bar selector and open **Grid** instead: it fits the keyframed frames and shows their temperature and tint. A saved window layout that had Keyframes open now opens in Grid.
 - Dragging a slider in Boost mode now shows real boosted renders instead of an estimate.
 

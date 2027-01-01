@@ -55,6 +55,7 @@ internal class FrameBrowser(
     keyframeState: State<Set<Int>>,
     shownState: State<ShownFrames>,
     unreviewedState: State<Set<Int>> = mutableStateOf(emptySet()),
+    keyframeListState: State<ShownFrames> = mutableStateOf(ShownFrames.of(emptyList(), sequence.frameCount)),
 ) {
     val current by currentState
     /** Boost is on and nothing plays: tiles show boosted pictures where they are ready. */
@@ -67,6 +68,9 @@ internal class FrameBrowser(
 
     /** The frames the filmstrip and the grid list. Backed by state, so views follow the filter and the keyframes. */
     val shown by shownState
+
+    /** The keyframe frames of the active engine whatever the filter is; the playback bar's `K/N` reads it. */
+    val keyframeList by keyframeListState
     val count = sequence.frameCount
     val cache = ThumbnailCache()
     val focus = FocusRequester()
@@ -75,7 +79,9 @@ internal class FrameBrowser(
 
     /** Frames some dialog shows, so their previews are made too. */
     var extra by mutableStateOf(emptySet<Int>())
-    var columns = 1
+
+    /** Columns of the grid on screen; 0 when no grid is shown, and then Up and Down do nothing. A one-column grid has 1. */
+    var columns = 0
     var size by mutableFloatStateOf(152f)
     private val fitOverrides = mutableStateMapOf<FrameFilter, Boolean>()
 
@@ -99,6 +105,8 @@ internal class FrameBrowser(
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
     fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
+        // Without a grid Up and Down are handled but move nothing; false could let Compose move the keyboard focus.
+        if (columns == 0 && (key == Key.DirectionUp || key == Key.DirectionDown)) return true
         val shown = shown
         val current = app.currentFrame.value
         val last = shown.size - 1
@@ -133,6 +141,15 @@ internal class SequenceShape(val sequence: OpenSequence) {
 internal fun rememberShape(app: AppState): State<SequenceShape?> =
     app.sequence.collectAsState().let { open -> remember(app) { derivedStateOf(structuralEqualityPolicy()) { open.value?.let(::SequenceShape) } } }
 
+/** The keyframe frames of the active engine, whatever the filter; a slider step leaves them equal and so does not invalidate readers. */
+@Composable
+internal fun rememberKeyframeList(app: AppState): State<ShownFrames> {
+    val open = app.sequence.collectAsState()
+    val sorted = remember(app) { derivedStateOf { open.value?.project?.keyframes?.let { keyframeFrames(it) }.orEmpty() } }
+    val count = remember(app) { derivedStateOf { open.value?.frameCount ?: 0 } }
+    return remember(app) { derivedStateOf(structuralEqualityPolicy()) { ShownFrames.of(sorted.value, count.value) } }
+}
+
 /** The frames shown by the current filter. The same list drives the filmstrip, the grid and the curves. */
 @Composable
 internal fun rememberShown(app: AppState): State<ShownFrames> {
@@ -164,12 +181,13 @@ internal fun rememberBrowser(
     val keyframes = remember(app) { derivedStateOf { open.value?.project?.keyframes?.let { keyframeFrames(it).toSet() }.orEmpty() } }
     val unreviewed = remember(app) { derivedStateOf { open.value?.project?.unreviewed.orEmpty() } }
     val shown = rememberShown(app)
+    val keyframeList = rememberKeyframeList(app)
     val boost = app.boost.collectAsState()
     val playback = app.playback.collectAsState()
     val boostActive = rememberUpdatedState(boostShown(boost.value, playback.value))
     val browser = remember(app, sequence.file, sequence.project.frames, metadata, queue, boosted) {
         FrameBrowser(app, sequence, queue, boosted, boostActive, onViewport ?: { c, v -> if (queue != null) queue.setViewport(c, v) },
-            metadata, current, selection, keyframes, shown, unreviewed)
+            metadata, current, selection, keyframes, shown, unreviewed, keyframeList)
     }
     LaunchedEffect(browser) {
         browser.focus.requestFocus()
