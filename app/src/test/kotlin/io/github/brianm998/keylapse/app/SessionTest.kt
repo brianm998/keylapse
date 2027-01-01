@@ -43,6 +43,8 @@ class SessionTest {
     private val rigs = ArrayList<TestRig>()
     private fun rig(block: TestRig.() -> Unit = {}) = TestRig().apply(block).also { rigs += it }
 
+    /** A rig whose status writes finish on the calling thread, for tests that read, move or delete the status file. */
+    private fun statusRig(block: TestRig.() -> Unit = {}) = TestRig(synchronousStatus = true).apply(block).also { rigs += it }
     @AfterTest fun clean() = rigs.forEach { it.close() }
 
     @Test fun importedSequenceRendersIntoTheWorkingCache() = runBlocking {
@@ -425,7 +427,7 @@ class SessionTest {
     }
 
     @Test fun theRecentListShowsTheLastKnownStatusAlsoAfterARestart() = runBlocking {
-        val r = rig { photos("a.ARW", "b.ARW") }
+        val r = statusRig { photos("a.ARW", "b.ARW") }
         r.session.importFolder(r.source).join()
         r.brighten(1.5)
         r.session.updateLive(r.app.sequence.value!!.file, io.github.brianm998.keylapse.app.thumbs.EngineProgress(1, 1, 0), null)
@@ -436,7 +438,7 @@ class SessionTest {
     }
 
     @Test fun editingAfterAnExportSaysSo() = runBlocking {
-        val r = rig { photos("a.ARW", "b.ARW") }
+        val r = statusRig { photos("a.ARW", "b.ARW") }
         r.session.importFolder(r.source).join()
         r.record()
         assertTrue(assertNotNull(r.session.status.value.values.single().line()).endsWith("Exported"))
@@ -462,7 +464,7 @@ class SessionTest {
     }
 
     @Test fun anEntryWithoutASummaryShowsOnlyItsNameAndNothingIsWrittenToTheSource() = runBlocking {
-        val r = rig { photos("a.ARW") }
+        val r = statusRig { photos("a.ARW") }
         val before = r.sourceSnapshot()
         r.session.importFolder(r.source).join()
         val file = r.app.sequence.value!!.file
@@ -477,7 +479,7 @@ class SessionTest {
     }
 
     @Test fun theStartScreenShowsTheStatusLineOffscreen() = runBlocking {
-        val r = rig { photos("a.ARW", "b.ARW") }
+        val r = statusRig { photos("a.ARW", "b.ARW") }
         r.session.importFolder(r.source).join()
         r.brighten(1.0)
         r.closeAndRead()
