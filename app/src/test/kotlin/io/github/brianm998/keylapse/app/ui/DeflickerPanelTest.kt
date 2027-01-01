@@ -10,10 +10,12 @@ import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.ReferenceAreaOverlay
 import io.github.brianm998.keylapse.app.ui.right.DeflickerPanel
+import io.github.brianm998.keylapse.app.ui.right.deflickerStatusLine
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.*
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.project.*
+import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import kotlinx.coroutines.*
 import java.nio.file.Files
@@ -105,6 +107,127 @@ class DeflickerPanelTest {
         } finally {
             scene.close()
             app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    /** A project of six frames, frames 1 and 2 not yet reviewed, and an engine that waits at frame 2 until [gate] opens. */
+    private class Gated(val root: java.nio.file.Path, val scope: CoroutineScope) {
+        val gate = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Unit>()
+        private val fake = FakeEngine(root.resolve("engine"))
+        val engine = object : io.github.brianm998.keylapse.engine.RawEngine by fake {
+            override suspend fun renderPreviews(jobs: List<io.github.brianm998.keylapse.engine.FrameJob>, longEdge: Int) =
+                if (jobs.none { it.index == 2 }) fake.renderPreviews(jobs, longEdge)
+                else { reached.complete(Unit); gate.await(); fake.renderPreviews(jobs, longEdge) }
+        }
+        val cache = PreviewCache(root.resolve("cache"), 10_000_000)
+        val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        val original: Project
+        val app: AppState
+
+        init {
+            val source = Files.createDirectory(root.resolve("photos"))
+            val frames = (1..6).map { FrameRecord(Files.createFile(source.resolve("f$it")).fileName.toString(), 0, 0) }
+            val keys = KeyframeLayer(listOf(Keyframes(key, frames.indices.map {
+                Keyframe(it + 1, SettingValue.Numeric(if (it % 2 == 0) .2 else -.2))
+            })))
+            original = Project(source.toString(), frames, EngineRef("fake", "1.0"),
+                engines = mapOf("fake" to EngineRecord(keyframes = keys, unreviewed = setOf(1, 2))))
+            app = AppState(scope, saveFile = { _, _ -> })
+            app.open(root.resolve("project"), original)
+        }
+    }
+
+    @Test
+    fun editsThatDoNotMatterDoNotStopARunAndAreKeptWithItsResult() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val t = Gated(root, this)
+        try {
+            val running = t.app.deflicker.start { t.engine to t.cache }!!
+            withTimeout(10000) { t.reached.await() }
+            assertTrue(t.app.markReviewed(setOf(1)))
+            assertTrue(t.app.setExportPhotoFormat("TIFF8"))
+            delay(200)
+            assertTrue(running.isActive)
+            assertNull(t.app.deflicker.controls.value.message)
+            t.gate.complete(Unit)
+            withTimeout(10000) { running.join() }
+            val done = t.app.sequence.value!!.project
+            assertNotNull(done.analysis, t.app.deflicker.controls.value.message)
+            assertEquals(setOf(2), done.unreviewed)
+            assertEquals("TIFF8", done.exportPhotoFormat)
+            assertSame(t.original.keyframes, done.keyframes)
+            assertEquals(1, t.app.history.value!!.position)
+        } finally {
+            t.app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aKeyframeEditUndoOrEngineSwitchStopsTheRunBeforeTheStageEndsAndAppliesNothing() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val t = Gated(root, this)
+        try {
+            suspend fun stopped(change: () -> Unit) {
+                val running = t.app.deflicker.start { t.engine to t.cache }!!
+                withTimeout(10000) { t.reached.await() }
+                change()
+                // The gate stays shut: the run ends because it was stopped, not because the stage finished.
+                withTimeout(10000) { running.join() }
+                assertFalse(t.gate.isCompleted)
+                assertEquals(STOPPED_BY_EDIT, t.app.deflicker.controls.value.message)
+                assertNull(t.app.sequence.value!!.project.analysis)
+                assertTrue(t.app.sequence.value!!.project.deflicker.offsets.isEmpty())
+            }
+            stopped { t.app.execute(EditCommand.ChangeKeyframe("exposure", 1, SettingValue.Numeric(.4))) }
+            assertEquals(1, t.app.history.value!!.position)
+            stopped { t.app.undo() }
+            assertEquals(0, t.app.history.value!!.position)
+            stopped { t.app.execute(EditCommand.ChangeBaseValue(ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5500.0)), SettingValue.Numeric(5000.0))) }
+            t.app.deflicker.start { t.engine to t.cache }!!.also {
+                withTimeout(10000) { t.reached.await() }
+                t.app.closeSequence()
+                withTimeout(10000) { it.join() }
+            }
+            assertNull(t.app.sequence.value)
+        } finally {
+            t.app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun statusLineShowsStageFramesAndTimeLeftOnlyWhenKnown() {
+        val pass = DeflickerProgress(2, 0.1, DeflickerStage.PASS, 240, 832, 240)
+        assertEquals("Pass 2 of at most 5 · 240 of 832 · about 4 min 0 s left in this pass", deflickerStatusLine(pass))
+        assertEquals("Pass 2 of at most 5 · 240 of 832", deflickerStatusLine(pass.copy(secondsLeft = null)))
+        assertEquals("Measuring before correction · 0 of 832", deflickerStatusLine(DeflickerProgress(0, null, DeflickerStage.MEASURE, 0, 832)))
+        assertEquals("Testing the photos’ response · 12 of 832", deflickerStatusLine(DeflickerProgress(0, null, DeflickerStage.RESPONSE, 12, 832)))
+        assertEquals("Measuring before correction…", deflickerStatusLine(DeflickerProgress()))
+        assertNull(stageSecondsLeft(12, 832, 2_000_000_000L))
+        assertNull(stageSecondsLeft(6, 832, 60_000_000_000L))
+        assertNull(stageSecondsLeft(832, 832, 60_000_000_000L))
+        assertEquals(10L, stageSecondsLeft(24, 72, 5_000_000_000L))
+    }
+
+    @Test
+    fun theStatusLineAndBarAreDrawnOffscreenWhileRunning() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val t = Gated(root, this)
+        val scene = ImageComposeScene(240, 600, Density(1f)) { KeylapseTheme { DeflickerPanel(t.app) {} } }
+        try {
+            val running = t.app.deflicker.start { t.engine to t.cache }!!
+            withTimeout(10000) { t.reached.await() }
+            withTimeout(10000) { while (t.app.deflicker.controls.value.progress?.total != 6) delay(5) }
+            scene.render().close()
+            assertEquals(DeflickerStage.MEASURE, t.app.deflicker.controls.value.progress!!.stage)
+            running.cancel()
+            running.join()
+        } finally {
+            scene.close()
+            t.app.close()
             root.toFile().deleteRecursively()
         }
     }

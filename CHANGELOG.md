@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- Deflicker shows its stage (measuring, testing the response to exposure, passes 1 to 5), a progress bar, frames done of the total and, once known, the time left in that stage. It keeps running through changes that do not matter to it (reviewing keyframes, the export photo format) and keeps them with its result, and stops at once, applying nothing, when the keyframes, base values, engine or frames change. Tested offscreen with the fake engine; not tried on a real screen or with real engines [UNTESTED].
 - While Boost is shown, the Vibrance and Saturation sliders show the engine's maximum, are disabled and say "Set to maximum by Boost", so they can no longer write keyframes that do nothing on screen. The real values return when Boost goes off or playback runs. Turning Boost on mid-drag ends the drag as one undo step.
 - Pressing a slider or arrow key again before the sharp render has arrived goes on with the last drag's sharp picture instead of starting from a softer or older one. A change of frame, engine, control, Boost or any other setting in between starts afresh.
 - The right panel's label column is wider, so "Temperature" stays on one line. Longer RawTherapee labels may still wrap to two lines.
