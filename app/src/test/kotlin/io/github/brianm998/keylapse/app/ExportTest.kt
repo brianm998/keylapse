@@ -7,6 +7,7 @@ import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.state.EngineResult
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ExportRun
+import io.github.brianm998.keylapse.app.state.StageCount
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.export.ExportOverlay
 import io.github.brianm998.keylapse.app.ui.export.ExportPreset
@@ -15,6 +16,7 @@ import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
@@ -488,6 +490,31 @@ class ExportTest {
         assertIs<ExportRun.Finished>(again.run.value, again.diagnostics())
         assertTrue(asked.all { it == PhotoFormat.JPEG }, "$asked")
         assertEquals(PhotoFormat.JPEG, again.form.value.photoFormat)
+    }
+
+    @Test fun theRunKnowsItsStagesAndDiagnosticsNameTheStageWhileJoiningOrCompressing() = runBlocking {
+        for (compress in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            val (r, c) = opened(30) {
+                if (compress) encoder.beforeTranscode = { gate.complete(Unit); awaitCancellation() }
+                else encoder.beforeJoin = { gate.complete(Unit); awaitCancellation() }
+            }
+            val job = c.start()!!
+            gate.await()
+            val wanted = if (compress) RenderStage.COMPRESS else RenderStage.JOIN
+            until("the $wanted stage") { (c.run.value as? ExportRun.Running)?.stage?.stage == wanted }
+            val running = c.run.value as ExportRun.Running
+            // Sharing makes an HEVC video: all four stages, the earlier ones full, the frame count unchanged.
+            assertEquals(listOf(RenderStage.DEVELOP, RenderStage.ENCODE, RenderStage.JOIN, RenderStage.COMPRESS), running.stages.map { it.stage })
+            assertEquals(StageCount(RenderStage.DEVELOP, 30, 30), running.stages[0])
+            assertEquals(StageCount(RenderStage.ENCODE, 30, 30), running.stages[1])
+            assertEquals(30, running.done)
+            assertEquals(1f, running.fraction)
+            val text = c.diagnostics()
+            assertTrue("stage ${wanted.name}" in text, text)
+            c.cancel()
+            job.join()
+        }
     }
 
     @Test fun theDialogRendersOfflineForTheChoicesTheProgressAndTheQuitQuestion() = runBlocking {
