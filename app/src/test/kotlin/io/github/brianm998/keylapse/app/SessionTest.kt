@@ -412,10 +412,11 @@ class SessionTest {
         r.assertFollows()
     }
 
-    private fun TestRig.closeAndRead(): String? {
+    private suspend fun TestRig.closeAndRead(): String? {
         val file = app.sequence.value!!.file
         app.closeSequence()
         session.flushStatus()
+        session.awaitStatusWrites()
         return session.status.value[io.github.brianm998.keylapse.app.state.SequenceStatusStore.key(file)]?.line()
     }
 
@@ -434,7 +435,10 @@ class SessionTest {
         val line = r.closeAndRead()
         assertEquals("2 frames · 1 keyframe · Previews 1 of 2 · Not deflickered · Not exported", line)
         val restarted = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
-        assertEquals(line, restarted.status.value.values.single().line())
+        val file = r.root.resolve("sequence-status.json")
+        val seen = "status file: " + (if (Files.exists(file)) Files.readString(file) else "no file") + "; recent: " + r.session.recent.value.map { it.file }
+        assertEquals(1, restarted.status.value.size, seen)
+        assertEquals(line, restarted.status.value.values.single().line(), seen)
     }
 
     @Test fun editingAfterAnExportSaysSo() = runBlocking {

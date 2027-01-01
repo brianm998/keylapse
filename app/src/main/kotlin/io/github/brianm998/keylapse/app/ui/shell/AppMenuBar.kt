@@ -60,7 +60,7 @@ fun appMenuModel(i: AppMenuInputs): List<MenuGroup> {
         add(MenuEntry("Quit", run = i.quit))
     }
     val rest = i.commands.groupBy { it.menu }.map { (name, items) ->
-        val entries = items.map { MenuEntry(it.label, it.keys, run = it.invoke) }
+        val entries = items.map { MenuEntry(it.title(), it.keys, enabled = it.enabled(), run = it.invoke) }
         MenuGroup(name, if (name == "Edit") entries + MenuEntry("Suggest Keyframes…", enabled = i.hasSequence, opensInMain = true, separatorBefore = true, run = i.suggest) else entries)
     }
     val help = MenuGroup(i.helpTitle, listOf(

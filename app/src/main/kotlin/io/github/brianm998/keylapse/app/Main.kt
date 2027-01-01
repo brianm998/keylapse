@@ -146,9 +146,13 @@ fun ApplicationScope.KeylapseWindow() {
         val recent by session.recent.collectAsState()
         val busy by session.importState.collectAsState()
         val opened by app.sequence.collectAsState()
+        val frameOut by app.frameDetached.collectAsState() // read so the View item's label follows it
         val testDataMenu = remember(showSettings, opened, exports.run.collectAsState().value) { testData.menu() }
         // One definition for both windows; the frame window gets the same list with its own folder chooser.
-        fun menuFor(chooser: TitledFolderChooser) = appMenuModel(AppMenuInputs(
+        fun menuFor(chooser: TitledFolderChooser): List<MenuGroup> {
+            // Reading the state here makes the View item's label follow the window.
+            @Suppress("UNUSED_VARIABLE") val windowOut = frameOut
+            return appMenuModel(AppMenuInputs(
             meta = meta, commands = commands,
             recent = recent.map { r -> r.label to { session.openProject(r.file) } },
             hasSequence = opened != null,
@@ -162,7 +166,8 @@ fun ApplicationScope.KeylapseWindow() {
             settings = { showSettings = true }, suggest = { suggest.open() },
             about = { showAbout = true }, guide = { showGuide = true },
             quit = { if (exports.requestQuit() && testDataCopy.requestQuit()) quit() },
-        ))
+            ))
+        }
         MenuBar { AppMenuBar(menuFor(folderChooser)) }
         val mainWindow = window
         if (showAbout) {
