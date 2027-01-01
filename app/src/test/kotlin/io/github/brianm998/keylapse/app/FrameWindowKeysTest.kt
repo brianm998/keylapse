@@ -33,9 +33,12 @@ class FrameWindowKeysTest {
             Project("/photos/seq", (1..20).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val viewer = Viewer(app, 20, backgroundScope)
         var columns = 0
-        var focused = "?"
+        var got = 0
+        var handled = "none"
+        var direct = "none"
         val scene = ImageComposeScene(400, 300, Density(1f)) {
             rememberBrowser(app)?.let { browser ->
+                if (direct == "none") { app.setCurrentFrame(5); direct = "move=" + browser.move(Key.DirectionRight, false, false, 0) + " now " + app.currentFrame.value }
                 // The main window shows a grid of 4 columns; the frame window must not move by row.
                 remember { browser.columns = 4 }
                 FrameWindowContent(viewer, browser)
@@ -56,7 +59,7 @@ class FrameWindowKeysTest {
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
             repeat(4) { scene.render().close() }
             app.setCurrentFrame(5); repeat(4) { scene.render().close() }
-            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value)
+            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value, "direct=$direct")
             press(Key.DirectionLeft); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionDown); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionUp); assertEquals(5, app.currentFrame.value)
