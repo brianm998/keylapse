@@ -46,9 +46,17 @@ class ProxyBuilderTest {
     }
 
     @AfterTest fun cleanup() {
+        // Stop every builder and wait for it, so no converter process or scratch file still holds the
+        // temp root (Windows refuses to delete open files); then retry the delete a few times.
+        runBlocking { builders.forEach { it.close(); it.join() } }
         scope.cancel()
-        root.toFile().deleteRecursively()
+        repeat(20) {
+            if (root.toFile().deleteRecursively() || !Files.exists(root)) return
+            Thread.sleep(100)
+        }
     }
+
+    private val builders = mutableListOf<ProxyBuilder>()
 
     private val fakeConverter get() = ProxyConverter(listOf(java, "-cp", classpath, FakeMosaicConverter::class.java.name, log.toString()), "19.1", copier)
 
@@ -66,6 +74,7 @@ class ProxyBuilderTest {
         chunk: Int = 12,
         userChunk: Int = 4,
     ) = ProxyBuilder(scope, converter, store, scratch, disk = disk, chunkSize = chunk, userChunkSize = userChunk, stallTimeout = stall)
+        .also { builders += it }
 
     private fun calls(): List<String> = if (Files.exists(log)) Files.readAllLines(log).filter { it.isNotBlank() } else emptyList()
 
@@ -268,7 +277,8 @@ class ProxyBuilderTest {
         val b = builder(s, disk = DiskSpace { 1000 })
         b.setFrames(frames("ok"))
         until("the reason") { b.status.value.reason != null }
-        assertTrue("disk space" in b.status.value.reason!!)
+        val reason = b.status.value.reason
+        assertTrue(reason != null && "disk space" in reason, "expected a disk space reason, got: $reason")
         runBlocking { delay(500) }
         assertEquals(emptyList(), calls())
         assertEquals(0, s.count)
