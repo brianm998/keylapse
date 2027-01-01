@@ -149,6 +149,8 @@ tasks.withType<Test>().configureEach {
     outputs.upToDateWhen { false }
     // Interface tests must never open a window: any AWT window then throws HeadlessException.
     systemProperty("java.awt.headless", "true")
+    // Timing-sensitive interface tests share the runner's few cores: one test JVM, one class at a time (task 5006).
+    maxParallelForks = 1
     systemProperty("keylapse.test.outputDir", layout.buildDirectory.dir("test-renders").get().asFile.absolutePath)
 }
 

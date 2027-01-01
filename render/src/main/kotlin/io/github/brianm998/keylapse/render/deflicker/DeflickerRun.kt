@@ -5,9 +5,8 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
-import io.github.brianm998.keylapse.core.deflicker.deflickerStep
 import io.github.brianm998.keylapse.core.deflicker.estimateGain
-import io.github.brianm998.keylapse.core.deflicker.smoothTarget
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
@@ -26,11 +25,14 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.sqrt
 
-data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val tolerance: Double = 0.01, val reference: RelativeArea? = null) {
+data class DeflickerOptions(val smoothing: Smoothing = Smoothing.DEFAULT, val area: Area? = null, val tolerance: Double = 0.01, val reference: RelativeArea? = null, val frameLimit: Double = 0.02) {
     init {
         require(area == null || reference == null)
-        require(window > 0 && tolerance.isFinite() && tolerance > 0)
+        require(tolerance.isFinite() && tolerance > 0)
+        require(frameLimit.isFinite() && frameLimit > 0)
     }
 }
 
@@ -58,6 +60,8 @@ data class DeflickerResult(
     val rms: Double?,
     val skipped: Map<Int, String>,
     val clamped: Set<Int>,
+    /** Usable frames still further than [DeflickerOptions.frameLimit] from their target. */
+    val overLimit: Set<Int> = emptySet(),
 )
 
 /** [baseline] contains engine jobs resolved without deflicker. Only publish the returned layer on success. */
@@ -116,7 +120,7 @@ class DeflickerRun(
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()
             val first = measure.read(baseline, skipped, stage(DeflickerStage.MEASURE))
-            val curve = smoothTarget(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN }, options.window)
+            val curve = options.smoothing.target(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN })
             val target = first.keys.associateWith { curve[it - baseline.first().index] }
             val active = first.keys.sorted().toMutableList()
             val best = first.toMutableMap()
@@ -137,45 +141,78 @@ class DeflickerRun(
                 gain = estimateGain(DoubleArray(values.size), DoubleArray(values.size) { values[it] * PROBE_STEP }, PROBE_STEP)
             }
             var rms: Double? = null
+            // Each frame's own response (measured EV per EV of exposure): the probe first, then its last two measurements.
+            val gains = accepted.mapValues { it.value.coerceIn(GAIN_MIN, GAIN_MAX) }.toMutableMap()
+            val fails = mutableMapOf<Int, Int>()
+            val finished = mutableSetOf<Int>()
+            fun error(index: Int) = target.getValue(index) - best.getValue(index)
+            fun rmsOf(frames: List<Int>) = sqrt(frames.sumOf { error(it) * error(it) } / frames.size)
             while (active.isNotEmpty()) {
                 ensureActive()
-                fun samples(values: Map<Int, Double>) = DoubleArray(active.size) { values.getValue(active[it]) }
-                val desired = samples(target)
-                val measured = samples(best)
-                val layer = DoubleArray(active.size) { offsets[active[it]] ?: 0.0 }
-                val step = deflickerStep(desired, measured, gain, layer)
-                rms = step.rmsError
-                if (rms < options.tolerance || passes == 5) break
-                progress(DeflickerEvent.Pass(passes + 1, rms))
-                val next = if (passes == 0) deflickerStep(desired, measured, gain, layer).layer else step.layer
+                rms = rmsOf(active)
+                // Frames that cannot improve (clamped, unresponsive, given up) do not keep the others going.
+                val live = active.filter { it !in finished }
+                if (live.isEmpty() || passes == MAX_PASSES) break
+                val over = live.filter { abs(error(it)) > options.frameLimit }
+                val meetsRms = rmsOf(live) < options.tolerance
+                if (meetsRms && over.isEmpty()) break
+                // Once the RMS is met, only frames over the per-frame limit are rendered again.
+                val selected = (if (meetsRms) over else live).toSet()
 
                 val candidates = mutableMapOf<Int, Double>()
-                val jobs = active.mapIndexedNotNull { i, index ->
-                    if (index in stalled) return@mapIndexedNotNull null
+                val atLimit = mutableSetOf<Int>()
+                val jobs = active.mapNotNull { index ->
+                    if (index !in selected || index in finished) return@mapNotNull null
+                    val err = error(index)
+                    if (abs(err) < NOISE) return@mapNotNull null
                     val job = frames.getValue(index)
                     val base = exposureOf(job)
-                    val requested = base + next[i]
+                    val current = offsets[index] ?: 0.0
+                    // After a failed try, start again from the best value with half the step (a quarter after two).
+                    val step = err / (gains[index] ?: gain).coerceIn(GAIN_MIN, GAIN_MAX) * 0.5.pow(fails[index] ?: 0)
+                    val requested = base + current + step
                     val used = requested.coerceIn(exposure.min, exposure.max)
-                    if (used != requested) clamped += index
-                    if (abs(used - (base + layer[i])) < 1e-12) return@mapIndexedNotNull null
+                    if (used != requested) {
+                        clamped += index
+                        atLimit += index
+                    }
+                    if (abs(used - (base + current)) < 1e-12) {
+                        finished += index
+                        return@mapNotNull null
+                    }
                     candidates[index] = used - base
                     withExposure(job, used)
                 }
                 if (jobs.isEmpty()) break
                 passes++
+                progress(DeflickerEvent.Pass(passes, rms))
                 val results = measure.read(jobs, skipped, stage(DeflickerStage.PASS, passes))
                 for ((index, value) in results) {
-                    val goal = target.getValue(index)
-                    if (abs(goal - value) < abs(goal - best.getValue(index))) {
+                    val before = abs(error(index))
+                    val from = offsets[index] ?: 0.0
+                    val moved = candidates.getValue(index) - from
+                    if (abs(moved) > 1e-3) {
+                        val response = (value - best.getValue(index)) / moved
+                        if (response.isFinite() && response > 0) gains[index] = response.coerceIn(GAIN_MIN, GAIN_MAX)
+                    }
+                    if (abs(target.getValue(index) - value) < before) {
                         best[index] = value
                         offsets[index] = candidates.getValue(index)
-                    } else stalled += index
+                        fails[index] = 0
+                    } else {
+                        val n = (fails[index] ?: 0) + 1
+                        fails[index] = n
+                        if (n >= MAX_FAILS) finished += index
+                    }
+                    // A frame at the exposure limit cannot go further.
+                    if (index in atLimit) finished += index
                 }
                 active.removeAll(skipped.keys)
                 if (active.isEmpty()) rms = null
             }
+            val overLimit = active.filter { abs(error(it)) > options.frameLimit }.toSet()
             ensureActive()
-            val state = if (rms != null && rms < options.tolerance) DeflickerState.CONVERGED else DeflickerState.BEST_EFFORT
+            val state = if (rms != null && rms < options.tolerance && overLimit.isEmpty()) DeflickerState.CONVERGED else DeflickerState.BEST_EFFORT
             val kept = previous.offsets.toMutableMap()
             for (index in active) {
                 kept.remove(index)
@@ -184,10 +221,10 @@ class DeflickerRun(
             DeflickerResult(
                 DeflickerLayer(kept),
                 DeflickerAnalysis(
-                    target, options.window, options.area, state, options.reference,
+                    target, options.smoothing, options.area, state, options.reference,
                     first, best - skipped.keys, skipped.keys.toSet(), passes, rms,
                 ),
-                passes, gain, rms, skipped, clamped,
+                passes, gain, rms, skipped, clamped, overLimit,
             )
         } finally {
             coroutineContext.cancelChildren()
@@ -226,5 +263,17 @@ class DeflickerRun(
 
         /** [DESIGN] Minimum brightness change per EV for a frame to take part; see decision 4177. */
         const val MIN_RESPONSE = 0.25
+
+        const val MAX_PASSES = 5
+
+        /** [DESIGN] A frame gives up after this many failed tries in a row. */
+        const val MAX_FAILS = 2
+
+        /** Gain limits per frame, as in `deflickerStep`. */
+        const val GAIN_MIN = 0.5
+        const val GAIN_MAX = 2.0
+
+        /** EV: errors below this are measurement noise and not worth a render. */
+        const val NOISE = 0.001
     }
 }

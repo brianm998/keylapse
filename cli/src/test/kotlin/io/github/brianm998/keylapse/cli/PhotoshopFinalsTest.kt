@@ -29,11 +29,14 @@ import io.github.brianm998.keylapse.verify.SettingsCheck
 import io.github.brianm998.keylapse.verify.SettingsVerdict
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import io.github.brianm998.keylapse.engine.FinalsProgress
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
@@ -93,6 +96,7 @@ object FakeOsascript {
                 else -> "OK 160 160"
             }
             Files.writeString(Path.of("results.log"), "$i $lineOut\n", CREATE, APPEND)
+            if (mode == "slow") Thread.sleep(700)
         }
     }
 }
@@ -113,6 +117,16 @@ class PhotoshopFinalsTest {
         )
         val bridge = PhotoshopFinals(install, { Files.writeString(notice, it, CREATE, APPEND) }, fake, 4, 3.seconds)
         return AdobeEngine(null, root, photoshop = bridge)
+    }
+
+    @Test fun theFinishedCountFollowsTheCompleteLinesOfTheLog() = runBlocking {
+        val seen = CopyOnWriteArrayList<Int>()
+        val jobs = listOf("slow", "slow", "slow").mapIndexed { i, mode -> FrameJob(raw(mode), i + 7, emptyMap()) }
+        val results = withContext(FinalsProgress { seen += it }) { engine().renderFinals(jobs).toList() }
+        assertEquals(3, results.count { it is FrameResult.Ok }, results.toString())
+        // More than one photo of the run has been counted before it ended, one at a time.
+        assertEquals(listOf(1, 2, 3), seen.distinct(), seen.toString())
+        assertEquals(seen.sorted(), seen.toList())
     }
 
     @Test fun scriptGuardsDocumentsAndDialogs() {

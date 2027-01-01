@@ -12,6 +12,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
 import io.github.brianm998.keylapse.app.thumbs.resolvedSettings
@@ -85,12 +86,73 @@ class CurvesTest {
     fun smoothingOnlyChangesTargetAndAllLinesShareOneScale() {
         val before = mapOf(1 to -1.0, 2 to -3.0, 3 to -1.0)
         val after = before.mapValues { -2.0 }
-        val analysis = DeflickerAnalysis(before, 1, null, DeflickerState.CONVERGED, before = before, after = after)
-        val lines = lightCurves(4, emptyMap(), analysis, 9)
+        val analysis = DeflickerAnalysis(before, Smoothing.Fixed(1), null, DeflickerState.CONVERGED, before = before, after = after)
+        val lines = lightCurves(4, emptyMap(), analysis, Smoothing.Fixed(9))
         assertContentEquals(before.values.toList(), lines[0].values.take(3))
         assertTrue(lines[1].values[1] > -3.0)
         assertEquals(0.5, lines[2].unit(2))
         assertTrue(lines.all { it.values.last().isNaN() })
+    }
+
+    @Test
+    fun withoutAnAnalysisOrOffsetsThereIsOneBrightnessLineAndANote() {
+        val lines = lightCurves(3, mapOf(1 to -1.0, 2 to -2.0), null, Smoothing.Fixed(9))
+        assertEquals(listOf(LUMINANCE), lines.map { it.id })
+        assertEquals("Brightness", lines.single().label)
+        assertEquals("Deflicker not run", deflickerNote(null, false))
+        val all = curveSeries(3, emptyList(), mapOf(1 to -1.0), emptyList(), emptyMap(), emptyMap())
+        assertTrue(all.none { it.id == "target" || it.id == "after" })
+    }
+
+    @Test
+    fun withAnAnalysisThereAreBeforeTargetAndAfterAndNoNote() {
+        val m = mapOf(1 to -1.0, 2 to -3.0, 3 to -1.0)
+        val analysis = DeflickerAnalysis(m, Smoothing.Fixed(1), null, DeflickerState.CONVERGED, before = m, after = m)
+        val lines = lightCurves(3, emptyMap(), analysis, Smoothing.Fixed(1), hasOffsets = true)
+        assertEquals(listOf(LUMINANCE, "target", "after"), lines.map { it.id })
+        assertEquals(listOf("Before", "Target", "After"), lines.map { it.label })
+        assertNull(deflickerNote(analysis, true))
+    }
+
+    @Test
+    fun offsetsWithoutAnAnalysisShowBrightnessAndSayNoMeasurementsWereSaved() {
+        val lines = lightCurves(3, mapOf(1 to -1.0), null, Smoothing.DEFAULT, hasOffsets = true)
+        assertEquals(listOf(LUMINANCE), lines.map { it.id })
+        assertEquals("Deflicker applied, no measurements saved", deflickerNote(null, true))
+    }
+
+    @Test
+    fun runClearUndoAndRedoSwitchTheCase() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(3))
+        fun note() = app.sequence.value!!.project.let { deflickerNote(it.analysis, it.deflicker.offsets.isNotEmpty()) }
+        assertEquals("Deflicker not run", note())
+        val m = mapOf(1 to -1.0, 2 to -2.0, 3 to -1.0)
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)),
+            DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
+        assertNull(note())
+        app.execute(EditCommand.ClearDeflicker)
+        assertEquals("Deflicker not run", note())
+        app.undo(); assertNull(note())
+        app.undo(); assertEquals("Deflicker not run", note())
+        app.redo(); assertNull(note())
+    }
+
+    @Test
+    fun theStripWithoutARunShowsTheNoteOffscreen() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(20))
+        val scene = ImageComposeScene(900, 200, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 120.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            val image = scene.render()
+            assertTrue(image.width == 900)
+            image.close()
+        } finally {
+            scene.close()
+        }
     }
 
     @Test

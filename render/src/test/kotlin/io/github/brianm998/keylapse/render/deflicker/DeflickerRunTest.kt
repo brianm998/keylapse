@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.render.deflicker
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.render.FakeRunProxies
 import io.github.brianm998.keylapse.render.RecordingEngine
@@ -14,6 +15,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -41,7 +44,7 @@ class DeflickerRunTest {
 
     @Test fun correctsPointTwoEvWithoutEditingUserSettingsAndReusesCachedPreviews() = runBlocking {
         val before = jobs.map { it.settings.toMap() }
-        val initial = runner.run(jobs, options = DeflickerOptions(tolerance = 2.0))
+        val initial = runner.run(jobs, options = DeflickerOptions(tolerance = 2.0, frameLimit = 2.0))
         assertEquals(0, initial.passes)
         val events = runner.events(jobs, previous, DeflickerOptions()).toList()
         val result = (events.last() as DeflickerEvent.Finished).result
@@ -87,7 +90,7 @@ class DeflickerRunTest {
         val mostlyFlat = jobs.map { job ->
             job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (job.index == 22) 0.2 else 0.0)))
         }
-        val result = runner.run(mostlyFlat, options = DeflickerOptions(window = 5))
+        val result = runner.run(mostlyFlat, options = DeflickerOptions(Smoothing.Fixed(5)))
         assertTrue(result.passes > 0)
         // Every frame is probed once, so frame 5 is rendered twice and never again.
         assertEquals(2, fake.attemptsFor(5))
@@ -133,11 +136,14 @@ class DeflickerRunTest {
             job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (i == 3) 0.21 else -0.21)))
         }
         val result = DeflickerRun(limited, "1.0", cache, 96).run(dark, options = DeflickerOptions(tolerance = 1e-8))
-        assertTrue(result.clamped.isNotEmpty())
         assertTrue(result.rms!! > 1e-8)
         assertEquals(DeflickerState.BEST_EFFORT, result.analysis.state)
         assertTrue(result.layer.exposureOffset(4) < 0)
         assertTrue(result.passes <= 5)
+        for (index in result.analysis.before.keys) {
+            assertTrue(abs(result.analysis.target.getValue(index) - result.analysis.after.getValue(index)) <=
+                abs(result.analysis.target.getValue(index) - result.analysis.before.getValue(index)) + 1e-12)
+        }
     }
 
     @Test fun cancellationLeavesPreviousLayerAlone() = runBlocking {
@@ -151,6 +157,109 @@ class DeflickerRunTest {
     }
 
     private fun cacheFor(name: String) = PreviewCache(root.resolve(name), 10_000_000)
+
+    /**
+     * Engine whose frames answer exposure changes their own way: [respond] gets the frame, its baseline exposure, the
+     * requested exposure and how many non-probe changes were asked before, and returns the exposure to draw.
+     */
+    private inner class Quirky(frames: List<FrameJob>, val respond: (index: Int, base: Double, ev: Double, corrections: Int) -> Double) : RawEngine by fake {
+        val renders = ConcurrentHashMap<Int, MutableList<Double>>()
+        private val corrections = ConcurrentHashMap<Int, Int>()
+        private val baselines = frames.associate { it.index to ((it.settings["exposure"] as SettingValue.Numeric).value) }
+
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int) = fake.renderPreviews(jobs.map { job ->
+            val ev = (job.settings["exposure"] as SettingValue.Numeric).value
+            val base = baselines.getValue(job.index)
+            renders.getOrPut(job.index) { mutableListOf() } += ev
+            val probe = abs(abs(ev - base) - 0.2) < 1e-9
+            val n = if (ev == base || probe) corrections[job.index] ?: 0 else corrections.merge(job.index, 1, Int::plus)!! - 1
+            job.copy(settings = job.settings + ("exposure" to SettingValue.Numeric(respond(job.index, base, ev, n))))
+        }, longEdge)
+    }
+
+    private fun many(count: Int): List<FrameJob> {
+        val rnd = Random(77)
+        return (1..count).map {
+            val source = Files.createFile(root.resolve("many-" + it))
+            FrameJob(source, it, mapOf("exposure" to SettingValue.Numeric(if (rnd.nextBoolean()) 0.2 else -0.2)))
+        }
+    }
+
+    private fun worst(result: DeflickerResult) =
+        result.analysis.after.keys.maxOf { abs(result.analysis.target.getValue(it) - result.analysis.after.getValue(it)) }
+
+    @Test fun aClampedFrameIsTriedOnceAndNeverGetsWorse() = runBlocking {
+        val all = many(40)
+        val bright = object : RawEngine by fake {
+            override fun controls(version: String) = fake.controls(version).map {
+                if (it.shared == SharedControl.EXPOSURE) it.copy(min = -0.21, max = 0.21) else it
+            }
+
+            // Frame 4 is much brighter than the rest, so it would need less than the lowest exposure.
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int) = fake.renderPreviews(jobs.map {
+                if (it.index != 4) it else it.copy(settings = it.settings + ("exposure" to SettingValue.Numeric((it.settings.getValue("exposure") as SettingValue.Numeric).value + 0.5)))
+            }, longEdge)
+        }
+        val result = DeflickerRun(bright, "1.0", cacheFor("q"), 96).run(all, options = DeflickerOptions(Smoothing.Fixed(15)))
+        assertTrue(4 in result.clamped, result.clamped.toString())
+        assertTrue(result.passes <= 5)
+        assertEquals(-0.21, result.layer.exposureOffset(4) + (all[3].settings.getValue("exposure") as SettingValue.Numeric).value, 1e-9)
+        for (index in result.analysis.before.keys) {
+            assertTrue(abs(result.analysis.target.getValue(index) - result.analysis.after.getValue(index)) <=
+                abs(result.analysis.target.getValue(index) - result.analysis.before.getValue(index)) + 1e-12)
+        }
+    }
+
+    @Test fun aFrameStillFarOffIsCorrectedEvenWhenTheRmsIsMet() = runBlocking {
+        val all = many(300)
+        // Frame 150 only takes half of its first correction; every other frame is exact.
+        val engine = Quirky(all) { index, base, ev, n -> if (index == 150 && n == 0 && ev != base && abs(abs(ev - base) - 0.2) > 1e-9) base + (ev - base) / 2 else ev }
+        val events = DeflickerRun(engine, "1.0", cacheFor("q"), 96).events(all, DeflickerLayer(), DeflickerOptions(Smoothing.Fixed(15))).toList()
+        val result = (events.last() as DeflickerEvent.Finished).result
+        assertTrue(result.passes >= 2, result.toString())
+        assertTrue(worst(result) <= 0.02, worst(result).toString())
+        assertEquals(DeflickerState.CONVERGED, result.analysis.state)
+        assertTrue(result.overLimit.isEmpty())
+        // Count the renders of each pass: everybody at first, then only the few frames over the limit.
+        val renders = events.filterIsInstance<DeflickerEvent.Frames>().filter { it.stage == DeflickerStage.PASS && it.done == 0 }.map { it.total }
+        assertEquals(result.passes, renders.size)
+        assertTrue(renders.first() > 200, renders.toString())
+        assertTrue(renders.last() <= 10, renders.toString())
+        assertTrue(engine.renders.getValue(150).size >= 4)
+    }
+
+    @Test fun aFrameThatCannotBeCorrectedIsReportedAsOverTheLimit() = runBlocking {
+        val all = many(300)
+        val engine = Quirky(all) { index, base, ev, _ -> if (index == 150 && abs(abs(ev - base) - 0.2) > 1e-9) base else ev }
+        val result = DeflickerRun(engine, "1.0", cacheFor("q"), 96).run(all, options = DeflickerOptions(Smoothing.Fixed(15)))
+        assertEquals(DeflickerState.BEST_EFFORT, result.analysis.state)
+        assertTrue(150 in result.overLimit)
+        // Two failed tries in a row and it is left alone: measure, probe, two tries.
+        assertEquals(4, engine.renders.getValue(150).size)
+        assertTrue(result.passes <= 5)
+        assertTrue(150 !in result.layer.offsets)
+    }
+
+    @Test fun anOvershootingCorrectionIsFollowedByASmallerStep() = runBlocking {
+        val all = many(40)
+        val engine = Quirky(all) { index, base, ev, n -> if (index == 20 && n == 0 && abs(abs(ev - base) - 0.2) > 1e-9) base + (ev - base) * 1.8 else ev }
+        val result = DeflickerRun(engine, "1.0", cacheFor("q"), 96).run(all, options = DeflickerOptions(Smoothing.Fixed(15)))
+        val base = (all[19].settings["exposure"] as SettingValue.Numeric).value
+        val moves = engine.renders.getValue(20).map { abs(it - base) }.filter { it > 1e-9 && abs(it - 0.2) > 1e-9 }
+        assertTrue(moves.size >= 2, moves.toString())
+        assertTrue(moves[1] < moves[0], moves.toString())
+        assertTrue(worst(result) <= 0.02)
+        assertEquals(DeflickerState.CONVERGED, result.analysis.state)
+    }
+
+    @Test fun framesWithDifferentResponsesAllConverge() = runBlocking {
+        val all = many(60)
+        val engine = Quirky(all) { index, base, ev, _ -> base + (ev - base) * listOf(0.7, 1.0, 1.3)[index % 3] }
+        val result = DeflickerRun(engine, "1.0", cacheFor("q"), 96).run(all, options = DeflickerOptions(Smoothing.Fixed(15)))
+        assertTrue(worst(result) <= 0.02, worst(result).toString())
+        assertEquals(DeflickerState.CONVERGED, result.analysis.state)
+        assertTrue(result.passes <= 5)
+    }
 
     private fun flat() = jobs.map { it.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (it.index % 7 == 0) 0.2 else 0.0))) }
 

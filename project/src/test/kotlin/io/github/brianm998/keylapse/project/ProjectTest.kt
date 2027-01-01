@@ -13,6 +13,7 @@ import io.github.brianm998.keylapse.core.resolveAll
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -56,7 +57,7 @@ class ProjectTest {
         )
     )
 
-    private val analysis = DeflickerAnalysis(mapOf(1 to -2.5, 2 to -2.3), 9, Area(1, 2, 8, 9), DeflickerState.CONVERGED)
+    private val analysis = DeflickerAnalysis(mapOf(1 to -2.5, 2 to -2.3), Smoothing.Fixed(9), Area(1, 2, 8, 9), DeflickerState.CONVERGED)
 
     /** [sample] plus a second, set-up engine with its own version, base, keyframes and deflicker result. */
     private fun twoEngines(): Project = sample().let {
@@ -66,7 +67,7 @@ class ProjectTest {
                 base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(-1.0))),
                 keyframes = layer(3 to 0.7),
                 deflicker = DeflickerLayer(mapOf(1 to 0.9, 2 to 0.8)),
-                analysis = analysis.copy(window = 5),
+                analysis = analysis.copy(smoothing = Smoothing.Fixed(5)),
             )),
         ).withAnalysis(analysis)
     }
@@ -159,6 +160,21 @@ class ProjectTest {
     }
 
     @Test
+    fun autoSmoothingIsSavedAndAnOlderFixedWindowKeepsItsResult() {
+        val auto = sample().withAnalysis(analysis.copy(smoothing = Smoothing.Auto))
+        assertEquals(auto, ProjectFile.decode(ProjectFile.encode(auto)))
+        assertEquals(Smoothing.Auto, ProjectFile.decode(ProjectFile.encode(auto)).analysis?.smoothing)
+        // A version 7 file always has a window: it stays fixed, and the result and offsets are not marked stale.
+        val fixed = sample().withAnalysis(analysis)
+        val v7 = ProjectFile.encode(fixed).replace("\"schemaVersion\": 8", "\"schemaVersion\": 7")
+        val old = ProjectFile.decode(v7)
+        assertEquals(fixed, old)
+        assertEquals(Smoothing.Fixed(9), old.analysis?.smoothing)
+        assertEquals(DeflickerState.CONVERGED, old.analysis?.state)
+        assertEquals(fixed.deflicker.offsets, old.deflicker.offsets)
+    }
+
+    @Test
     fun saveAndLoadKeepsTwoEnginesApart() {
         val p = twoEngines()
         val back = ProjectFile.decode(ProjectFile.encode(p))
@@ -169,7 +185,7 @@ class ProjectTest {
         assertEquals(EngineRef("adobe", "16.1"), adobe.engine)
         assertEquals(SettingValue.Numeric(-1.0), adobe.base.values["exposure"])
         assertEquals(mapOf(1 to 0.9, 2 to 0.8), adobe.deflicker.offsets)
-        assertEquals(5, adobe.analysis?.window)
+        assertEquals(Smoothing.Fixed(5), adobe.analysis?.smoothing)
         assertEquals(listOf(3), adobe.keyframes.byControl.getValue("exposure").frames.map { it.frame })
         assertEquals(mapOf(2 to -0.25), back.deflicker.offsets)
     }
@@ -285,7 +301,7 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
     }
@@ -296,7 +312,7 @@ class ProjectTest {
         val chosen = sample().copy(exportPhotoFormat = "JPEG")
         assertEquals("JPEG", ProjectFile.decode(ProjectFile.encode(chosen)).exportPhotoFormat)
         // A version 5 file, as saved before the choice existed, opens with the default and is otherwise unchanged.
-        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 5")
+        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 5")
             .replace(Regex(",\\s*\"exportPhotoFormat\": null"), "")
         assertEquals(sample(), ProjectFile.decode(v5))
     }
@@ -311,7 +327,7 @@ class ProjectTest {
         assertEquals(setOf(1, 3), back.unreviewedOf("adobe"))
         assertEquals(emptySet(), back.unreviewedOf("rawtherapee"))
         // A version 6 file has no marks at all.
-        val v6 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 7", "\"schemaVersion\": 6")
+        val v6 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 6")
             .replace(Regex(",\\s*\"unreviewed\": \\[\\s*\\]"), "")
         assertTrue("unreviewed" !in v6)
         assertEquals(sample(), ProjectFile.decode(v6))
@@ -350,7 +366,7 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 7" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 8" in ProjectFile.encode(p))
     }
 
     @Test

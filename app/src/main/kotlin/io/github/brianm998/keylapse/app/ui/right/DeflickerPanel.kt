@@ -12,6 +12,7 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlin.math.roundToInt
 
@@ -40,9 +41,12 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
     val result = project.analysis
     val pass = controls.progress
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Note("Smoothing · ${options.window} frames")
-        KeylapseSlider(options.window.toFloat(), { controller.window(it.roundToInt()) },
-            enabled = pass == null, valueRange = 1f..maxOf(101, result?.window ?: 1).toFloat())
+        val fixed = options.smoothing as? Smoothing.Fixed
+        Note(if (fixed == null) "Smoothing · Auto" else "Smoothing · ${fixed.frames} frames")
+        // Moving the slider chooses a fixed window; Auto brings the adaptive smoothing back.
+        KeylapseSlider((fixed?.frames ?: AUTO_SLIDER_START).toFloat(), { controller.window(it.roundToInt()) },
+            enabled = pass == null, valueRange = 1f..maxOf(101, (result?.smoothing as? Smoothing.Fixed)?.frames ?: 1).toFloat())
+        if (fixed != null && pass == null) Action("Auto") { controller.auto() }
         val reference = when {
             options.reference != null -> "Custom"
             options.area != null -> "Saved pixels"
@@ -68,7 +72,7 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
             if (result != null) {
                 Note(when {
                     result.state == DeflickerState.STALE -> "Out of date. Run again to include your edits."
-                    result.window != options.window || result.reference != options.reference || result.area != options.area ->
+                    result.smoothing != options.smoothing || result.reference != options.reference || result.area != options.area ->
                         "Settings changed. Run again to apply them."
                     result.state == DeflickerState.CONVERGED -> "Converged. The error is within tolerance."
                     result.after.isEmpty() && result.skipped.isNotEmpty() -> "Did not converge. No usable frames."
@@ -86,3 +90,6 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
         }
     }
 }
+
+/** Where the slider rests while smoothing is Auto; touching it then chooses a fixed window from here. */
+private const val AUTO_SLIDER_START = 15

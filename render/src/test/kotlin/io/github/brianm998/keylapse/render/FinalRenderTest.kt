@@ -20,6 +20,8 @@ class FinalRenderTest {
     private var free = Long.MAX_VALUE
     private var countError = 0
     private var onJoin: suspend () -> Unit = {}
+    private var finishedReports: List<Int>? = null
+    private var callsWithProgress = 0
 
     @AfterTest fun cleanup() { root.toFile().deleteRecursively() }
 
@@ -29,6 +31,10 @@ class FinalRenderTest {
         return object : RawEngine by fake {
             override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
                 calls.add(jobs.map { it.index })
+                currentCoroutineContext()[FinalsProgress]?.let { progress ->
+                    callsWithProgress++
+                    finishedReports?.forEach { progress.onFinished(it); delay(60) }
+                }
                 return fake.renderFinals(jobs, format).onEach {
                     if (it is FrameResult.Ok && it.index == wrongSize) {
                         TiffWriter.write16(it.file, 2, 2, 3, IntArray(12))
@@ -108,6 +114,26 @@ class FinalRenderTest {
         val events = FinalRender(::engine, encoder, DiskSpace { free }, lockedVersion = "1.0")
             .render(ChunkPlan(jobs, 40, 30), FrameRate(24), output).toList()
         assertEquals(RenderEvent.Complete(output), events.last())
+    }
+
+    private fun developCounts(events: List<RenderEvent>) =
+        events.filterIsInstance<RenderEvent.StageProgress>().filter { it.stage == RenderStage.DEVELOP }
+
+    @Test fun theDevelopCountMovesWithTheEngineAndEndsAtTheSettledCount() = runBlocking {
+        // The engine reports too much; a failing photo still counts once inspected, and nothing passes the total.
+        faults = mapOf(2 to FakeEngine.Fault.FAIL_ALWAYS)
+        finishedReports = listOf(1, 2, 3, 9)
+        val events = render(3).toList()
+        assertIs<RenderEvent.Incomplete>(events.last())
+        val counts = developCounts(events).map { it.done }
+        assertEquals(counts.sorted(), counts, counts.toString())
+        assertTrue(counts.all { it <= 3 }, counts.toString())
+        assertTrue(counts.any { it in 1..2 }, "no count within the chunk: $counts")
+        assertEquals(3, counts.last())
+        assertTrue(events.any { it is RenderEvent.Skipped })
+        // Only the chunk's own call carries the element; the single-photo retry does not.
+        assertEquals(1, callsWithProgress)
+        assertEquals(listOf(listOf(1, 2, 3), listOf(2)), calls)
     }
 
     @Test fun retriesOnceThenCompletes() = runBlocking {

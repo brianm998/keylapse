@@ -6,7 +6,15 @@ import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.ViewMode
 
-class Shortcut(val menu: String, val label: String, val keys: KeyShortcut, val invoke: () -> Unit)
+/** [title] is the label to show now (it may depend on state; [label] is the idle one) and [enabled] says whether the item can be used now. */
+class Shortcut(
+    val menu: String,
+    val label: String,
+    val keys: KeyShortcut,
+    val title: () -> String = { label },
+    val enabled: () -> Boolean = { true },
+    val invoke: () -> Unit,
+)
 
 /** Command on macOS (`meta`), Ctrl elsewhere. */
 fun chord(meta: Boolean, key: Key, shift: Boolean = false) =
@@ -32,6 +40,11 @@ fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, toggle:
             app.setFrameFilter(if (app.frameFilter.value == FrameFilter.ALL) FrameFilter.KEYFRAMES else FrameFilter.ALL)
         },
         Shortcut("View", "Preview Sequence", chord(Key.P, shift = true)) { app.sequencePreview.request() },
+        // The same as the icon button on the frame; does nothing with no sequence open.
+        Shortcut("View", "Open Frame in New Window", chord(Key.F, shift = true),
+            title = { if (app.frameDetached.value) "Close Frame Window" else "Open Frame in New Window" },
+            enabled = { app.sequence.value != null },
+        ) { if (app.frameDetached.value) app.closeFrameWindow() else app.openFrameWindow() },
         Shortcut("View", "Next engine", chord(Key.E)) { nextEngine() },
         Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },

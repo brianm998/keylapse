@@ -117,6 +117,8 @@ class TestRig(
     var facts: EngineFacts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false),
     var version: String = "1.0",
     val batchSize: Int = 50,
+    /** Writes the status file on the calling thread, so a test can delete or read it without racing a write. */
+    val synchronousStatus: Boolean = false,
     /** Called for every batch the metadata reader is asked for. */
     var onRead: suspend (List<Path>) -> Unit = {},
     var records: (Path, Int) -> ExifRecord? = { f, i -> invented(f.fileName.toString(), i) },
@@ -144,7 +146,11 @@ class TestRig(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val reads = ArrayList<Int>()
 
+    /** Records what the end view asks to open; nothing real is ever opened. */
+    val opener = RecordingOpener()
+
     val wiring = Wiring(
+        opener = opener,
         metadata = {
             MetadataSource { files ->
                 reads += files.size
@@ -198,7 +204,9 @@ class TestRig(
     /** One refresh at a time: side by side, a newer one can replace the one a test waited for, and publish only later. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1))
-    val session = Session(scope, wiring, app, engines, batchSize = batchSize)
+    val session = Session(scope, wiring, app, engines, batchSize = batchSize,
+        ioContext = if (synchronousStatus) Dispatchers.Unconfined else Dispatchers.IO,
+        statusDelayMillis = if (synchronousStatus) 0L else 3_000L)
 
     fun photos(vararg names: String) {
         for (n in names) source.resolve(n).writeText("raw $n")
@@ -213,4 +221,17 @@ class TestRig(
         scope.cancel()
         root.toFile().deleteRecursively()
     }
+}
+
+/** A [io.github.brianm998.keylapse.platform.FileOpener] that only records, and fails with [problem] when that is set. */
+class RecordingOpener : io.github.brianm998.keylapse.platform.FileOpener {
+    val opened = java.util.concurrent.CopyOnWriteArrayList<Path>()
+    val revealed = java.util.concurrent.CopyOnWriteArrayList<Path>()
+    @Volatile var problem: String? = null
+
+    override fun open(path: Path): String? { opened.add(path); return problem }
+
+    override fun reveal(path: Path): String? { revealed.add(path); return problem }
+
+    override val revealLabel = "Show in Finder"
 }

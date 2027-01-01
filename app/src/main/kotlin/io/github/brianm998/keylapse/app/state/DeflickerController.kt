@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.RelativeArea
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.project.EngineRef
@@ -60,7 +61,7 @@ internal data class DeflickerInputs(
 
 internal fun Project.deflickerInputs() = DeflickerInputs(sourceFolder, frames, engine, base, keyframes, deflicker)
 
-private fun DeflickerAnalysis.options() = DeflickerOptions(window, area, reference = reference)
+private fun DeflickerAnalysis.options() = DeflickerOptions(smoothing, area, reference = reference)
 
 /** Draft controls are independent of history. Only complete measurements and Clear edit the project. */
 internal class DeflickerController(private val app: AppState, private val scope: CoroutineScope, private val lock: PublishingLock) {
@@ -77,7 +78,9 @@ internal class DeflickerController(private val app: AppState, private val scope:
         state.value = DeflickerControls(analysis?.options() ?: DeflickerOptions())
     }
 
-    fun window(value: Int) = change { copy(options = options.copy(window = value)) }
+    fun window(value: Int) = smoothing(Smoothing.Fixed(value))
+    fun auto() = smoothing(Smoothing.Auto)
+    fun smoothing(value: Smoothing) = change { copy(options = options.copy(smoothing = value)) }
     fun area(value: RelativeArea?) = change { copy(options = options.copy(reference = value, area = null)) }
     fun edit(value: Boolean) = change { copy(editing = value) }
 
