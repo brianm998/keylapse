@@ -432,15 +432,15 @@ class PlaybackTest {
     private fun readiness(app: AppState, ready: Int, waiting: Int, failed: List<Int> = emptyList(), why: String? = null) =
         PreviewReadiness(app.sequence.value!!.project, ready, waiting, failed, why)
 
-    private fun openTen(scope: CoroutineScope): AppState =
-        AppState(scope).also { it.open(Path.of("test"), project(Path.of("src"), 10)) }
+    private fun openTen(scope: CoroutineScope, dir: Path): AppState =
+        AppState(scope).also { it.open(dir.resolve("test"), project(Path.of("src"), 10)) }
 
     private fun edit(app: AppState, value: Double) =
         app.execute(EditCommand.ChangeBaseValue(ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0)), SettingValue.Numeric(value)))
 
     @Test
-    fun previewSequencePlaysFromFrameOneAtOnceWhenEveryFrameIsReadyAndDropsNothing() = runBlocking {
-        val app = openTen(this)
+    fun previewSequencePlaysFromFrameOneAtOnceWhenEveryFrameIsReadyAndDropsNothing(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         app.chooseFrame(7)
         app.sequencePreview.observe(readiness(app, 10, 0))
         app.sequencePreview.request()
@@ -460,9 +460,9 @@ class PlaybackTest {
     }
 
     @Test
-    fun previewSequenceWaitsShowsTheProgressAndStartsByItself() = runBlocking {
+    fun previewSequenceWaitsShowsTheProgressAndStartsByItself(@TempDir dir: Path) = runBlocking {
         var now = 0L
-        val app = AppState(this).also { it.open(Path.of("test"), project(Path.of("src"), 10)) }
+        val app = AppState(this).also { it.open(dir.resolve("test"), project(Path.of("src"), 10)) }
         val preview = SequencePreview({ app.sequence.value?.project }, { now })
         preview.request()
         preview.observe(readiness(app, 4, 6))
@@ -477,8 +477,8 @@ class PlaybackTest {
     }
 
     @Test
-    fun playNowStartsAtOnceAndCancelAndOrdinaryPlayAndClosingEndTheWait() = runBlocking {
-        val app = openTen(this)
+    fun playNowStartsAtOnceAndCancelAndOrdinaryPlayAndClosingEndTheWait(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         val preview = app.sequencePreview
         preview.request()
         preview.observe(readiness(app, 3, 7))
@@ -504,8 +504,8 @@ class PlaybackTest {
     }
 
     @Test
-    fun anEditWhileWaitingKeepsWaitingForTheNewPicturesAndAnEngineSwitchEndsTheWait() = runBlocking {
-        val app = openTen(this)
+    fun anEditWhileWaitingKeepsWaitingForTheNewPicturesAndAnEngineSwitchEndsTheWait(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         val preview = app.sequencePreview
         val before = readiness(app, 10, 0)
         preview.request()
@@ -521,7 +521,7 @@ class PlaybackTest {
         preview.observe(before)
         assertIs<SequencePreviewState.Playing>(preview.state.value)
 
-        val second = AppState(this).also { it.open(Path.of("test"), twoEngineProject(Path.of("src"), 10)) }
+        val second = AppState(this).also { it.open(dir.resolve("test"), twoEngineProject(Path.of("src"), 10)) }
         val other = second.sequencePreview
         other.request()
         other.observe(readiness(second, 2, 8))
@@ -531,8 +531,8 @@ class PlaybackTest {
     }
 
     @Test
-    fun failedFramesDoNotBlockTheStartAreListedAndAnEngineThatCannotRenderEndsItWithTheReason() = runBlocking {
-        val app = openTen(this)
+    fun failedFramesDoNotBlockTheStartAreListedAndAnEngineThatCannotRenderEndsItWithTheReason(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         val preview = app.sequencePreview
         preview.request()
         preview.observe(readiness(app, 6, 2, failed = listOf(9, 10)))
@@ -550,8 +550,8 @@ class PlaybackTest {
     }
 
     @Test
-    fun previewSequenceFromTheFrameWindowLeavesTheMainViewAndDoesNotRaiseIt() = runBlocking {
-        val app = openTen(this)
+    fun previewSequenceFromTheFrameWindowLeavesTheMainViewAndDoesNotRaiseIt(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         app.setViewMode(ViewMode.COMPARE)
         app.openFrameWindow()
         app.setViewMode(ViewMode.COMPARE)
@@ -568,8 +568,8 @@ class PlaybackTest {
     }
 
     @Test
-    fun viewMenuHasPreviewSequence() = runBlocking {
-        val app = openTen(this)
+    fun viewMenuHasPreviewSequence(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
         val item = shortcuts(true, app) {}.single { it.label == "Preview Sequence" }
         assertEquals("View", item.menu)
         app.sequencePreview.observe(readiness(app, 10, 0))
