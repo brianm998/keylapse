@@ -21,9 +21,14 @@ const val DEFAULT_GROUP = "Controls"
 /** A collapsible group of sliders. */
 data class ControlGroup(val name: String, val controls: List<ControlSpec>)
 
-/** Groups [specs] by their group name, in the order the engine lists them. Nothing is dropped. */
+/** The groups shown first, in this order; any other group follows, in the order the engine lists it. */
+private val GROUP_ORDER = listOf("White Balance", DEFAULT_GROUP, "Color", "Tone", "Presence")
+
+/** Groups [specs] by their group name: the known groups in [GROUP_ORDER], then the others in the engine's order. Nothing is dropped. */
 fun groupControls(specs: List<ControlSpec>): List<ControlGroup> =
-    specs.groupBy { it.group?.takeIf(String::isNotBlank) ?: DEFAULT_GROUP }.map { (name, list) -> ControlGroup(name, list) }
+    specs.groupBy { it.group?.takeIf(String::isNotBlank) ?: DEFAULT_GROUP }
+        .map { (name, list) -> ControlGroup(name, list) }
+        .sortedBy { GROUP_ORDER.indexOf(it.name).let { i -> if (i < 0) GROUP_ORDER.size else i } }
 
 /** What one slider shows for the current frame. */
 data class SliderState(

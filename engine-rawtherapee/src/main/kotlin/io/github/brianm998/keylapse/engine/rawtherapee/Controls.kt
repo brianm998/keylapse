@@ -18,13 +18,14 @@ internal data class Pp3Field(val section: String, val field: String, val enabler
  * Command-line names start with `rt-` so a name of the Adobe engine is never read as a RawTherapee one.
  */
 internal object RawTherapeeControls {
+    private const val WHITE_BALANCE = "White Balance"
     private const val COLOR = "Color"
     private const val TONE = "Tone"
 
     val shared = listOf(
         ControlEntry(ControlSpec("Compensation", SharedControl.EXPOSURE, "Exposure", -5.0, 5.0, 0.0, 0.01, InterpolationKind.LINEAR), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = COLOR, trackColour = TrackColour.BLUE_YELLOW, scale = SliderScale.MIRED), proof = ControlProof.PASSED),
-        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = COLOR, trackColour = TrackColour.MAGENTA_GREEN, scale = SliderScale.LOGARITHMIC), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Temperature", SharedControl.TEMPERATURE, "Temperature", 1500.0, 60000.0, 5500.0, 10.0, InterpolationKind.MIRED, group = WHITE_BALANCE, trackColour = TrackColour.BLUE_YELLOW, scale = SliderScale.MIRED), proof = ControlProof.PASSED),
+        ControlEntry(ControlSpec("Green", SharedControl.TINT, "Tint", 0.02, 10.0, 1.0, 0.01, InterpolationKind.LINEAR, group = WHITE_BALANCE, trackColour = TrackColour.MAGENTA_GREEN, scale = SliderScale.LOGARITHMIC), proof = ControlProof.PASSED),
     )
 
     /** Spec key (unique, "Section/Field") to its PP3 place. */
