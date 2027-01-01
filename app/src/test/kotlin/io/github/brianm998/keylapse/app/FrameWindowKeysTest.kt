@@ -34,12 +34,8 @@ class FrameWindowKeysTest {
         val viewer = Viewer(app, 20, backgroundScope)
         var columns = 0
         val focus = androidx.compose.ui.focus.FocusRequester()
-        var got = 0
-        var handled = "none"
-        var direct = "none"
         val scene = ImageComposeScene(400, 300, Density(1f)) {
             rememberBrowser(app)?.let { browser ->
-                if (direct == "none") { app.setCurrentFrame(5); direct = "move=" + browser.move(Key.DirectionRight, false, false, 0) + " now " + app.currentFrame.value }
                 // The main window shows a grid of 4 columns; the frame window must not move by row.
                 remember { browser.columns = 4 }
                 FrameWindowContent(viewer, browser, focus)
@@ -54,7 +50,7 @@ class FrameWindowKeysTest {
             }
             repeat(4) { scene.render().close() }
             assertEquals(4, columns)
-            val asked = runCatching { focus.requestFocus() }
+            runCatching { focus.requestFocus() }
             repeat(4) { scene.render().close() }
             // A click in the window gives it the focus, as it does for a user.
             val at = androidx.compose.ui.geometry.Offset(200f, 120f)
@@ -62,7 +58,7 @@ class FrameWindowKeysTest {
             scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, at)
             repeat(4) { scene.render().close() }
             app.setCurrentFrame(5); repeat(4) { scene.render().close() }
-            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value, "direct=$direct asked=$asked")
+            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value)
             press(Key.DirectionLeft); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionDown); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionUp); assertEquals(5, app.currentFrame.value)
