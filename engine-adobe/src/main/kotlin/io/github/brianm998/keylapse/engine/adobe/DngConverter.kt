@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.engine.adobe
 
+import io.github.brianm998.keylapse.engine.FinalsTally
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.ImageFormat
 import io.github.brianm998.keylapse.engine.OutputProbe
@@ -78,11 +79,12 @@ class DngConverter(
     /** Renders [frames] into [resultDir], returning one result per frame in the order given. */
     suspend fun render(frames: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path): List<FrameResult> {
         Files.createDirectories(resultDir)
+        val tally = FinalsTally.current()
         val results = LinkedHashMap<DngFrame, FrameResult>()
         val unfinished = ArrayList<DngFrame>()
         val batches = batchArguments(frames, { it.raw.toString() }, converter + FIXED_FLAGS + listOf("-d", work.toString()), maxCount = batchSize)
         for ((number, batch) in batches.withIndex()) {
-            for ((frame, result) in runBatch(batch, output, work, resultDir, "attempt1-batch$number").results) {
+            for ((frame, result) in runBatch(batch, output, work, resultDir, "attempt1-batch$number", tally).results) {
                 // Only a frame the converter never reported on is worth another go.
                 if (result is FrameResult.Failed && result.retryable) unfinished += frame
                 results[frame] = result
@@ -92,7 +94,7 @@ class DngConverter(
         for ((number, frame) in unfinished.withIndex()) {
             // A converter that hangs on every frame would otherwise cost one stall timeout per frame.
             if (stallsInARow == MAX_STALLS_IN_A_ROW) break
-            val run = runBatch(listOf(frame), output, work, resultDir, "attempt2-batch$number")
+            val run = runBatch(listOf(frame), output, work, resultDir, "attempt2-batch$number", tally)
             results += run.results
             stallsInARow = if (run.stalled) stallsInARow + 1 else 0
         }
@@ -102,14 +104,14 @@ class DngConverter(
     private class BatchRun(val results: Map<DngFrame, FrameResult>, val stalled: Boolean)
 
     /** Runs [batch], and again without each source the converter refuses, because one refusal stops the whole batch. */
-    private suspend fun runBatch(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String): BatchRun {
+    private suspend fun runBatch(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String, tally: FinalsTally): BatchRun {
         val refused = LinkedHashMap<DngFrame, FrameResult>()
         while (true) {
             currentCoroutineContext().ensureActive()
             val rest = batch - refused.keys
             if (rest.isEmpty()) return BatchRun(refused, false)
             val log = if (refused.isEmpty()) name else "$name-without${refused.size}"
-            val run = runOnce(rest, output, work, resultDir, log)
+            val run = runOnce(rest, output, work, resultDir, log, tally)
             val names = refusedNames(work.resolve("$log.log"))
             val bad = rest.filter { it.raw.fileName.toString() in names && run.results[it] !is FrameResult.Ok }
             if (bad.isEmpty()) return BatchRun(refused + run.results, run.stalled)
@@ -119,13 +121,16 @@ class DngConverter(
         }
     }
 
-    private suspend fun runOnce(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String): BatchRun {
+    private suspend fun runOnce(batch: List<DngFrame>, output: DngOutput, work: Path, resultDir: Path, name: String, tally: FinalsTally): BatchRun {
         val dngDir = Files.createDirectories(work.resolve("dng"))
         for (frame in batch) Files.deleteIfExists(dngOf(frame, dngDir))
         val spec = ProcessSpec(
             converter + FIXED_FLAGS + listOf("-d", dngDir.toString()) + batch.map { it.raw.toString() },
             work, totalTimeout = totalTimeout, stallTimeout = stallTimeout,
-            progressProbe = { batch.map { sizeOf(dngOf(it, dngDir)) } },
+            progressProbe = {
+                tally.finished(FinalsTally.behindNewest(batch) { dngTime(dngOf(it, dngDir)) }.map { it.index })
+                batch.map { sizeOf(dngOf(it, dngDir)) }
+            },
         )
         val result = JobLog(work.resolve("$name.log")).use { log ->
             runner.run(spec, log) { Verdict.Accepted }.also { log.flush() }
@@ -141,6 +146,8 @@ class DngConverter(
             val dng = dngOf(frame, dngDir)
             frame.raw.fileName.toString() !in errors && Files.isRegularFile(dng, NOFOLLOW_LINKS) && Files.size(dng) > 0L
         }
+        // Extraction follows, so the display count may reach the batch size a little early.
+        tally.finished(ready.map { it.index })
         // One ExifTool start for the whole batch; a frame without a JPEG afterwards gets a call of its own in finish.
         val jpgDir = Files.createDirectories(work.resolve("jpg"))
         extractJpegs(ready.map { dngOf(it, dngDir) }, jpgDir, work, "$name-exiftool")
@@ -164,6 +171,12 @@ class DngConverter(
             }
         }
         return BatchRun(out, result.ending == Ending.STALLED)
+    }
+
+    private fun dngTime(dng: Path): Long? = try {
+        if (Files.isRegularFile(dng, NOFOLLOW_LINKS)) Files.getLastModifiedTime(dng).toMillis() else null
+    } catch (e: IOException) {
+        null
     }
 
     private fun jpgOf(dng: Path, jpgDir: Path) = jpgDir.resolve(dng.fileName.toString().substringBeforeLast('.') + ".jpg")

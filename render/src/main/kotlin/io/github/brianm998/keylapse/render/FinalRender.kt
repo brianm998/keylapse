@@ -16,6 +16,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Collect on an IO dispatcher. The factory binds one engine to a fresh output directory
@@ -208,7 +209,11 @@ class FinalRender(
                 lockedVersion?.let { checkVersion(engine, it) }
                 val name = "segment" + number.toString().padStart(4, '0')
                 val images = Files.createDirectory(directory.resolve(name))
-                val batch = attempt(engine, jobs)
+                // The count is provisional and for display only: it is capped at the chunk, never goes down, and the
+                // settled count below replaces it. A single-photo retry installs no element and adds nothing.
+                val batch = counting(RenderStage.DEVELOP, survivors + missing.size, frameTotal, jobs.size, false, { FinalsProgress(it) }) {
+                    attempt(engine, jobs)
+                }
                 val numbering = ImageSequence(images, "f%03d.${format.extension}", 0, jobs.size)
                 var accepted = 0
                 val kept = mutableListOf<Pair<Int, Path>>()
@@ -354,10 +359,11 @@ class FinalRender(
         total: Int,
         maxCount: Int,
         checkingAtEnd: Boolean,
+        element: (onCount: (Int) -> Unit) -> CoroutineContext.Element = { EncodeProgress(it) },
         work: suspend () -> T,
     ): T = coroutineScope {
         val latest = Channel<Int>(Channel.CONFLATED)
-        val child = async(EncodeProgress { latest.trySend(it) }) {
+        val child = async(element { latest.trySend(it) }) {
             try {
                 work()
             } finally {

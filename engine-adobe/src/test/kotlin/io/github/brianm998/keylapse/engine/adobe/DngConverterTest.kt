@@ -6,9 +6,12 @@ import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import io.github.brianm998.keylapse.engine.FinalsProgress
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
+import java.util.concurrent.CopyOnWriteArrayList
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -158,6 +161,27 @@ class DngConverterTest {
         val image = ImageIO.read(ok.file.toFile())
         assertEquals(400, image.width)
         assertFalse(ok.bitsVerified)
+    }
+
+    @Test fun `the finished count rises within a batch, counts each frame once and the 8-bit route still makes 8-bit files`() {
+        val seen = CopyOnWriteArrayList<Int>()
+        val f = frames("slow", "slow", "fail", "slow")
+        val results = runBlocking {
+            withContext(FinalsProgress { seen += it }) {
+                converter().render(f, DngOutput.EightBitFinal, dir.resolve("scratch"), dir.resolve("results"))
+            }
+        }
+        assertEquals(listOf(true, true, false, true), results.map { it is FrameResult.Ok })
+        // The first batch (two frames) shows one finished before its program ends; the count never exceeds the
+        // frames the converter made a DNG for, and a frame that is run again is not counted twice.
+        assertEquals(1, seen.first(), seen.toString())
+        assertEquals(seen.sorted(), seen.toList())
+        assertEquals(seen.distinct(), seen.toList())
+        assertTrue(seen.last() <= 3, seen.toString())
+        for (ok in results.filterIsInstance<FrameResult.Ok>()) {
+            assertEquals("8-bit final", ok.label)
+            assertEquals(8, ImageIO.read(ok.file.toFile()).colorModel.getComponentSize(0))
+        }
     }
 
     @Test fun `the JPEG final is the extracted JPEG, byte for byte`() {

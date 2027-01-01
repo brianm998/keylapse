@@ -9,12 +9,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.path.extension
 import kotlin.test.*
 
@@ -135,6 +137,20 @@ class RawTherapeeEngineTest {
         assertEquals("normal", Files.readString(jobs.first().source))
         Files.list(source).use { assertEquals(9L, it.count()) }
         Files.walk(work).use { assertFalse(it.anyMatch { path -> path.extension in setOf("ARW", "pp3") }) }
+    }
+
+    @Test fun theFinishedCountRisesWithinABatchAndEndsAtTheBatchSize() = runBlocking {
+        val seen = CopyOnWriteArrayList<Int>()
+        val results = withContext(FinalsProgress { seen += it }) { engine().renderFinals(jobs("slow", "slow", "slow")).toList() }
+        assertEquals(3, results.count { it is FrameResult.Ok })
+        // Batches are of two: the first photo shows as finished once the second has appeared, before the run ends.
+        assertEquals(listOf(1, 2, 3), seen.distinct(), seen.toString())
+        assertEquals(seen.sorted(), seen.toList())
+    }
+
+    @Test fun withoutTheProgressElementNothingChanges() = runBlocking {
+        val results = engine().renderFinals(jobs("slow", "normal")).toList()
+        assertEquals(listOf(10, 11), results.filterIsInstance<FrameResult.Ok>().map { it.index })
     }
 
     @Test fun everyFormatIsWrittenAndChecked() = runBlocking {
