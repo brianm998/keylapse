@@ -225,9 +225,8 @@ fun Workspace(
 
 /** The frame window's content: only the photo and its zoom controls. Testable without a `Window`. */
 @Composable
-internal fun FrameWindowContent(viewer: Viewer, browser: FrameBrowser? = null) {
+internal fun FrameWindowContent(viewer: Viewer, browser: FrameBrowser? = null, focus: FocusRequester = remember { FocusRequester() }) {
     // Its own focus requester: browser.focus belongs to the main window. Up and Down follow the single-photo rule (columns = 0).
-    val focus = remember { FocusRequester() }
     val keys = if (browser == null) Modifier
     else Modifier.focusRequester(focus).onKeyEvent { browser.navigate(it, 0) }.focusable()
     LaunchedEffect(browser) {
