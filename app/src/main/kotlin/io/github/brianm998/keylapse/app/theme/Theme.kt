@@ -34,8 +34,19 @@ object KeylapseColors {
     val TrackGreen = Color(0xFF5E9460)
     val TrackMagenta = Color(0xFFA8509A)
     val TrackGrey = Color(0xFF6E6E6E)
-    val TrackRed = Color(0xFFA85050)
-    val TrackCyan = Color(0xFF4C9AA0)
+
+    /**
+     * The shared Vibrance and Saturation track: position along the track (0 to 1) and colour, read from a
+     * reference screenshot. The grip hides 0.45 to 0.55, so the blend runs from 0.44 to 0.56.
+     */
+    val MulticolourStops: List<Pair<Float, Color>> = listOf(
+        0.00f to Color(0xFF585858), 0.10f to Color(0xFF545C5D), 0.20f to Color(0xFF526264),
+        0.30f to Color(0xFF5A6D64), 0.40f to Color(0xFF7A815C), 0.44f to Color(0xFF808659),
+        0.56f to Color(0xFF58945D), 0.60f to Color(0xFF489466), 0.65f to Color(0xFF489485),
+        0.70f to Color(0xFF4A8CA8), 0.75f to Color(0xFF4E6BAE), 0.80f to Color(0xFF593AAE),
+        0.85f to Color(0xFF802E98), 0.90f to Color(0xFFB22E71), 0.95f to Color(0xFFB92E4F),
+        1.00f to Color(0xFFB42F31),
+    )
 }
 
 val KeylapseColorScheme = darkColorScheme(

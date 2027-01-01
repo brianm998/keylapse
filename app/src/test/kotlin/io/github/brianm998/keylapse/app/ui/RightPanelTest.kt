@@ -20,6 +20,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
+import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.OffscreenRenderer
 import io.github.brianm998.keylapse.app.state.AppState
@@ -204,8 +205,41 @@ class RightPanelTest {
         assertTrue(greenMagenta[0].green > greenMagenta[0].red && greenMagenta[2].red > greenMagenta[2].green, "$greenMagenta")
         val neutral = row(io.github.brianm998.keylapse.engine.TrackColour.NEUTRAL, 0.5f)
         assertTrue(neutral.all { kotlin.math.abs(it.red - it.blue) < 0.02f }, "$neutral")
-        val multi = row(io.github.brianm998.keylapse.engine.TrackColour.GREY_MULTICOLOUR, 0.5f)
-        assertTrue(multi.map { (it.red * 100).toInt() * 10000 + (it.green * 100).toInt() * 100 + (it.blue * 100).toInt() }.distinct().size == 3, "$multi")
+        // Every stop outside the grip's hidden span, sampled on a 400 px track, must match within rounding.
+        val width = 400
+        val scene = ImageComposeScene(width, 40, Density(1f)) {
+            KeylapseTheme {
+                KeylapseSlider(5f, {}, Modifier.fillMaxWidth(), true, 0f..10f,
+                    trackBrush = trackBrush(io.github.brianm998.keylapse.engine.TrackColour.GREY_MULTICOLOUR, 0.5f))
+            }
+        }
+        val map = try {
+            repeat(3) { scene.render().close() }
+            val image = scene.render()
+            image.toComposeImageBitmap().toPixelMap().also { image.close() }
+        } finally {
+            scene.close()
+        }
+        val stops = KeylapseColors.MulticolourStops
+        assertEquals(16, stops.size)
+        // The track may be inset from the edges; find it from where the colour is, and sample inside it.
+        val first = (0 until width).first { x -> map[x, 20].let { it.red > 0.25f && it.red < 0.45f && kotlin.math.abs(it.red - it.blue) < 0.03f } }
+        val last = (width - 1 downTo 0).first { x -> map[x, 20].red > 0.6f && map[x, 20].green < 0.3f }
+        val span = (last - first).toFloat()
+        for ((pos, colour) in stops) {
+            if (pos in 0.41f..0.59f && pos != 0.44f && pos != 0.56f) continue
+            if (pos == 0.44f || pos == 0.56f || pos in 0.0f..0.0f || pos == 1.0f) continue // grip, or the ends of an inset track
+            val got = map[(first + pos * span).toInt(), 20]
+            assertTrue(
+                kotlin.math.abs(got.red - colour.red) < 0.06f && kotlin.math.abs(got.green - colour.green) < 0.06f &&
+                    kotlin.math.abs(got.blue - colour.blue) < 0.06f,
+                "at $pos expected $colour got $got",
+            )
+        }
+        // The left third is nearly grey and the strong colour is in the right half.
+        fun spread(c: Color) = maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue)
+        assertTrue(spread(map[(first + 0.1f * span).toInt(), 20]) < 0.1f)
+        assertTrue(spread(map[(first + 0.8f * span).toInt(), 20]) > 0.3f)
     }
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
