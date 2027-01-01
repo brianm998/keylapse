@@ -44,6 +44,8 @@ import io.github.brianm998.keylapse.app.ui.start.StartScreen
 import io.github.brianm998.keylapse.app.ui.start.folderDrop
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.ui.frame.FrameView
+import io.github.brianm998.keylapse.app.ui.frame.Viewer
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +101,8 @@ fun Workspace(
     update: (PanelLayout) -> Unit = {},
     shell: ShellContext? = null,
     app: AppState? = shell?.session?.app,
+    /** Holds the frame window while the frame is popped out: called with its title and content (see [FrameWindowContent]). */
+    frameWindow: @Composable (title: String, content: @Composable () -> Unit) -> Unit = { _, _ -> },
 ) {
     KeylapseTheme {
         // Only what the views are built from: a slider step publishes a new project but leaves this equal, so nothing here recomposes.
@@ -125,6 +129,10 @@ fun Workspace(
         // A frame that has stayed the current one with playback stopped counts as reviewed (see AppState.reviewTick).
         if (app != null) LaunchedEffect(app) { while (true) { delay(250); app.reviewTick() } }
         val viewer = shell?.let { rememberViewer(it.session, mode, previews) }
+        val detached = app?.frameDetached?.collectAsState()?.value == true
+        val name = sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() }
+        // One viewer for both windows: no second viewer and no second preview queues.
+        if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
@@ -135,8 +143,8 @@ fun Workspace(
             val (left, right) = layout.fit(Area.LEFT, Area.RIGHT, horizontal)
             val (curves, strip) = layout.fit(Area.CURVES, Area.STRIP, vertical)
             Column(Modifier.fillMaxSize()) {
-                TopBar(mode, select, sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() } ?: "No sequence",
-                    onExport = shell?.exports?.takeIf { sequence != null }?.let { it::open })
+                TopBar(mode, select, name ?: "No sequence",
+                    onExport = shell?.exports?.takeIf { sequence != null }?.let { it::open }, detached = detached)
                 shell?.exports?.let { ExportStrip(it) }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     if (left > 0) {
@@ -189,6 +197,14 @@ fun Workspace(
             shell?.cardImport?.let { CardImportOverlay(it, shell.chooseImportFolder) }
             shell?.testData?.let { TestDataOverlay(it, shell.quit) }
         }
+    }
+}
+
+/** The frame window's content: only the photo and its zoom controls. Testable without a `Window`. */
+@Composable
+internal fun FrameWindowContent(viewer: Viewer) {
+    KeylapseTheme {
+        Box(Modifier.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
     }
 }
 

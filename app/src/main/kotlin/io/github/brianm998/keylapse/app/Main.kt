@@ -13,6 +13,7 @@ import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ImportState
 import io.github.brianm998.keylapse.app.state.Session
+import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.state.SuggestController
 import io.github.brianm998.keylapse.app.ui.start.TitledFolderChooser
 import io.github.brianm998.keylapse.app.ui.start.startFolderOf
@@ -110,7 +111,7 @@ fun ApplicationScope.KeylapseWindow() {
         app.close()
         normal.let {
             try {
-                store.save(WindowLayout(it.x, it.y, it.width, it.height, layout, app.viewMode.value,
+                store.save(WindowLayout(it.x, it.y, it.width, it.height, layout, (if (app.frameDetached.value) ViewMode.FRAME else app.viewMode.value),
                     state.placement == WindowPlacement.Maximized))
             } catch (e: IOException) {
                 System.err.println("Could not save window settings: ${e.message}")
@@ -217,7 +218,14 @@ fun ApplicationScope.KeylapseWindow() {
             }
         }
         val mode by app.viewMode.collectAsState()
-        Workspace(mode, layout, app::setViewMode, { layout = it }, shell)
+        val raise by app.frameRaise.collectAsState()
+        Workspace(mode, layout, app::setViewMode, { layout = it }, shell) { title, content ->
+            Window(onCloseRequest = app::closeFrameWindow, title = title, state = rememberWindowState(width = 960.dp, height = 680.dp)) {
+                // A request for Frame while popped out brings this window forward [UNTESTED: real window focus].
+                LaunchedEffect(raise) { if (raise > 0) { window.toFront(); window.requestFocus() } }
+                content()
+            }
+        }
     }
 }
 
