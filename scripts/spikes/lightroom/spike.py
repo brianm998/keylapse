@@ -6,6 +6,7 @@ LIGHTROOM AND PHOTOSHOP APPEAR ON THE SCREEN. Only the owner runs this; no pipel
   spike.py setup              make the workspace and say how to create the throwaway catalog (once)
   spike.py run                the whole test; prints and writes report.md
   spike.py run --skip-photoshop
+  spike.py catalog            does a catalog Keylapse builds open every time? Starts Lightroom --tries times; no Photoshop
   spike.py report RUN_FOLDER  write the report again from a finished run
   spike.py remove-plugin      remove the test plug-in, if a run was interrupted
 
@@ -15,10 +16,12 @@ line in ~/.config/keylapse/test-sequence; it is only read, and its path is not w
 import argparse
 import os
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
 import time
+import uuid
 from array import array
 from pathlib import Path
 
@@ -30,6 +33,7 @@ MODULES = Path.home() / "Library/Application Support/Adobe/Lightroom/Modules"
 LIGHTROOM = Path("/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app")
 CONVERTER = Path("/Applications/Adobe DNG Converter.app")
 RAW_TYPES = {".arw", ".nef", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef"}
+PREVIEW_WIDTH = 1024
 CONTROLS = ("0 EV", "+1 EV", "warmer")  # the first three frames: one raw, three settings
 
 XMP = """<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -119,6 +123,54 @@ def find_catalog(workspace):
     return found[0]
 
 
+# ---- making a catalog
+
+# Rows a new catalog starts with. Everything else, and every setting not named here, stays behind: a catalog also
+# holds the owner's name (in the identity plate), a sync account id, folder paths and a hardware address.
+CATALOG_ROWS = ("AgLibraryCollection", "AgLibraryKeyword", "MigrationSchemaVersion")
+CATALOG_SETTINGS = ("Adobe_CrsVersion", "Adobe_DBVersion", "Adobe_entityIDCounter", "AgLibraryKeyword_rootTagID",
+                    "AgMetadata_autoWriteXmp", "CullingSchemaVersion", "LR4ToneCurvesOkOrWereRepaired",
+                    "didRepairLR4StackData", "libraryDefaultSmartCollectionsHaveBeenAdded")
+BUILT_IN = "com.adobe.ag.library."
+
+
+def build_catalog(source, target):
+    """An empty catalog with the structure of `source`, which is opened read-only. No photo or personal data is copied."""
+    if target.exists():
+        raise FileExistsError(target)
+    old = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)
+    new = sqlite3.connect(target, isolation_level=None)
+    try:
+        new.execute("pragma page_size = 4096")
+        new.execute("begin")
+        parts = old.execute("select type, name, sql from sqlite_master where sql is not null and name not like 'sqlite_%'").fetchall()
+        for name, sql in ((n, q) for t, n, q in parts if t == "table"):
+            new.execute(sql)
+            if name in CATALOG_ROWS:
+                rows = old.execute(f'select * from "{name}"').fetchall()
+                columns = [c[1] for c in old.execute(f'pragma table_info("{name}")')]
+                if name == "AgLibraryKeyword":  # only the nameless root, never the owner's keywords
+                    rows = [x for x in rows if x[columns.index("parent")] is None]
+                if name == "AgLibraryCollection":  # only the quick collection, never the owner's own
+                    rows = [x for x in rows if x[columns.index("creationId")] == BUILT_IN + "collection"
+                            and x[columns.index("systemOnly")] not in (0, 0.0, "", None)]
+                new.executemany(f'insert into "{name}" values ({",".join("?" * len(columns))})', rows)
+        settings = [(n, v) for n, v in old.execute("select name, value from Adobe_variablesTable order by id_local")
+                    if n in CATALOG_SETTINGS]
+        settings.append(("Adobe_storeProviderID", str(uuid.uuid4()).upper()))
+        new.executemany("insert into Adobe_variablesTable (id_local, id_global, name, value) values (?, ?, ?, ?)",
+                        [(i, str(uuid.uuid4()).upper(), n, v) for i, (n, v) in enumerate(settings, 1)])
+        for kind in ("index", "trigger", "view"):
+            for sql in (q for t, _, q in parts if t == kind):
+                new.execute(sql)
+        new.execute("commit")
+        if new.execute("pragma integrity_check").fetchone()[0] != "ok":
+            raise ValueError("the new catalog is damaged")
+    finally:
+        old.close()
+        new.close()
+
+
 # ---- the plug-in
 
 def is_ours(plugin):
@@ -162,12 +214,12 @@ def read_log(path):
     return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
-def drive_lightroom(run, app, catalog):
+def drive_lightroom(run, app, catalog, patience=180):
     log = run / "log.txt"
     began = time.time()
     subprocess.run(["/usr/bin/open", "-a", str(app), str(catalog)], check=True)
     print("Lightroom is starting. Please do not touch it; note any dialog that appears.")
-    if not wait_for((run / "ready.txt").is_file, 180):
+    if not wait_for((run / "ready.txt").is_file, patience):
         return "the plug-in never reported ready"
     (run / "startup.txt").write_text(f"{time.time() - began:.1f}\n")
     subprocess.run(["/usr/bin/open", "-a", str(app), f"lightroom://{PLUGIN_ID}/run"], check=False)
@@ -231,15 +283,20 @@ def image_info(path):
     return (int(parts[0]), int(parts[1]), parts[2]) if len(parts) == 3 else None
 
 
-def sample(path, step=7):
-    """(width, height, [R, G, B]) with every step-th pixel, as 16-bit values. 8-bit files are scaled by 257."""
+def sample(path, step=7, shrink_to=None):
+    """(width, height, [R, G, B]) with every step-th pixel, as 16-bit values. 8-bit files are scaled by 257.
+    With shrink_to, the image is first averaged down to that width and every pixel is kept."""
     info = image_info(path)
     if not info:
         return None
     width, height, _ = info
-    done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
-                           "-pix_fmt", "rgb48le" if "48" in info[2] else "rgb24", "-"], capture_output=True)
     wide = "48" in info[2]
+    scale = []
+    if shrink_to and shrink_to < width:
+        height, width, step, wide = max(1, round(height * shrink_to / width)), shrink_to, 1, True
+        scale = ["-vf", f"scale={width}:{height}:flags=area+accurate_rnd+full_chroma_int"]
+    done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), *scale, "-frames:v", "1", "-f", "rawvideo",
+                           "-pix_fmt", "rgb48le" if wide else "rgb24", "-"], capture_output=True)
     data = array("H" if wide else "B")
     data.frombytes(done.stdout)
     if wide and sys.byteorder == "big":
@@ -319,11 +376,14 @@ def report(run):
 
     cached = {}
 
-    def cache(path):
+    def cache(path, shrink_to=None):
         # Only the samples are kept; they are small.
-        if path not in cached:
-            cached[path] = sample(path)
-        return cached[path]
+        if (path, shrink_to) not in cached:
+            cached[path, shrink_to] = sample(path, shrink_to=shrink_to)
+        return cached[path, shrink_to]
+
+    def preview_size(path):  # guide 8.3 compares at preview size, so noise and JPEG detail average out
+        return cache(path, PREVIEW_WIDTH)
 
     rows = []
     times = {line[1]: float(line[2]) for line in log if line[0] == "TIME"}
@@ -356,9 +416,9 @@ def report(run):
     else:
         rows.append(["Settings change the picture", verdict(None), "the three control frames are not all readable"])
     rows.append(comparison_row("Lightroom matches Photoshop", lightroom, photoshop, cache))
-    rows.append(comparison_row("Lightroom matches DNG Converter previews", lightroom, previews, cache))
+    rows.append(comparison_row("Lightroom matches DNG Converter previews", lightroom, previews, preview_size))
     if photoshop:
-        rows.append(comparison_row("Photoshop matches DNG Converter previews (for reference)", photoshop, previews, cache))
+        rows.append(comparison_row("Photoshop matches DNG Converter previews (for reference)", photoshop, previews, preview_size))
     same = notes.get("source-unchanged")
     rows.append(["The source folder is unchanged", verdict(None if same is None else same == "yes"), "names, sizes and times"])
 
@@ -465,12 +525,71 @@ def run_all(args):
     print(f"Report: {run / 'report.md'}\nQuit Lightroom when you are ready. To free the space, delete {run}")
 
 
+def quit_lightroom():
+    """Asks Lightroom to quit, as its own menu does, and waits. It is never killed."""
+    if lightroom_running():
+        tool(["/usr/bin/osascript", "-e", 'tell application id "com.adobe.LightroomClassicCC7" to quit'], timeout=60)
+    while not wait_for(lambda: not lightroom_running(), 45):
+        input("Lightroom is still open. Close any dialog, quit it, then press Enter. ")
+
+
+def start_catalog():
+    """The line in Lightroom's start-up settings that names the catalog it opens next, or None."""
+    file = Path.home() / "Library/Application Support/Adobe/Lightroom/Preferences/Lightroom Classic CC 7 Startup Preferences.agprefs"
+    for line in file.read_text(errors="replace").splitlines() if file.is_file() else []:
+        if line.strip().startswith("libraryToLoad"):
+            return line.split('"')[1] if '"' in line else None
+    return None
+
+
+def try_catalogs(args):
+    if not sys.stdin.isatty():
+        stop("run this in a terminal; it asks questions")
+    if lightroom_running():
+        stop("Lightroom Classic is open. Quit it first, then run this again")
+    known = find_catalog(args.workspace)
+    raws = sorted(p for p in sequence().iterdir() if p.suffix.lower() in RAW_TYPES and not p.name.startswith("."))
+    if not raws:
+        stop("the test sequence has no raws")
+    top = args.workspace / "runs" / time.strftime("catalog-%Y%m%d-%H%M%S")
+    rows = []
+    for name in (f"try-{i}" for i in range(1, args.tries + 1)):
+        run = top / name
+        jobs = plan(raws, 1)
+        staged = stage(jobs, run / "lightroom")
+        (run / "lightroom-out").mkdir()
+        (run / "jobs.txt").write_text("".join(f"{p}\t{j[1]:.2f}\t{j[2]}\t{j[3]}\n" for p, j in zip(staged, jobs)), encoding="utf-8")
+        catalog = run / "catalog" / "Keylapse.lrcat"
+        catalog.parent.mkdir()
+        build_catalog(known, catalog)
+        print(f"\nStarting {name}.")
+        install_plugin(run, catalog, args.workspace)
+        try:
+            error = drive_lightroom(run, args.lightroom, catalog, 90)
+        finally:
+            remove_plugin()
+        made = len(outputs(run, "lightroom-out", ".tif", len(jobs)))
+        dialogs = input("Which dialogs or messages appeared? (Enter for none) ").strip() or "none"
+        quit_lightroom()
+        next_start = start_catalog()  # Lightroom saves this when it quits
+        opened = "yes" if (run / "ready.txt").is_file() and read_log(run / "ready.txt")[0][1] == str(catalog) else "no"
+        rows.append([name, opened, f"{made} of {len(jobs)}", dialogs, error or "",
+                     "yes" if next_start == str(catalog) else "no"])
+    text = "\n".join(["# Lightroom catalog spike: results", "",
+                      f"Lightroom Classic {version(args.lightroom)}, macOS {tool(['/usr/bin/sw_vers', '-productVersion']).stdout.strip()}, {time.strftime('%Y-%m-%d')}", "",
+                      "| Try | Opened | Exported | Dialogs | Error | Lightroom would open it next time |", "|---|---|---|---|---|---|",
+                      *(f"| {' | '.join(r)} |" for r in rows), ""]).replace(str(Path.home()), "~")
+    (top / "report.md").write_text(text, encoding="utf-8")
+    print(f"\n{text}\nReport: {top / 'report.md'}\nTo get your own catalog back, open it once from Finder or with File > Open Recent.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["setup", "run", "report", "remove-plugin"])
+    parser.add_argument("command", choices=["setup", "run", "catalog", "report", "remove-plugin"])
     parser.add_argument("folder", nargs="?", type=Path, help="run folder, for report")
     parser.add_argument("--workspace", type=Path, default=Path.home() / "keylapse-lightroom-spike")
     parser.add_argument("--frames", type=int, default=25)
+    parser.add_argument("--tries", type=int, default=3, help="for catalog")
     parser.add_argument("--lightroom", type=Path, default=LIGHTROOM)
     parser.add_argument("--skip-photoshop", action="store_true")
     args = parser.parse_args()
@@ -481,6 +600,8 @@ def main():
         if args.frames < 1:
             stop("--frames must be at least 1")
         run_all(args)
+    elif args.command == "catalog":
+        try_catalogs(args)
     elif args.command == "report":
         if not args.folder or not (args.folder / "jobs.txt").is_file():
             stop("give the run folder")

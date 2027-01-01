@@ -29,7 +29,7 @@ Mac: M5 Ultra, macOS 27.2, DNG Converter 18.6, Photoshop 27.11. Cloud: 2 CPU cor
 - After a 6x contrast stretch into 10-bit, a 16-bit gradient filled 1,024 levels; the 8-bit version filled 45.
 - Four 25-frame ProRes segments joined by stream copy were frame-for-frame identical to one 100-frame encode.
 
-**Not tested:** other cameras; a sequence over 100 frames; RawTherapee or darktable on a Mac; Core Image sliders or shimmer; DNG sources through DNG Converter; Lightroom Classic automation; anything driven from Kotlin.
+**Not tested:** other cameras; a sequence over 100 frames; RawTherapee or darktable on a Mac; Core Image sliders or shimmer; DNG sources through DNG Converter; Lightroom Classic automation beyond one 28-frame run ([spike](spikes/lightroom-classic.md)); anything driven from Kotlin.
 
 ## 2. Engine interface [DESIGN]
 

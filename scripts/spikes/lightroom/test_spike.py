@@ -2,6 +2,7 @@
 """Checks the Lightroom spike with no Adobe program and no real photos. Run: python3 test_spike.py
 Needs lua, ffmpeg and ffprobe; tests that miss one are reported as skipped."""
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -55,6 +56,51 @@ class PluginFolder(Base):
         with self.assertRaises(SystemExit):
             spike.remove_plugin(self.modules)
         self.assertTrue(other.is_dir())
+
+
+class NewCatalog(Base):
+    def old_catalog(self):
+        path = self.root / "old.lrcat"
+        db = sqlite3.connect(path)
+        db.executescript("""
+            create table Adobe_variablesTable (id_local integer primary key, id_global unique not null, name, type, value not null default '');
+            create table Adobe_images (id_local integer primary key, path);
+            create table AgLibraryKeyword (id_local integer primary key, name, parent);
+            create table AgLibraryCollection (id_local integer primary key, creationId, name, systemOnly);
+            create table AgLibraryCollectionContent (id_local integer primary key, content);
+            create table MigrationSchemaVersion (version);
+            create index byPath on Adobe_images (path);
+            create trigger onImage after insert on Adobe_images begin update Adobe_variablesTable set value = 1 where name = 'x'; end;
+            insert into Adobe_variablesTable (id_global, name, value) values ('a', 'Adobe_DBVersion', '1504001'),
+                ('b', 'Adobe_identityPlate', 'SECRET'), ('c', 'Adobe_lastScannedCatalogPath', '/Users/SECRET');
+            insert into Adobe_images values (1, 'SECRET.arw');
+            insert into AgLibraryKeyword values (1, null, null), (2, 'SECRET', 1);
+            insert into AgLibraryCollection values (1, 'com.adobe.ag.library.collection', 'quick collection', 1),
+                (2, 'com.adobe.ag.library.collection', 'SECRET', 0), (3, 'com.adobe.ag.library.smart_collection', 'SECRET', 0);
+            insert into AgLibraryCollectionContent values (1, 'SECRET');
+            insert into MigrationSchemaVersion values (7);
+        """)
+        db.close()
+        return path
+
+    def test_keeps_the_structure_and_nothing_personal(self):
+        old, new = self.old_catalog(), self.root / "new.lrcat"
+        before = old.read_bytes()
+        spike.build_catalog(old, new)
+        self.assertEqual(before, old.read_bytes())
+        self.assertNotIn(b"SECRET", new.read_bytes())
+        shape = "select type, name, sql from sqlite_master order by name"
+        a, b = sqlite3.connect(old), sqlite3.connect(new)
+        self.assertEqual(a.execute(shape).fetchall(), b.execute(shape).fetchall())
+        self.assertEqual(b.execute("select value from Adobe_variablesTable where name = 'Adobe_DBVersion'").fetchone(), ("1504001",))
+        self.assertEqual(b.execute("select count(*) from AgLibraryCollection").fetchone(), (1,))
+        a.close()
+        b.close()
+
+    def test_never_replaces_a_catalog(self):
+        old = self.old_catalog()
+        with self.assertRaises(FileExistsError):
+            spike.build_catalog(old, old)
 
 
 @unittest.skipUnless(HAS_LUA, "lua is not installed")
