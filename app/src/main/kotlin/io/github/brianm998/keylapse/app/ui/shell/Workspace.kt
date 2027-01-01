@@ -53,6 +53,7 @@ import io.github.brianm998.keylapse.app.ui.frame.Viewer
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import java.awt.Cursor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -141,6 +142,16 @@ fun Workspace(
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute(); exports.loadRecords() }
+        }
+        // The Recent list shows the last known state of each sequence; the session keeps it and writes it sparingly.
+        if (shell != null && sequence != null) {
+            val id = sequence.project.engine.id
+            val progress = previews?.progress
+            val records = shell.exports?.records
+            LaunchedEffect(shell, sequence.file, id, progress, records) {
+                combine(progress ?: MutableStateFlow(emptyMap()), records ?: MutableStateFlow(emptyMap())) { p, r -> p[id] to r[id] }
+                    .collect { (p, r) -> shell.session.updateLive(sequence.file, p, r) }
+            }
         }
         val steps = if (shell == null) null else remember(shell, previews) {
             StepsFeed(

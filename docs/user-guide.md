@@ -176,6 +176,8 @@ Each engine keeps its own stopped export, so a stopped export with one engine su
 
 Edits are saved automatically in `sequence.keylapse.json`, in a folder for each sequence under **Projects** below. Open the photo folder again, or use **Open Recent**, to continue where you left off. Clearing system caches doesn’t remove your edits. Projects saved in the cache by earlier versions move here when you open them. When you back up the project file, keep the copy outside the photo folder.
 
+The **Recent** list on the start screen shows a dim line under each name with the last known state of the sequence, for example `832 frames · 12 keyframes · Deflickered · Not exported`. It is the state when you last had the sequence open: a preview count such as `Previews 412 of 832` may since have changed, and a deflicker or export that was running when Keylapse closed counts as not finished. Sequences opened with an earlier version show only the name until you open them once. The information is kept in a small file next to the recent list, not in the project or the photo folder. Tested offscreen with the fake engine; not tried on a real screen [UNTESTED].
+
 Photos added to the folder later are reported but don’t join the saved project. To start over with every photo, quit Keylapse, move that sequence’s project file somewhere else, then open the folder again. This starts without your edits.
 
 | System | Working folders | Projects | Preferences, recent projects and checks |

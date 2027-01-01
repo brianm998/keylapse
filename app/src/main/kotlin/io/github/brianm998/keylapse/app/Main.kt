@@ -109,6 +109,7 @@ fun ApplicationScope.KeylapseWindow() {
         imports.stopForQuit()
         testDataCopy.stopForQuit()
         app.close()
+        session.flushStatus()
         normal.let {
             try {
                 store.save(WindowLayout(it.x, it.y, it.width, it.height, layout, (if (app.frameDetached.value) ViewMode.FRAME else app.viewMode.value),
