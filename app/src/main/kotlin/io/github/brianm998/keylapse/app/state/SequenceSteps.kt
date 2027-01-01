@@ -5,6 +5,7 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.RenderEntry
 import io.github.brianm998.keylapse.project.RenderFingerprint
+import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 
 enum class StepKind(val title: String) { Keyframes("Keyframes"), Preview("Preview"), Deflicker("Deflicker"), Export("Export") }
 
@@ -62,7 +63,11 @@ internal object SequenceSteps {
 
     internal fun deflicker(project: Project, controls: DeflickerControls): Step {
         controls.progress?.let {
-            return Step(StepKind.Deflicker, StepState.Working, if (it.number == 0) "Measuring" else "Pass ${it.number} of 5")
+            return Step(StepKind.Deflicker, StepState.Working, when (it.stage) {
+                DeflickerStage.MEASURE -> "Measuring"
+                DeflickerStage.RESPONSE -> "Testing the response"
+                DeflickerStage.PASS -> "Pass ${it.pass} of at most $DEFLICKER_MAX_PASSES"
+            })
         }
         val result = project.analysis ?: return Step(StepKind.Deflicker, StepState.NotStarted, "Not run")
         return when (result.state) {

@@ -24,9 +24,16 @@ internal class PreviewMeasure(
     /** Set when previews come from proxies: any frame that was not, or any failed render, ends the attempt. */
     private val proxies: RunInputs? = null,
 ) {
-    suspend fun read(jobs: List<FrameJob>, failures: MutableMap<Int, String>): Map<Int, Double> {
+    /** [report] gets frames done and the total of [jobs]: once at the start and after each batch of [BATCH] frames. */
+    suspend fun read(
+        jobs: List<FrameJob>,
+        failures: MutableMap<Int, String>,
+        report: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): Map<Int, Double> {
         val values = mutableMapOf<Int, Double>()
-        for (batch in jobs.chunked(12)) {
+        var done = 0
+        report(0, jobs.size)
+        for (batch in jobs.chunked(BATCH)) {
             currentCoroutineContext().ensureActive()
             // The queue starts rendering at once, so a frame without a proxy must end the attempt before it is queued.
             proxies?.checkBefore(batch)
@@ -58,8 +65,15 @@ internal class PreviewMeasure(
             } finally {
                 queue.setFrames(emptyList())
             }
+            done += batch.size
+            report(done, jobs.size)
         }
         return values
+    }
+
+    companion object {
+        /** Frames rendered and measured together; progress is reported after each. */
+        const val BATCH = 12
     }
 }
 
