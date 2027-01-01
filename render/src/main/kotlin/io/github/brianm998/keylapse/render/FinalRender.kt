@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.render
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.video.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -363,7 +364,7 @@ class FinalRender(
         work: suspend () -> T,
     ): T = coroutineScope {
         val latest = Channel<Int>(Channel.CONFLATED)
-        val child = async(element { latest.trySend(it) }) {
+        val child = async(element { latest.trySend(it) }, CoroutineStart.UNDISPATCHED) {
             try {
                 work()
             } finally {

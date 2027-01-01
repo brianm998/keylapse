@@ -124,7 +124,7 @@ class FinalRenderTest {
         faults = mapOf(2 to FakeEngine.Fault.FAIL_ALWAYS)
         finishedReports = listOf(1, 2, 3, 9)
         val events = render(3).toList()
-        assertEquals(RenderEvent.Complete(output), events.last())
+        assertIs<RenderEvent.Incomplete>(events.last())
         val counts = developCounts(events).map { it.done }
         assertEquals(counts.sorted(), counts, counts.toString())
         assertTrue(counts.all { it <= 3 }, counts.toString())
