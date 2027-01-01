@@ -42,6 +42,10 @@ internal class SliderActions(
     val goTo: (Int) -> Unit,
     /** The pointer came over this slider: the viewer may prepare pictures for it in advance. */
     val point: () -> Unit = {},
+    /** A valid number typed in the value field; the same as [set] unless the panel gives it a gesture of its own. */
+    val type: (Double) -> Unit = set,
+    /** The value field lost focus: a typing gesture ends now. */
+    val typingDone: () -> Unit = {},
 )
 
 @Composable
@@ -110,13 +114,13 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
                     Spacer(Modifier.width(6.dp))
                     slider(Modifier.weight(1f))
                     Spacer(Modifier.width(6.dp))
-                    NumberField(state, actions.set, hover)
+                    NumberField(state, actions, hover)
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     labelText(Modifier.weight(1f), TextAlign.Start)
                     Spacer(Modifier.width(4.dp))
-                    NumberField(state, actions.set, hover)
+                    NumberField(state, actions, hover)
                 }
                 slider(Modifier.fillMaxWidth())
             }
@@ -152,7 +156,7 @@ internal fun ControlSlider(state: SliderState, model: ControlsModel, actions: Sl
 }
 
 @Composable
-private fun NumberField(state: SliderState, set: (Double) -> Unit, hover: HoveredValue?) {
+private fun NumberField(state: SliderState, actions: SliderActions, hover: HoveredValue?) {
     var text by remember(state.value) { mutableStateOf(format(state.value)) }
     val source = remember { MutableInteractionSource() }
     val over by source.collectIsHoveredAsState()
@@ -169,7 +173,7 @@ private fun NumberField(state: SliderState, set: (Double) -> Unit, hover: Hovere
         value = text,
         onValueChange = {
             text = it
-            it.trim().toDoubleOrNull()?.takeIf(Double::isFinite)?.let(set)
+            it.trim().toDoubleOrNull()?.takeIf(Double::isFinite)?.let(actions.type)
         },
         singleLine = true,
         textStyle = TextStyle(color = KeylapseColors.Text, fontSize = 13.sp),
@@ -178,7 +182,10 @@ private fun NumberField(state: SliderState, set: (Double) -> Unit, hover: Hovere
             // The hand overrides the field's own text cursor, except while typing.
             .pointerHoverIcon(PointerIcon(valueCursor), overrideDescendants = !focused)
             .hoverable(source)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                if (focused && !it.isFocused) actions.typingDone()
+                focused = it.isFocused
+            }
             .border(1.dp, KeylapseColors.Border).background(KeylapseColors.Canvas)
             .padding(horizontal = 4.dp, vertical = 2.dp)
             .semantics { contentDescription = "${state.spec.label} value" },
