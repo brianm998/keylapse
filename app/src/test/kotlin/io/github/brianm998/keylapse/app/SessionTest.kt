@@ -432,6 +432,7 @@ class SessionTest {
         r.session.updateLive(r.app.sequence.value!!.file, io.github.brianm998.keylapse.app.thumbs.EngineProgress(1, 1, 0), null)
         val line = r.closeAndRead()
         assertEquals("2 frames · 1 keyframe · Previews 1 of 2 · Not deflickered · Not exported", line)
+        r.session.awaitStatusWrites()
         val restarted = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
         val file = r.root.resolve("sequence-status.json")
         val seen = "status file: " + (if (Files.exists(file)) Files.readString(file) else "no file") + "; recent: " + r.session.recent.value.map { it.file }
@@ -472,6 +473,7 @@ class SessionTest {
         val file = r.app.sequence.value!!.file
         r.session.flushStatus()
         r.app.closeSequence()
+        r.session.awaitStatusWrites()
         Files.delete(r.root.resolve("sequence-status.json"))
         val fresh = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
         assertEquals(listOf(file), fresh.recent.value.map { it.file })
