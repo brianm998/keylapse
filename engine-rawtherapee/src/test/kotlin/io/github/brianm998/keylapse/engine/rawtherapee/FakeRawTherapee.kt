@@ -90,6 +90,8 @@ object FakeRawTherapee {
                     }
                 }
             }
+            // A photo that takes a while: the output stays unfinished-looking until the next one starts.
+            if (mode == "slow") Thread.sleep(700)
         }
     }
 }

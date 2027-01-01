@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.ui.right
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -8,12 +9,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
+import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
+import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlin.math.roundToInt
 
 @Composable
 private fun Note(text: String) = Text(text, color = KeylapseColors.Text, fontSize = 12.sp)
+
+/** "Pass 2 of at most 5 · 240 of 832 · about 4 min left in this pass". The total time is not known: the passes are not. */
+internal fun deflickerStatusLine(p: DeflickerProgress): String {
+    val label = when (p.stage) {
+        DeflickerStage.MEASURE -> "Measuring before correction"
+        DeflickerStage.RESPONSE -> "Testing the photos’ response"
+        DeflickerStage.PASS -> "Pass ${p.pass} of at most $DEFLICKER_MAX_PASSES"
+    }
+    if (p.total == 0) return "$label…"
+    val where = if (p.stage == DeflickerStage.PASS) "this pass" else "this stage"
+    val left = p.secondsLeft?.let { " · about ${durationText(it)} left in $where" } ?: ""
+    return "$label · ${p.done} of ${p.total}$left"
+}
 
 @Composable
 internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
@@ -24,9 +41,12 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
     val result = project.analysis
     val pass = controls.progress
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Note("Smoothing · ${options.window} frames")
-        KeylapseSlider(options.window.toFloat(), { controller.window(it.roundToInt()) },
-            enabled = pass == null, valueRange = 1f..maxOf(101, result?.window ?: 1).toFloat())
+        val fixed = options.smoothing as? Smoothing.Fixed
+        Note(if (fixed == null) "Smoothing · Auto" else "Smoothing · ${fixed.frames} frames")
+        // Moving the slider chooses a fixed window; Auto brings the adaptive smoothing back.
+        KeylapseSlider((fixed?.frames ?: AUTO_SLIDER_START).toFloat(), { controller.window(it.roundToInt()) },
+            enabled = pass == null, valueRange = 1f..maxOf(101, (result?.smoothing as? Smoothing.Fixed)?.frames ?: 1).toFloat())
+        if (fixed != null && pass == null) Action("Auto") { controller.auto() }
         val reference = when {
             options.reference != null -> "Custom"
             options.area != null -> "Saved pixels"
@@ -34,7 +54,8 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
         }
         Note("Reference area · $reference")
         if (pass != null) {
-            Note(if (pass.number == 0) "Measuring before correction…" else "Pass ${pass.number} of 5")
+            Note(deflickerStatusLine(pass))
+            if (pass.total > 0) LinearProgressIndicator(progress = { pass.done.toFloat() / pass.total }, modifier = Modifier.fillMaxWidth())
             pass.rms?.let { Note("Remaining error · ${format(it)} EV RMS") }
             Action("Cancel") { controller.cancel() }
         } else {
@@ -51,7 +72,7 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
             if (result != null) {
                 Note(when {
                     result.state == DeflickerState.STALE -> "Out of date. Run again to include your edits."
-                    result.window != options.window || result.reference != options.reference || result.area != options.area ->
+                    result.smoothing != options.smoothing || result.reference != options.reference || result.area != options.area ->
                         "Settings changed. Run again to apply them."
                     result.state == DeflickerState.CONVERGED -> "Converged. The error is within tolerance."
                     result.after.isEmpty() && result.skipped.isNotEmpty() -> "Did not converge. No usable frames."
@@ -67,3 +88,6 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
         }
     }
 }
+
+/** Where the slider rests while smoothing is Auto; touching it then chooses a fixed window from here. */
+private const val AUTO_SLIDER_START = 15

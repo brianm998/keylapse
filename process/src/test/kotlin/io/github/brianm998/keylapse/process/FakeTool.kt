@@ -18,6 +18,8 @@ import kotlin.system.exitProcess
  * - `write FILE TEXT`: write TEXT to FILE and exit 0.
  * - `grow FILE`: append a byte to FILE every 50 ms forever, printing nothing.
  * - `spawn PIDFILE`: start a `hang` child, write its pid to PIDFILE, then hang.
+ * - `progress N`: like `ffmpeg -progress pipe:1`: print frame=1..N blocks on stdout (with a malformed and a repeated
+ *   line), one error line on stderr, and exit 0.
  * - `chatter`: print a line every 50 ms forever.
  */
 object FakeTool {
@@ -53,6 +55,20 @@ object FakeTool {
                 println("spawned")
                 System.out.flush()
                 Thread.sleep(Long.MAX_VALUE)
+            }
+            "progress" -> {
+                val n = args[1].toInt()
+                System.err.println("real error from the tool")
+                for (i in 1..n) {
+                    println("frame=$i")
+                    println("fps=25.0")
+                    if (i == 2) println("frame=not-a-number")
+                    if (i == 3) println("frame=3")
+                    println("progress=" + if (i == n) "end" else "continue")
+                    System.out.flush()
+                }
+                println("a line that is not progress")
+                System.out.flush()
             }
             "chatter" -> while (true) {
                 println("tick")

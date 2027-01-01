@@ -43,11 +43,13 @@ class DragFreezeTest {
             (input as? PreviewInput.Proxy)?.let { PreviewSource(Path.of("proxy-${job.index}.dng"), it) }
     }
 
-    private suspend fun until(what: String, check: () -> Boolean) {
+    private suspend fun until(what: String, engine: Gated? = null, queues: io.github.brianm998.keylapse.app.thumbs.EngineQueues? = null, check: () -> Boolean) {
+        val first = engine?.calls?.size
         try {
             withTimeout(20_000) { while (!check()) delay(5) }
         } catch (e: TimeoutCancellationException) {
-            fail("timed out waiting for $what")
+            fail("timed out waiting for $what" + (engine?.let { " (engine calls ${it.calls.size}, at start of wait $first)" } ?: "") +
+                (queues?.let { " [drag statuses ${it.drag?.statuses?.value}, normal statuses ${it.normal.statuses.value}]" } ?: ""))
         }
     }
 
@@ -63,11 +65,16 @@ class DragFreezeTest {
         val previews = SequencePreviews(
             scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
             MutableStateFlow(false), MutableStateFlow(false), dragProxies = { Proxies },
+            // The slider ladder has its own tests; here it would add renders to the Gated engine's call list.
+            ladderRestMs = Long.MAX_VALUE,
         )
         try {
             previews.setViewer(Viewport(2, null, emptyList()))
             val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
             until("every frame ready") { queues.normal.statuses.value.values.count { it is PreviewStatus.Ready } == 3 }
+            // Let the normal queue's calls settle so the baseline is stable.
+            var settled = engine.calls.size
+            while (true) { delay(100); val now = engine.calls.size; if (now == settled) break; settled = now }
             val before = engine.calls.size
             val got = Collections.synchronizedList(ArrayList<Double>())
             val session = assertNotNull(previews.beginDrag(scope, start, 2, false) { _, s -> got += (s[FakeEngine.EXPOSURE_KEY] as SettingValue.Numeric).value })
@@ -75,7 +82,9 @@ class DragFreezeTest {
             for (ev in listOf(0.1, 0.2, 0.3, 0.4)) {
                 projects.value = edited(projects.value, ev)
                 session.request(projects.value)
-                if (ev == 0.1) until("the first drag render runs") { engine.calls.size == before + 1 }
+                if (ev == 0.1) until("the first drag render runs", engine, queues) {
+                    engine.calls.drop(before).any { it.index == 2 && it.fromProxy && it.exposure == 0.1 }
+                }
             }
             delay(200)
             assertEquals(before + 1, engine.calls.size, "one drag render at a time, nothing for the other frames")
@@ -116,6 +125,7 @@ class DragFreezeTest {
         val previews = SequencePreviews(
             scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
             MutableStateFlow(false), MutableStateFlow(false), dragProxies = { none },
+            ladderRestMs = Long.MAX_VALUE,
         )
         try {
             previews.setViewer(Viewport(1, null, emptyList()))

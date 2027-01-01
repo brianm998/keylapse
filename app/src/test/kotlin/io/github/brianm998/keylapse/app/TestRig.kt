@@ -78,6 +78,10 @@ class CheckableEngine(private val dir: Path, private val fake: FakeEngine) : Raw
 
 /** An encoder that writes a small text "video" and reports exactly what was asked for, so no FFmpeg is needed. */
 class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : RenderEncoder {
+    /** Called as the segments are about to be joined, and as the joined video is about to be compressed. */
+    var beforeJoin: suspend () -> Unit = {}
+    var beforeTranscode: suspend () -> Unit = {}
+
     override suspend fun hevcUnavailableReason(): String? = null
 
     override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
@@ -85,9 +89,15 @@ class FakeEncoder(var beforeEncode: suspend (ImageSequence) -> Unit = {}) : Rend
         return done(target, expected, images.count)
     }
 
-    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path) = done(target, expected, segments.sumOf { it.frames })
+    override suspend fun join(segments: List<Segment>, expected: ExpectedVideo, target: Path): VideoOutcome {
+        beforeJoin()
+        return done(target, expected, segments.sumOf { it.frames })
+    }
 
-    override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) = done(target, expected, expected.frames)
+    override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome {
+        beforeTranscode()
+        return done(target, expected, expected.frames)
+    }
 
     private fun done(target: Path, expected: ExpectedVideo, frames: Int): VideoOutcome {
         Files.writeString(target, "video of $frames frames")
@@ -107,6 +117,8 @@ class TestRig(
     var facts: EngineFacts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false),
     var version: String = "1.0",
     val batchSize: Int = 50,
+    /** Writes the status file on the calling thread, so a test can delete or read it without racing a write. */
+    val synchronousStatus: Boolean = false,
     /** Called for every batch the metadata reader is asked for. */
     var onRead: suspend (List<Path>) -> Unit = {},
     var records: (Path, Int) -> ExifRecord? = { f, i -> invented(f.fileName.toString(), i) },
@@ -192,7 +204,9 @@ class TestRig(
     /** One refresh at a time: side by side, a newer one can replace the one a test waited for, and publish only later. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1))
-    val session = Session(scope, wiring, app, engines, batchSize = batchSize)
+    val session = Session(scope, wiring, app, engines, batchSize = batchSize,
+        ioContext = if (synchronousStatus) Dispatchers.Unconfined else Dispatchers.IO,
+        statusDelayMillis = if (synchronousStatus) 0L else 3_000L)
 
     fun photos(vararg names: String) {
         for (n in names) source.resolve(n).writeText("raw $n")

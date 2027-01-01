@@ -21,6 +21,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import io.github.brianm998.keylapse.app.thumbs.EngineProgress
+import io.github.brianm998.keylapse.project.RenderEntry
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +97,7 @@ class Session(
     val recents: RecentProjects = RecentProjects(wiring.recentFile),
     private val ioContext: CoroutineContext = Dispatchers.IO,
     private val batchSize: Int = 50,
+    private val statusDelayMillis: Long = 3_000,
 ) {
     private val _importState = MutableStateFlow<ImportState>(ImportState.Idle)
     private val _details = MutableStateFlow<SequenceDetails?>(null)
@@ -106,6 +110,84 @@ class Session(
     val recent: StateFlow<List<RecentEntry>> = _recent
 
     private val _newProjects = MutableStateFlow(0)
+
+    // The last known status of each sequence, for the Recent list. It is read from one small file; no project is loaded.
+    private val statusStore = SequenceStatusStore(wiring.recentFile.toAbsolutePath().resolveSibling("sequence-status.json"))
+    private val statusLock = Any()
+    private val summaries = HashMap(statusStore.load())
+    private val _status = MutableStateFlow<Map<String, SequenceSummary>>(HashMap(summaries))
+    private val live = HashMap<String, Pair<EngineProgress?, RenderEntry?>>()
+    private var statusSeen: OpenSequence? = null
+    private var statusWrite: Job? = null
+    private var asyncWrite: Job? = null
+
+    /** The summaries by [SequenceStatusStore.key]; an entry without one shows only its name. */
+    val status: StateFlow<Map<String, SequenceSummary>> = _status
+
+    init {
+        scope.launch { app.sequence.collect { noteSequence(it) } }
+    }
+
+    /** Tells the session what the views know: the preview count and last render of the open sequence's engine. */
+    internal fun updateLive(file: Path, progress: EngineProgress?, record: RenderEntry?) {
+        synchronized(statusLock) { live[SequenceStatusStore.key(file)] = progress to record }
+        val seq = app.sequence.value
+        if (seq != null && seq.file == file) noteSequence(seq)
+    }
+
+    private fun noteSequence(seq: OpenSequence?) {
+        val closed = synchronized(statusLock) {
+            val before = statusSeen
+            statusSeen = seq
+            if (seq != null) summarize(seq)
+            before != null && before.file != seq?.file
+        }
+        if (closed) writeStatusAsync() else if (seq != null) scheduleStatusWrite()
+    }
+
+    private fun summarize(seq: OpenSequence) {
+        val key = SequenceStatusStore.key(seq.file)
+        val (progress, record) = live[key] ?: (null to null)
+        val next = SequenceSummary.of(seq.project, progress, record, summaries[key])
+        if (summaries[key] != next) {
+            summaries[key] = next
+            _status.value = HashMap(summaries)
+        }
+    }
+
+    private fun scheduleStatusWrite() {
+        synchronized(statusLock) {
+            if (statusWrite?.isActive == true) return
+            statusWrite = scope.launch(ioContext) {
+                delay(statusDelayMillis)
+                writeStatus()
+            }
+        }
+    }
+
+    private fun writeStatusAsync() {
+        val job = scope.launch(ioContext) { writeStatus() }
+        synchronized(statusLock) { asyncWrite = job }
+    }
+
+    /** Waits for the status writes started so far; tests use it before they touch the status file. */
+    internal suspend fun awaitStatusWrites() {
+        val jobs = synchronized(statusLock) { listOfNotNull(asyncWrite, statusWrite) }
+        jobs.forEach { it.join() }
+    }
+
+    private fun writeStatus() {
+        synchronized(statusLock) {
+            val keep = recents.list().map { SequenceStatusStore.key(it.file) }.toSet()
+            statusStore.save(summaries, keep)
+        }
+    }
+
+    /** Writes the status now, including the open sequence. For quitting; a failure never stops anything. */
+    fun flushStatus() {
+        synchronized(statusLock) { app.sequence.value?.let { summarize(it) } }
+        writeStatus()
+    }
 
     /** Counts the projects made by importing a new folder. It does not change when a saved project is opened. */
     val newProjects: StateFlow<Int> = _newProjects

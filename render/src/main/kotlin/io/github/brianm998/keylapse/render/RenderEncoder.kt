@@ -3,6 +3,18 @@ package io.github.brianm998.keylapse.render
 import io.github.brianm998.keylapse.process.JobLog
 import io.github.brianm998.keylapse.video.*
 import java.nio.file.Path
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.currentCoroutineContext
+
+/**
+ * Carried in the coroutine context into [RenderEncoder.encode] and [RenderEncoder.transcode]: an encoder that can
+ * count the frames it has written calls [onFrames] (from any thread). It is optional, for display only, and an
+ * encoder that ignores it is still correct. It travels in the context so that no encoder has to change its signature.
+ */
+class EncodeProgress(val onFrames: (Int) -> Unit) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<EncodeProgress>
+}
 
 /** Done must carry the counting probe of the file just written. */
 interface RenderEncoder {
@@ -26,13 +38,14 @@ class ProResEncoder(private val ffmpeg: String, private val ffprobe: String) : R
     override suspend fun hevcUnavailableReason() = hevc.unavailableReason()
 
     override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path) =
-        log(target).use { hevc.encode(master, expected, target, it) }
+        log(target).use { hevc.encode(master, expected, target, it, currentCoroutineContext()[EncodeProgress]?.onFrames) }
 
     override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>) =
         log(target).use {
             SegmentEncoder(ffmpeg, ffprobe, expected.profile).encode(
                 images, expected.rate, expected.width, expected.height, target, it,
                 sourceFormats = sourceFormats,
+                onFrames = currentCoroutineContext()[EncodeProgress]?.onFrames,
             )
         }
 

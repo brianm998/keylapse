@@ -3,6 +3,7 @@ package io.github.brianm998.keylapse.render.deflicker
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.render.FakeRunProxies
 import io.github.brianm998.keylapse.render.RecordingEngine
@@ -64,12 +65,30 @@ class DeflickerRunTest {
         assertEquals(counts, jobs.map { fake.attemptsFor(it.index) })
     }
 
+    @Test fun reportsFramesDonePerStage() = runBlocking {
+        val events = runner.events(jobs, previous, DeflickerOptions()).toList()
+        val result = (events.last() as DeflickerEvent.Finished).result
+        val frames = events.filterIsInstance<DeflickerEvent.Frames>()
+        val stages = frames.groupBy { it.stage to it.pass }
+        assertEquals(listOf(DeflickerStage.MEASURE to 0, DeflickerStage.RESPONSE to 0) + (1..result.passes).map { DeflickerStage.PASS to it }, stages.keys.toList())
+        for ((_, group) in stages) {
+            assertEquals(listOf(0, 12, 24, 30), group.map { it.done }.take(4))
+            assertTrue(group.all { it.total == group.first().total })
+            assertEquals(group.first().total, group.last().done)
+        }
+        assertEquals(30, stages.getValue(DeflickerStage.MEASURE to 0).first().total)
+        // Listening changes nothing: a run without listeners gives the same layer and passes.
+        val plain = runner.run(jobs, previous, DeflickerOptions())
+        assertEquals(result.layer, plain.layer)
+        assertEquals(result.passes, plain.passes)
+    }
+
     @Test fun unchangedFramesAreNotRenderedAgainEvenAfterCacheEviction() = runBlocking {
         cache.maxBytes = 0
         val mostlyFlat = jobs.map { job ->
             job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (job.index == 22) 0.2 else 0.0)))
         }
-        val result = runner.run(mostlyFlat, options = DeflickerOptions(window = 5))
+        val result = runner.run(mostlyFlat, options = DeflickerOptions(Smoothing.Fixed(5)))
         assertTrue(result.passes > 0)
         // Every frame is probed once, so frame 5 is rendered twice and never again.
         assertEquals(2, fake.attemptsFor(5))
