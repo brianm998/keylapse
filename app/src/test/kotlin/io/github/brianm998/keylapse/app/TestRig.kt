@@ -146,7 +146,11 @@ class TestRig(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val reads = ArrayList<Int>()
 
+    /** Records what the end view asks to open; nothing real is ever opened. */
+    val opener = RecordingOpener()
+
     val wiring = Wiring(
+        opener = opener,
         metadata = {
             MetadataSource { files ->
                 reads += files.size
@@ -217,4 +221,17 @@ class TestRig(
         scope.cancel()
         root.toFile().deleteRecursively()
     }
+}
+
+/** A [io.github.brianm998.keylapse.platform.FileOpener] that only records, and fails with [problem] when that is set. */
+class RecordingOpener : io.github.brianm998.keylapse.platform.FileOpener {
+    val opened = java.util.concurrent.CopyOnWriteArrayList<Path>()
+    val revealed = java.util.concurrent.CopyOnWriteArrayList<Path>()
+    @Volatile var problem: String? = null
+
+    override fun open(path: Path): String? { opened.add(path); return problem }
+
+    override fun reveal(path: Path): String? { revealed.add(path); return problem }
+
+    override val revealLabel = "Show in Finder"
 }

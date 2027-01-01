@@ -313,4 +313,77 @@ class PrivateFilesTest {
             assertEquals(1, acl.acl.size)
         }
     }
+
+    // ---- opening finished files ----
+
+    private class Calls : ProgramLauncher {
+        val commands = ArrayList<Pair<List<String>, Boolean>>()
+        var fail: (List<String>) -> Boolean = { false }
+
+        override fun launch(command: List<String>, trustExit: Boolean): String? {
+            commands += command to trustExit
+            return if (fail(command)) NO_PROGRAM else null
+        }
+    }
+
+    private val awkward = Path.of("/Users/ann/My Videos/it's, \"quoted\" Zürich – 日本/clip, v2.mov")
+
+    private fun opener(os: OperatingSystem, calls: Calls, desktop: DesktopOpener = DesktopOpener { true }, exists: Boolean = true) =
+        Platform.forSystem(os, Path.of("/home/u"), emptyMap(), launcher = calls, desktop = desktop, exists = { exists }).opener
+
+    @Test fun macOpensAndRevealsWithOpenAndOneArgumentPerPath() {
+        val calls = Calls()
+        val o = opener(OperatingSystem.MACOS, calls)
+        assertEquals("Show in Finder", o.revealLabel)
+        assertNull(o.open(awkward))
+        assertNull(o.reveal(awkward))
+        val a = awkward.toAbsolutePath().toString()
+        assertEquals(listOf(listOf("/usr/bin/open", a), listOf("/usr/bin/open", "-R", a)), calls.commands.map { it.first })
+    }
+
+    @Test fun windowsOpensThroughDesktopAndRevealsWithSelectWithoutReadingTheExitCode() {
+        val calls = Calls()
+        val opened = ArrayList<java.io.File>()
+        val o = opener(OperatingSystem.WINDOWS, calls, DesktopOpener { opened += it; true })
+        assertEquals("Show in File Explorer", o.revealLabel)
+        assertNull(o.open(awkward))
+        assertEquals(listOf(awkward.toAbsolutePath().toFile()), opened)
+        assertNull(o.reveal(awkward))
+        assertEquals(listOf(listOf("explorer.exe", "/select,${awkward.toAbsolutePath()}") to false), calls.commands)
+        assertEquals("No program could open this file.", opener(OperatingSystem.WINDOWS, calls, DesktopOpener { false }).open(awkward))
+    }
+
+    @Test fun linuxOpensWithXdgOpenAndRevealsThroughTheFileManagerServiceThenTheParentFolder() {
+        val calls = Calls()
+        val o = opener(OperatingSystem.LINUX, calls)
+        assertEquals("Show in folder", o.revealLabel)
+        assertNull(o.open(awkward))
+        assertNull(o.reveal(awkward))
+        val a = awkward.toAbsolutePath()
+        assertEquals(listOf("xdg-open", a.toString()), calls.commands[0].first)
+        val show = calls.commands[1].first
+        assertEquals("gdbus", show[0])
+        assertTrue("org.freedesktop.FileManager1.ShowItems" in show)
+        assertEquals("['${a.toUri()}']", show[show.size - 2])
+        assertTrue(show[show.size - 2].contains("%20"), "the space is escaped in the URI")
+        assertEquals(2, calls.commands.size)
+
+        calls.commands.clear()
+        calls.fail = { it[0] == "gdbus" }
+        assertNull(o.reveal(awkward))
+        assertEquals(listOf("xdg-open", a.parent.toString()), calls.commands.last().first)
+    }
+
+    @Test fun aMissingFileIsNotOpenedOnAnySystemAndAFailingLauncherGivesTheReason() {
+        for (os in OperatingSystem.entries) {
+            val calls = Calls()
+            val o = opener(os, calls, exists = false)
+            assertEquals("This file is no longer there.", o.open(awkward))
+            assertEquals("This file is no longer there.", o.reveal(awkward))
+            assertTrue(calls.commands.isEmpty())
+        }
+        val failing = Calls().apply { fail = { true } }
+        assertEquals("No program could open this file.", opener(OperatingSystem.MACOS, failing).open(awkward))
+        assertEquals("No program could open this file.", opener(OperatingSystem.LINUX, failing).open(awkward))
+    }
 }
