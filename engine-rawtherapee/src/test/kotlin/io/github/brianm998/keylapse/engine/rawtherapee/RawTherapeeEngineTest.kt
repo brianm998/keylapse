@@ -110,7 +110,8 @@ class RawTherapeeEngineTest {
     @Test fun colourControlsAreGroupedAndWrittenInTheirSections() {
         val specs = engine().controls("5.13")
         val color = specs.filter { it.group == "Color" }
-        assertEquals(listOf("temperature", "tint", "rt-vibrance", "rt-saturation"), color.map { it.cliName })
+        assertEquals(listOf("rt-vibrance", "rt-saturation"), color.map { it.cliName })
+        assertEquals(listOf("temperature", "tint"), specs.filter { it.group == "White Balance" }.map { it.cliName })
         assertEquals(null, specs.single { it.key == "Compensation" }.group)
         assertTrue(specs.none { it.cliName == "vibrance" || it.cliName == "saturation" })
         val pp3 = Pp3Writer.write("5.13", mapOf("Vibrance/Pastels" to Numeric(30.0), "Exposure/Saturation" to Numeric(-45.0)), null).lines()

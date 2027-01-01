@@ -130,8 +130,9 @@ class XmpWriterTest {
     @Test fun colourControlsAreGroupedAndWrittenForPreviewsAndFinals() {
         val dir = Files.createTempDirectory("keylapse-xmp-colour")
         val specs = AdobeEngine(null, dir).controls("19.1")
-        assertEquals(listOf("Temperature", "Tint", "Vibrance", "Saturation"), specs.filter { it.group == "Color" }.map { it.key })
-        assertEquals(listOf("temperature", "tint", "vibrance", "saturation"), specs.filter { it.group == "Color" }.map { it.cliName })
+        assertEquals(listOf("Temperature", "Tint"), specs.filter { it.group == "White Balance" }.map { it.key })
+        assertEquals(listOf("Vibrance", "Saturation"), specs.filter { it.group == "Color" }.map { it.key })
+        assertEquals(listOf("vibrance", "saturation"), specs.filter { it.group == "Color" }.map { it.cliName })
         assertEquals(null, specs.single { it.key == "Exposure2012" }.group)
         assertTrue(specs.none { it.cliName.startsWith("rt-") })
         // Both routes go through the same job settings, so one write covers previews and finals.
