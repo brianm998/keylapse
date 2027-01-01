@@ -32,6 +32,7 @@ import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.render.RenderStage
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.render.deflicker.DeflickerRun
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.verify.BitDepthVerdict
@@ -178,7 +179,7 @@ class RenderRunner(
 
         val sourceId = RenderJournal.sha256(source.toString().toByteArray()).take(16)
         val jobs = request.deflicker?.let { options ->
-            out("Deflicker measuring engine previews (window ${options.window} frames)")
+            out("Deflicker measuring engine previews (${(options.smoothing as? Smoothing.Fixed)?.let { "window ${it.frames} frames" } ?: "smoothing auto"})")
             if (work.previews.toRealPath().startsWith(source) || work.settings.toRealPath().startsWith(source)) {
                 throw InputError("Deflicker working files must be outside the source folder")
             }

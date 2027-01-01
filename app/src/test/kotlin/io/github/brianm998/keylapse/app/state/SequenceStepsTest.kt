@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.app.thumbs.EngineProgress
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.project.*
 import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +25,7 @@ class SequenceStepsTest {
     private fun project(record: EngineRecord = EngineRecord(), n: Int = 6, id: String = "a") =
         Project("/x", frames(n), EngineRef(id, "1"), engines = mapOf(id to record))
 
-    private fun analysis(state: DeflickerState) = DeflickerAnalysis(mapOf(1 to 0.0), 5, null, state)
+    private fun analysis(state: DeflickerState) = DeflickerAnalysis(mapOf(1 to 0.0), Smoothing.Fixed(5), null, state)
     private fun step(list: List<Step>, kind: StepKind) = list.single { it.kind == kind }
     private fun derive(
         p: Project, progress: EngineProgress? = EngineProgress(0, 0, 0), controls: DeflickerControls = DeflickerControls(),

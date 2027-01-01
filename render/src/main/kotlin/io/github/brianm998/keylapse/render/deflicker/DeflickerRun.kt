@@ -7,7 +7,7 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.deflicker.deflickerStep
 import io.github.brianm998.keylapse.core.deflicker.estimateGain
-import io.github.brianm998.keylapse.core.deflicker.smoothTarget
+import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.engine.SharedControl
@@ -27,10 +27,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
-data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val tolerance: Double = 0.01, val reference: RelativeArea? = null) {
+data class DeflickerOptions(val smoothing: Smoothing = Smoothing.DEFAULT, val area: Area? = null, val tolerance: Double = 0.01, val reference: RelativeArea? = null) {
     init {
         require(area == null || reference == null)
-        require(window > 0 && tolerance.isFinite() && tolerance > 0)
+        require(tolerance.isFinite() && tolerance > 0)
     }
 }
 
@@ -116,7 +116,7 @@ class DeflickerRun(
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()
             val first = measure.read(baseline, skipped, stage(DeflickerStage.MEASURE))
-            val curve = smoothTarget(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN }, options.window)
+            val curve = options.smoothing.target(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN })
             val target = first.keys.associateWith { curve[it - baseline.first().index] }
             val active = first.keys.sorted().toMutableList()
             val best = first.toMutableMap()
@@ -184,7 +184,7 @@ class DeflickerRun(
             DeflickerResult(
                 DeflickerLayer(kept),
                 DeflickerAnalysis(
-                    target, options.window, options.area, state, options.reference,
+                    target, options.smoothing, options.area, state, options.reference,
                     first, best - skipped.keys, skipped.keys.toSet(), passes, rms,
                 ),
                 passes, gain, rms, skipped, clamped,
