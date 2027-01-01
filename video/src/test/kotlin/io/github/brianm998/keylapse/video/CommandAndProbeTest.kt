@@ -27,6 +27,45 @@ class CommandAndProbeTest {
     }
 
     @Test
+    fun `encodes report progress on stdout and the join does not`() {
+        val segment = FfmpegCommand.encodeSegment("ffmpeg", images, FrameRate(24), 1920, 1080, VideoProfile.PRORES_422_HQ, Path.of("out.part"))
+        val hevc = FfmpegCommand.hevc(
+            "ffmpeg", Path.of("master.mov"), ExportSettings(VideoProfile.HEVC, 1920).output(3840, 2160, FrameRate(24), 6), Path.of("out.mov"),
+        )
+        for (c in listOf(segment, hevc)) {
+            assertEquals("pipe:1", c[c.indexOf("-progress") + 1])
+            assertTrue("-nostats" in c)
+            assertEquals("error", c[c.indexOf("-v") + 1])
+            assertTrue(c.indexOf("-progress") < c.indexOf("-i"))
+        }
+        val join = FfmpegCommand.joinSegments("ffmpeg", Path.of("list.txt"), Path.of("out.mov"))
+        assertTrue("-progress" !in join && "-nostats" !in join)
+    }
+
+    @Test
+    fun `progress lines are taken, counted and never trusted`() {
+        val counts = mutableListOf<Int>()
+        fun take(line: String) = FfmpegJob.consumeProgress(line, counts::add)
+        for (line in listOf("frame=1", "fps=24.0", "stream_0_0_q=-0.0", "bitrate=N/A", "out_time_us=41666", "speed=1.5x", "progress=continue")) {
+            assertTrue(take(line), line)
+        }
+        assertEquals(listOf(1), counts)
+        // Malformed values are still progress lines, but give no count.
+        for (line in listOf("frame=", "frame=abc", "frame=-3", "frame=1.5", "frame=99999999999")) assertTrue(take(line), line)
+        assertEquals(listOf(1), counts)
+        // Repeated and missing counts are harmless: the callback just sees what was printed.
+        assertTrue(take("frame=1"))
+        assertEquals(listOf(1, 1), counts)
+        // Anything else, errors included, is left for the log.
+        for (line in listOf("", "=", "Error while decoding stream #0:0", "frames=5", "[error] frame=5 lost", "no equals")) {
+            assertTrue(!take(line), line)
+        }
+        assertEquals(listOf(1, 1), counts)
+        // A callback that throws changes nothing.
+        assertTrue(FfmpegJob.consumeProgress("frame=7") { error("boom") })
+    }
+
+    @Test
     fun `only Main10 capable x265 is available and HEVC cannot be joined`() {
         assertTrue(!HevcEncoder.supportsMain10(listOf("out| Codec 'libx265' is not recognized")))
         assertTrue(!HevcEncoder.supportsMain10(listOf("out| Supported pixel formats: yuv420p")))
