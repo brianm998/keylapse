@@ -3,7 +3,9 @@ package io.github.brianm998.keylapse.app.ui.shell
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.rememberLazyListState
 import io.github.brianm998.keylapse.app.ui.curves.CurvesStrip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import io.github.brianm998.keylapse.app.ui.right.HoveredValue
@@ -133,7 +135,7 @@ fun Workspace(
         val detached = app?.frameDetached?.collectAsState()?.value == true
         val name = sequence?.project?.sourceFolder?.let { java.nio.file.Path.of(it).fileName?.toString() }
         // One viewer for both windows: no second viewer and no second preview queues.
-        if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer) }
+        if (detached && viewer != null) frameWindow("Keylapse – ${name ?: "Frame"}") { FrameWindowContent(viewer, browser) }
         val dropping = if (shell != null) Modifier.folderDrop(shell.session, shell.cardImport?.let { it::openWith }) else Modifier
         shell?.exports?.let { exports ->
             LaunchedEffect(sequence?.file) { exports.checkForResume(); exports.recompute() }
@@ -203,9 +205,14 @@ fun Workspace(
 
 /** The frame window's content: only the photo and its zoom controls. Testable without a `Window`. */
 @Composable
-internal fun FrameWindowContent(viewer: Viewer) {
+internal fun FrameWindowContent(viewer: Viewer, browser: FrameBrowser? = null) {
+    // Its own focus requester: browser.focus belongs to the main window. Up and Down follow the single-photo rule (columns = 0).
+    val focus = remember { FocusRequester() }
+    val keys = if (browser == null) Modifier
+    else Modifier.focusRequester(focus).onKeyEvent { browser.navigate(it, 0) }.focusable()
+    LaunchedEffect(browser) { if (browser != null) runCatching { focus.requestFocus() } }
     KeylapseTheme {
-        Box(Modifier.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
+        Box(keys.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
     }
 }
 

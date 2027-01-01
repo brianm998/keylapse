@@ -98,13 +98,16 @@ internal class FrameBrowser(
         }
     }
 
-    fun navigate(event: KeyEvent): Boolean {
+    fun navigate(event: KeyEvent): Boolean = navigate(event, columns)
+
+    /** [columns] is the row length Up and Down move by; 0 for the single-photo view, whatever grid the main window shows. */
+    fun navigate(event: KeyEvent, columns: Int): Boolean {
         if (event.type != KeyEventType.KeyDown || event.isAltPressed) return false
-        return move(event.key, event.isShiftPressed, event.isCtrlPressed || event.isMetaPressed)
+        return move(event.key, event.isShiftPressed, event.isCtrlPressed || event.isMetaPressed, columns)
     }
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
-    fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
+    fun move(key: Key, shift: Boolean, toggle: Boolean, columns: Int = this.columns): Boolean {
         // Without a grid Up and Down are handled but move nothing; false could let Compose move the keyboard focus.
         if (columns == 0 && (key == Key.DirectionUp || key == Key.DirectionDown)) return true
         val shown = shown
