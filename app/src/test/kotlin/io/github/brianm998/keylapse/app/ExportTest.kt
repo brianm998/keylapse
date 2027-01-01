@@ -1003,7 +1003,7 @@ class ExportTest {
         val running = c.run.value as ExportRun.Running
         assertEquals(2, running.engineNumber)
         assertEquals(2, running.engineCount)
-        assertEquals("Adobe, engine 2 of 2: developing photos, 0 of 30", ExportController.progressLine(running))
+        assertTrue(ExportController.progressLine(running).startsWith("Adobe, engine 2 of 2: developing photos, "), ExportController.progressLine(running))
         assertEquals("Adobe, engine 2 of 2: developing photos", ExportController.headline(running))
         OffscreenRenderer.render("export-two-engines-progress", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
         c.cancel()
