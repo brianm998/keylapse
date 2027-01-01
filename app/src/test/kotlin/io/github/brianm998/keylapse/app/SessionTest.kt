@@ -445,11 +445,13 @@ class SessionTest {
     }
 
     @Test fun aDamagedOrUnknownStatusFileIsNoStatusAndProjectsStillOpen() = runBlocking {
-        val r = rig { photos("a.ARW") }
+        val r = TestRig(synchronousStatus = true).apply { photos("a.ARW") }.also { rigs += it }
         val status = r.root.resolve("sequence-status.json")
         for (text in listOf("{ not json", """{"version":99,"entries":{"x":{"frames":1,"keyframes":0}}}""")) {
             Files.writeString(status, text)
-            val s = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+            val s = io.github.brianm998.keylapse.app.state.Session(
+                r.scope, r.wiring, r.app, r.engines, ioContext = kotlinx.coroutines.Dispatchers.Unconfined, statusDelayMillis = 0,
+            )
             assertTrue(s.status.value.isEmpty())
             s.importFolder(r.source).join()
             assertEquals(ImportState.Finished(1), s.importState.value)
