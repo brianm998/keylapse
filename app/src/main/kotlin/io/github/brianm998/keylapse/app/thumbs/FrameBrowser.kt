@@ -75,7 +75,9 @@ internal class FrameBrowser(
 
     /** Frames some dialog shows, so their previews are made too. */
     var extra by mutableStateOf(emptySet<Int>())
-    var columns = 1
+
+    /** Columns of the grid on screen; 0 when no grid is shown, and then Up and Down do nothing. A one-column grid has 1. */
+    var columns = 0
     var size by mutableFloatStateOf(152f)
     private val fitOverrides = mutableStateMapOf<FrameFilter, Boolean>()
 
@@ -99,6 +101,8 @@ internal class FrameBrowser(
 
     /** Moves the current frame to a neighbouring shown frame. Returns false for a key that is not a movement key. */
     fun move(key: Key, shift: Boolean, toggle: Boolean): Boolean {
+        // Without a grid Up and Down are handled but move nothing; false could let Compose move the keyboard focus.
+        if (columns == 0 && (key == Key.DirectionUp || key == Key.DirectionDown)) return true
         val shown = shown
         val current = app.currentFrame.value
         val last = shown.size - 1
