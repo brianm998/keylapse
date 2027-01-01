@@ -220,7 +220,8 @@ internal fun FrameWindowContent(viewer: Viewer, browser: FrameBrowser? = null) {
     val keys = if (browser == null) Modifier
     else Modifier.focusRequester(focus).onKeyEvent { browser.navigate(it, 0) }.focusable()
     LaunchedEffect(browser) {
-        if (browser != null) repeat(3) { if (runCatching { focus.requestFocus() }.isSuccess) return@LaunchedEffect; withFrameNanos { } }
+        // A request before the node is placed can succeed without taking the focus, so ask again on the next frames.
+        if (browser != null) repeat(3) { withFrameNanos { }; runCatching { focus.requestFocus() } }
     }
     KeylapseTheme {
         Box(keys.fillMaxSize().background(KeylapseColors.Canvas).padding(10.dp)) { FrameView(viewer, detached = true) }
