@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: part 1 is built; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1 and 2 are built; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -42,7 +42,7 @@ Keylapse builds a catalog from the structure of the user's own, as the spike did
 
 - macOS's own `/usr/bin/sqlite3` does the work, so no library is added. It rebuilt all 135 table definitions, 302 indexes and 29 triggers, passed the integrity check and left the source unchanged **[TESTED: sqlite3 3.54.0, macOS 27.2, a copy of a Lightroom 16.1 catalog; structure only, Lightroom did not open this one]**.
 - The user's catalog must be opened with `immutable=1`. Plain `mode=ro` failed on a closed catalog with "unable to open database file" **[TESTED: same versions]**.
-- `immutable=1` ignores changes still in a `-wal` file. If that file exists and is not empty, Keylapse stops and asks the user to open and quit Lightroom once.
+- `immutable=1` ignores changes still in a `-wal` file. If that file exists and is not empty, Keylapse stops and asks the user to open and quit Lightroom once. Closing Lightroom normally leaves it empty or removes it **[TESTED: Lightroom Classic 16.1]**.
 - Only the rows and settings listed in `build_catalog` of `scripts/spikes/lightroom/spike.py` are copied. Copying more stopped the plug-in from starting **[TESTED, once]**.
 - No catalog found: say "Open Lightroom Classic once, then quit it".
 
@@ -54,7 +54,7 @@ Keylapse develops frames in chunks of 25. Lightroom starts at the first chunk th
 2. Check that Lightroom is not running. If it is, stop with a clear message.
 3. Save which catalog the user had (`libraryToLoad20`), before changing anything.
 4. Build the catalog, copy the plug-in into Lightroom's `Modules` folder, and start Lightroom with the new catalog in the background.
-5. Wait up to 90 s for the plug-in to report ready. It took 4 to 6 s in the spike.
+5. Wait up to 90 s for the plug-in to report ready. It took 4 to 7 s in the spike.
 6. Send each chunk as a job file. The plug-in adds the photos, checks that each one has the requested settings, exports, and writes one result line per frame.
 7. Ask Lightroom to quit, remove the plug-in and the catalog, and open the user's catalog again.
 
@@ -93,22 +93,15 @@ No visible change, except that a cancelled 16-bit check is no longer stored as a
 - `FinalRender.kt` uses it for the journal and for the version check before every chunk.
 - `RenderRunner.kt`, `VerifyCommand.kt` and `ExportState.kt` use it for the stored check and the version lock.
 
-### Part 2: the catalog
+### Part 2: the catalog (built)
 
-New files in `engine-adobe/.../adobe/lightroom/`.
+Nothing in the app uses it yet. In `engine-adobe/.../adobe/lightroom/`:
 
-- `LightroomPrefs.kt`: find the newest `Lightroom Classic CC * Startup Preferences.agprefs` and read `libraryToLoad20`. Never writes to it.
-- `CatalogBuilder.kt`: build the catalog as in design 2. Run `sqlite3` with an argument list and send its output to files, because `ProcessRunner` keeps only the last lines.
-- `RestoreRecord.kt`: remember the user's catalog in the app's data folder. Never record a path inside Keylapse's own folder, or a crash would lose the user's catalog path.
+- `LightroomPrefs.kt` reads which catalog Lightroom opens next. It never writes to Lightroom's settings.
+- `CatalogBuilder.kt` builds the empty catalog as in design 2, then checks that every definition was copied exactly and that the result is sound. Each failure has its own message for the user.
+- `RestoreRecord.kt` remembers the user's catalog. It refuses a path inside Keylapse's own folder, so a crash cannot lose the user's.
 
-Done when:
-- a made-up source catalog, with quotes, spaces and accents in its path, gives a catalog that passes `integrity_check` and has the same structure
-- the source file's checksum and folder listing are unchanged
-- test names, keywords, photo paths and personal settings placed in the source do not appear anywhere in the bytes of the result
-- a non-empty `-wal`, a missing catalog and a damaged catalog each give their own message
-- tests needing `sqlite3` are reported as skipped where it is missing.
-
-Testing: medium.
+Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom itself has not opened one made by this code; Gate A covers that.
 
 ### Part 3: the plug-in and the session
 
@@ -155,7 +148,8 @@ Testing: medium.
 
 | Must pass | Why it is open |
 |---|---|
-| The catalog opens every time, from a real, large catalog | once so far, from a small one |
+| The catalog opens when built from a real, large catalog | 5 of 5 opened, all built from a small one |
+| Lightroom quits when asked | in one spike run it stayed open for about 11 minutes after the export; the cause is not known |
 | Four chunks in one session, started by file | the spike did one job per start, started by link |
 | Lightroom starts in the background | not tried |
 | Stored 16-bit and settings checks; previews match | measured by the spike's own script, not by Keylapse |
@@ -197,7 +191,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Part 1 is done. Then 2, 3, 4, Gate A, 5, 6, Gate B.
+Parts 1 and 2 are done. Then 3, 4, Gate A, 5, 6, Gate B.
 
 ## Speed, later
 
