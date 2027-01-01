@@ -6,6 +6,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 
 - Run `./scripts/test.sh` before every merge. It needs JDK 21; on a Mac it rejects Intel builds.
 - `native-bundle` runs in the landing batch, not in the test step. For a change to `packaging/**`, `scripts/native-bundle.sh` or a `*.gradle.kts` file, run `run_check` with `suite: "native-bundle"` before submitting.
+- Where each system is tested: macOS runs `./scripts/test.sh` in the task's test step and the landing batch; Linux and Windows run the `test` legs of `ci.yml` on the candidate branch `mason/ci/<batch>` before `develop` moves (`direct-ci`), and again after the push. A documentation-only batch skips those legs. Details: `docs/technical-guide.md`, "Where each system is tested".
 - Code must run on macOS, Linux and Windows. Keep operating-system differences behind the platform interfaces, and use `Path`, never hand-built path strings.
 - When a relative `Path` becomes text that is shown, stored or compared (tests included), write `path.joinToString("/")`, never `toString()`: on Windows `relativize(...).toString()` gives backslashes.
 - Branch from `develop` and merge back to `develop`.
