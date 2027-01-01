@@ -29,6 +29,8 @@ class FrameWindowKeysTest {
             Project("/photos/seq", (1..20).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val viewer = Viewer(app, 20, backgroundScope)
         var columns = 0
+        var focused = "?"
+        fun diag() = "current=${app.currentFrame.value} sel=${app.selection.value.frames}"
         val scene = ImageComposeScene(400, 300, Density(1f)) {
             rememberBrowser(app)?.let { browser ->
                 // The main window shows a grid of 4 columns; the frame window must not move by row.
@@ -46,7 +48,7 @@ class FrameWindowKeysTest {
             repeat(4) { scene.render().close() }
             assertEquals(4, columns)
             app.setCurrentFrame(5); repeat(4) { scene.render().close() }
-            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value)
+            press(Key.DirectionRight); assertEquals(6, app.currentFrame.value, "focus=${focused} after settle; ${diag()}")
             press(Key.DirectionLeft); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionDown); assertEquals(5, app.currentFrame.value)
             press(Key.DirectionUp); assertEquals(5, app.currentFrame.value)
