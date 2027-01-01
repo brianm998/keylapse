@@ -326,7 +326,13 @@ class PrivateFilesTest {
         }
     }
 
-    private val awkward = Path.of("/Users/ann/My Videos/it's, \"quoted\" Zürich – 日本/clip, v2.mov")
+    // Windows forbids double quotes in names, so it gets the same name without them.
+    private val awkward =
+        if (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) {
+            Path.of("/Users/ann/My Videos/it's, quoted Zürich – 日本/clip, v2.mov")
+        } else {
+            Path.of("/Users/ann/My Videos/it's, \"quoted\" Zürich – 日本/clip, v2.mov")
+        }
 
     private fun opener(os: OperatingSystem, calls: Calls, desktop: DesktopOpener = DesktopOpener { true }, exists: Boolean = true) =
         Platform.forSystem(os, Path.of("/home/u"), emptyMap(), launcher = calls, desktop = desktop, exists = { exists }).opener
