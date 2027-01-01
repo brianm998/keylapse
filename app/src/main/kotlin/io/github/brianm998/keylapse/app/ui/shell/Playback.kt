@@ -121,14 +121,38 @@ internal fun FilterSwitch(browser: FrameBrowser, compact: Boolean = false) {
         browser.focus.requestFocus()
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        // The count sits left of the control so the two choices never move.
-        if (filter == FrameFilter.KEYFRAMES && !compact) Label("${browser.shown.size} of ${browser.count}   ")
+        // The keyframe number sits left of the control so the two choices never move.
+        if (!compact) KeyframeNumber(browser)
         Row(Modifier.clip(RoundedCornerShape(5.dp)).border(1.dp, KeylapseColors.Selected, RoundedCornerShape(5.dp))) {
             Action("All frames", filter == FrameFilter.ALL, Role.RadioButton) { choose(FrameFilter.ALL) }
             Action("Keyframes", filter == FrameFilter.KEYFRAMES, Role.RadioButton) { choose(FrameFilter.KEYFRAMES) }
         }
     }
 }
+
+/**
+ * The current keyframe's number and the number of keyframes, such as `21/30`, in a width that fits the widest
+ * text for that count, so nothing beside it moves. Reads the current frame here so playback recomposes only this.
+ */
+@Composable
+private fun KeyframeNumber(browser: FrameBrowser) {
+    val list = browser.keyframeList
+    if (list.size == 0) return
+    val text = keyframeNumberText(list.positionOf(browser.current), list.size)
+    Box {
+        // Invisible copy of the widest text reserves the width.
+        Box(Modifier.alpha(0f)) { Label(keyframeNumberWidest(list.size)) }
+        Label(text)
+    }
+    Label("   ")
+}
+
+/** `K/N` for the 0-based [position] among [size] keyframes, `–/N` when the current frame is not one, nothing without keyframes. */
+internal fun keyframeNumberText(position: Int, size: Int): String =
+    if (size <= 0) "" else "${if (position >= 0) (position + 1).toString() else "–"}/$size"
+
+/** The widest text [keyframeNumberText] gives for [size] keyframes: every digit as 8, which is among the widest. */
+internal fun keyframeNumberWidest(size: Int): String = if (size <= 0) "" else "8".repeat(size.toString().length) + "/" + size
 
 /** The engines that are set up (have a keyframe), in a fixed order that does not change with the active one. */
 internal fun setUpEngineIds(project: Project?): List<String> = project?.setUpEngines?.map { it.id }?.sorted().orEmpty()

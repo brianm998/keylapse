@@ -1000,4 +1000,69 @@ class AppStateTest {
         r.state.save()
         assertEquals(setOf(50), r.saves.last().unreviewed)
     }
+
+    @Test
+    fun `popping out keeps frame and selection, shows Grid, and closing restores Frame from Grid and Compare`() = runTest {
+        val app = Rig(this).state
+        app.chooseFrame(8)
+        app.selectFrame(10, extend = true, toggle = false)
+        val selected = app.selection.value
+        val frame = app.currentFrame.value
+        app.openFrameWindow()
+        assertTrue(app.frameDetached.value)
+        assertEquals(ViewMode.GRID, app.viewMode.value)
+        assertEquals(frame, app.currentFrame.value)
+        assertEquals(selected, app.selection.value)
+        app.setViewMode(ViewMode.COMPARE)
+        app.closeFrameWindow()
+        assertEquals(false, app.frameDetached.value)
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+        assertEquals(selected, app.selection.value)
+        app.openFrameWindow()
+        app.closeFrameWindow()
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+    }
+
+    @Test
+    fun `asking for Frame while detached leaves the view alone and raises the window`() = runTest {
+        val app = Rig(this).state
+        app.openFrameWindow()
+        val before = app.frameRaise.value
+        app.setViewMode(ViewMode.FRAME)
+        assertEquals(ViewMode.GRID, app.viewMode.value)
+        assertEquals(before + 1, app.frameRaise.value)
+        app.setViewMode(ViewMode.COMPARE)
+        assertEquals(ViewMode.COMPARE, app.viewMode.value)
+        app.closeFrameWindow()
+        app.setViewMode(ViewMode.GRID)
+        app.setViewMode(ViewMode.FRAME)
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+    }
+
+    @Test
+    fun `no observer sees not Frame and not detached while the window opens or closes`() = runTest {
+        val app = Rig(this).state
+        val seen = mutableListOf<Pair<ViewMode, Boolean>>()
+        val job = launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            kotlinx.coroutines.flow.combine(app.viewMode, app.frameDetached) { m, d -> m to d }.collect { seen += it }
+        }
+        app.openFrameWindow()
+        app.closeFrameWindow()
+        job.cancel()
+        assertTrue(seen.none { (m, d) -> m != ViewMode.FRAME && !d }, "$seen")
+    }
+
+    @Test
+    fun `closing the sequence docks, opening another does not, and nothing pops out without a sequence`() = runTest {
+        val r = Rig(this)
+        val app = r.state
+        app.openFrameWindow()
+        app.open(file, newProject())
+        assertTrue(app.frameDetached.value)
+        app.closeSequence()
+        assertEquals(false, app.frameDetached.value)
+        assertEquals(ViewMode.FRAME, app.viewMode.value)
+        app.openFrameWindow()
+        assertEquals(false, app.frameDetached.value)
+    }
 }

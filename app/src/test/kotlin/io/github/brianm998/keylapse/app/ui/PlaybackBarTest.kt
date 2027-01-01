@@ -207,6 +207,53 @@ class PlaybackBarTest {
         assertTrue(narrow[1].last <= 640 - 14)
     }
 
+    @Test
+    fun keyframeNumberText() {
+        assertEquals("21/30", io.github.brianm998.keylapse.app.ui.shell.keyframeNumberText(20, 30))
+        assertEquals("1/1", io.github.brianm998.keylapse.app.ui.shell.keyframeNumberText(0, 1))
+        assertEquals("–/30", io.github.brianm998.keylapse.app.ui.shell.keyframeNumberText(-1, 30))
+        assertEquals("", io.github.brianm998.keylapse.app.ui.shell.keyframeNumberText(-1, 0))
+        assertEquals("88/30", io.github.brianm998.keylapse.app.ui.shell.keyframeNumberWidest(30))
+    }
+
+    @Test
+    fun controlsKeepTheirPositionsWhileTheCurrentFrameMovesInBothModes() = runTest {
+        val app = AppState(backgroundScope)
+        val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        val record = EngineRecord(version = "1", keyframes = KeyframeLayer(listOf(Keyframes(key,
+            listOf(Keyframe(1, SettingValue.Numeric(1.0)), Keyframe(5, SettingValue.Numeric(2.0)))))))
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
+            Project("/photos/seq", (1..30).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("rawtherapee", "1"),
+                engines = mapOf("adobe" to record, "rawtherapee" to record)))
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, EngineProgress>())
+        val scene = ImageComposeScene(900, 34, Density(1f)) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) {} }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(null, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            for (filter in FrameFilter.entries) {
+                app.setFrameFilter(filter)
+                app.chooseFrame(1)
+                settle()
+                val first = filled(scene, 900)
+                assertEquals(2, first.size, "$filter $first")
+                for (frame in listOf(5, 3, 30, 1)) {
+                    app.chooseFrame(frame)
+                    settle()
+                    assertEquals(first, filled(scene, 900), "$filter frame $frame")
+                }
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun typed(scene: ImageComposeScene, text: String) {
         val source = java.awt.Canvas()
         for (c in text) {
