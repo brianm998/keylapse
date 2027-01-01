@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.live
 
 import io.github.brianm998.keylapse.app.playback.Viewport
+import io.github.brianm998.keylapse.app.thumbs.EngineQueues
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
