@@ -22,6 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Text
 import io.github.brianm998.keylapse.app.state.Selection
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.brianm998.keylapse.app.state.AppState
@@ -219,6 +221,11 @@ internal fun FrameBrowser.Tile(
      */
     lines: List<@Composable RowScope.() -> Unit> = emptyList(),
     stackBelow: Dp = 0.dp,
+    /**
+     * The Keyframes filter is on in the filmstrip or the grid: the caption reads `FRAME (K/N)`, the solid ◆ is
+     * left out, and the marks move to a line above the number when they do not fit beside it.
+     */
+    keyframeLabel: Boolean = false,
 ) {
     val status = key(queue, frame) {
         queue?.let { remember { it.status(frame) }.collectAsState(it.statuses.value[frame]).value }
@@ -239,29 +246,56 @@ internal fun FrameBrowser.Tile(
     Box(modifier.padding(2.dp).background(if (selected) KeylapseColors.Selected else KeylapseColors.Graph)
         .border(2.dp, border).padding(4.dp)) {
         if (picture != null) Image(picture, "Frame $frame", Modifier.fillMaxSize())
-        @Composable fun Captions(stacked: Boolean) {
-            Column(Modifier.align(Alignment.BottomStart).background(KeylapseColors.Canvas).padding(horizontal = 3.dp)) {
-                if (stacked) for (line in lines) Row(verticalAlignment = Alignment.CenterVertically) { line() }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(frame.toString(), dim = !selected && frame != current)
-                    if (frame in unreviewed) Mark("◇", KeylapseColors.Keyframe)
-                    else if (frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
-                    if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
-                    if (held.boosted) Mark("Boost", KeylapseColors.Text)
-                    caption()
-                    if (!stacked) for (line in lines) line()
-                    when (markStatus) {
-                        PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
-                        is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
-                        else -> Unit
-                    }
+        val labelText = if (keyframeLabel && keyframeList.positionOf(frame) >= 0)
+            keyframeCaption(frame, keyframeList.positionOf(frame) + 1, keyframeList.size) else frame.toString()
+        @Composable fun Number() { Label(labelText, dim = !selected && frame != current) }
+        @Composable fun RowScope.Marks(stackedLines: Boolean) {
+            if (frame in unreviewed) Mark("◇", KeylapseColors.Keyframe)
+            else if (!keyframeLabel && frame in keyframes) Mark("◆", KeylapseColors.Keyframe)
+            if (frame in steps) Mark("▲", KeylapseColors.ExposureStep)
+            if (held.boosted) Mark("Boost", KeylapseColors.Text)
+            caption()
+            if (!stackedLines) for (line in lines) line()
+            when (markStatus) {
+                PreviewStatus.Waiting, PreviewStatus.Rendering -> Mark("○", KeylapseColors.Pending)
+                is PreviewStatus.Failed -> Mark("×", KeylapseColors.Failed)
+                else -> Unit
+            }
+        }
+        @Composable fun Content(stackedLines: Boolean, stackMarks: Boolean) {
+            Column(Modifier.background(KeylapseColors.Canvas).padding(horizontal = 3.dp)) {
+                if (stackedLines) for (line in lines) Row(verticalAlignment = Alignment.CenterVertically) { line() }
+                if (stackMarks) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Marks(stackedLines) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Number() }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) { Number(); Marks(stackedLines) }
                 }
+            }
+        }
+        @Composable fun Captions(stackedLines: Boolean) {
+            if (!keyframeLabel) {
+                Box(Modifier.align(Alignment.BottomStart)) { Content(stackedLines, false) }
+                return
+            }
+            // Beside the number when it all fits the tile's width, otherwise the marks go on a line above it.
+            SubcomposeLayout(Modifier.align(Alignment.BottomStart)) { constraints ->
+                val side = subcompose("side") { Content(stackedLines, false) }.map { it.measure(Constraints()) }
+                val sideWidth = side.maxOfOrNull { it.width } ?: 0
+                val placeables = if (sideWidth <= constraints.maxWidth) side
+                    else subcompose("stack") { Content(stackedLines, true) }.map { it.measure(Constraints()) }
+                val width = placeables.maxOfOrNull { it.width } ?: 0
+                val height = placeables.maxOfOrNull { it.height } ?: 0
+                layout(width, height) { placeables.forEach { it.place(0, 0) } }
             }
         }
         if (lines.isEmpty()) Captions(false)
         else BoxWithConstraints(Modifier.fillMaxSize()) { Captions(maxWidth < stackBelow) }
     }
 }
+
+/** The filmstrip and grid caption with the Keyframes filter on: the frame, then its place among the keyframes. */
+internal fun keyframeCaption(frame: Int, position: Int, count: Int): String = "$frame ($position/$count)"
 
 /** What a tile shows: the picture, whether it is boosted, and the status its mark follows. */
 internal class HeldTilePicture(val picture: ImageBitmap?, val boosted: Boolean, val markStatus: PreviewStatus?)
