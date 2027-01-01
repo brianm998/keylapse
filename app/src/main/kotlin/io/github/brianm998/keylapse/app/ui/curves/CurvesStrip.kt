@@ -97,7 +97,7 @@ internal fun CurvesStrip(
             project.resolvedSettings(keyed),
             keyed.associate { it.cliName to it.label },
             keyed.associate { c -> c.cliName to project.keyframes.byControl.getValue(c.cliName).frames.map { it.frame }.toSet() },
-            project.analysis, options.smoothing,
+            project.analysis, options.smoothing, project.deflicker.offsets.isNotEmpty(),
         )
     }
     var series by remember { mutableStateOf(makeSeries(project)) }
@@ -119,6 +119,9 @@ internal fun CurvesStrip(
             drag?.let {
                 Text(if (it.allowed) "Move to frame ${it.to}" else "Frame ${it.to} already has a keyframe",
                     color = if (it.allowed) KeylapseColors.Text else palette[4], fontSize = 11.sp)
+            }
+            deflickerNote(project.analysis, project.deflicker.offsets.isNotEmpty())?.let {
+                Text(it, color = KeylapseColors.TextDim, fontSize = 11.sp, maxLines = 1)
             }
             if (skipped.isNotEmpty()) Text("× Skipped", color = palette[4], fontSize = 11.sp)
             series.forEachIndexed { i, s ->
