@@ -31,6 +31,7 @@ import io.github.brianm998.keylapse.render.FinalRender
 import io.github.brianm998.keylapse.render.MissingFrame
 import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
+import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.render.deflicker.DeflickerRun
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.verify.BitDepthVerdict
@@ -251,6 +252,12 @@ class RenderRunner(
                     err("Error: an earlier render of this folder was stopped, but it cannot be continued because:")
                     for (d in event.differences) err("  - $d")
                     err("Nothing was changed. Run the same command with --restart to discard it and start again.")
+                }
+                is RenderEvent.StagesPlanned -> {}
+                is RenderEvent.StageProgress -> {
+                    // One line when a stage without a frame count starts; none for each frame.
+                    if (event.done == 0 && event.stage == RenderStage.JOIN) out("Joining the segments and checking the video")
+                    if (event.done == 0 && event.stage == RenderStage.COMPRESS) out("Compressing the video to HEVC")
                 }
                 is RenderEvent.Retrying -> out("Retrying ${event.source.fileName}: ${event.reason}")
                 is RenderEvent.Skipped -> {

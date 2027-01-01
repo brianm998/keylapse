@@ -187,7 +187,7 @@ class WorkflowTest {
         app.redo()
         assertEquals(edited, project())
         val shell = ShellContext(session, FolderChooser { null }, emptyList())
-        val layout = mutableStateOf(PanelLayout(collapsed = setOf(Group.Sequence, Group.Engine)))
+        val layout = mutableStateOf(PanelLayout(collapsed = setOf(Group.Steps, Group.Sequence, Group.Engine)))
         app.chooseFrame(1)
         app.setViewMode(ViewMode.GRID)
         val scene = ImageComposeScene(1600, 1000, Density(1f)) {
@@ -207,7 +207,9 @@ class WorkflowTest {
             // Locate the highlighted fourth row independently of font metrics.
             fun highlight() = scene.render().use { image ->
                 Bitmap.makeFromImage(image).use { b ->
-                    (120..350).filter { b.getColor(210, it) == KeylapseColors.Selected.toArgb() }
+                    // The first highlighted band is the keyframe list; the History group below has one of its own.
+                    val lit = (120..600).filter { b.getColor(210, it) == KeylapseColors.Selected.toArgb() }
+                    lit.takeWhile { it - lit.first() == lit.indexOf(it) }
                 }
             }
             val fourth = highlight()

@@ -294,7 +294,13 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         val mark = (status as? PreviewStatus.Ready)?.let { ring.picture(ringSlot(engine, slot), it).mark }
         if (frame == 0 || dragging) return false
         if (status is PreviewStatus.Failed) return true
-        if (status !is PreviewStatus.Ready || status.file == startFile) return false
+        if (status !is PreviewStatus.Ready) return false
+        if (status.file == startFile) {
+            // Undone back to the settings the drag began with: the start picture is the right one, once it is loaded.
+            val project = app.sequence.value?.project
+            val current = project?.let { PreviewJobs(it, controls).job(frame).settings }
+            return current != null && current == startSettings && mark == null
+        }
         return mark == null || mark.startsWith("Cannot read")
     }
 
@@ -412,6 +418,9 @@ private class ViewerShape(val file: Any?, val frameCount: Int, val project: io.g
     override fun hashCode() = key.hashCode()
 }
 
+/** True when no frame view is visible: the main view is not Frame and the frame is not popped out. Playback pauses then. */
+internal fun frameHidden(mode: ViewMode, detached: Boolean) = mode != ViewMode.FRAME && !detached
+
 @Composable
 internal fun rememberViewer(session: Session, mode: ViewMode, previews: SequencePreviews?): Viewer? {
     val app = session.app
@@ -512,8 +521,9 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             }
             viewer.ring.request(window)
         }
-        LaunchedEffect(playback, mode) {
-            if (mode != ViewMode.FRAME) player.pause()
+        val detached by app.frameDetached.collectAsState()
+        LaunchedEffect(playback, mode, detached) {
+            if (frameHidden(mode, detached)) player.pause()
             while (app.playback.value == PlaybackState.PLAYING) {
                 withFrameNanos { now -> player.tick(now) { viewer.picture(it).mark == null } }
             }

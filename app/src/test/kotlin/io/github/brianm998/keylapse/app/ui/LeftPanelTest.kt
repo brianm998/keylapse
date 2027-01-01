@@ -9,7 +9,25 @@ import io.github.brianm998.keylapse.app.state.RecentProjects
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.left.LeftPanelActions
 import io.github.brianm998.keylapse.app.ui.left.LeftPanelModel
+import io.github.brianm998.keylapse.app.state.StepKind
+import io.github.brianm998.keylapse.app.theme.KeylapseTheme
+import io.github.brianm998.keylapse.app.thumbs.EngineProgress
+import io.github.brianm998.keylapse.app.ui.left.StepsFeed
+import io.github.brianm998.keylapse.app.ui.left.LeftPanel
+import io.github.brianm998.keylapse.app.ui.left.openStep
+import io.github.brianm998.keylapse.app.ui.left.reveal
+import io.github.brianm998.keylapse.app.ui.shell.Area
+import io.github.brianm998.keylapse.app.ui.shell.Group
 import io.github.brianm998.keylapse.app.ui.shell.PanelLayout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import kotlin.test.assertFalse
 import io.github.brianm998.keylapse.app.ui.shell.ShellContext
 import io.github.brianm998.keylapse.app.ui.shell.Workspace
 import io.github.brianm998.keylapse.app.ui.start.DropAction
@@ -30,6 +48,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 class LeftPanelTest {
     private val rigs = ArrayList<TestRig>()
 
@@ -177,5 +196,74 @@ class LeftPanelTest {
         } finally {
             dir.toFile().deleteRecursively()
         }
+    }
+
+    // ---- the Steps group ----
+
+    @Test fun theStepsGroupDrawsOnlyWithASequenceAndFollowsTheFeed() {
+        val r = opened()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(1, 3, 0)))
+        val feed = StepsFeed(progress = progress)
+        fun draw(name: String, model: LeftPanelModel?, steps: StepsFeed?, layout: PanelLayout = PanelLayout()) =
+            OffscreenRenderer.render(name, 300, 700) { KeylapseTheme { LeftPanel(280.dp, layout, {}, model, LeftPanelActions(), steps = steps) } }
+        fun differs(a: OffscreenRenderer.Result, b: OffscreenRenderer.Result) =
+            (0 until 400 step 2).any { y -> (0 until 280 step 2).any { x -> a.pixel(x, y) != b.pixel(x, y) } }
+        val without = draw("steps-none", model(r), null)
+        val with = draw("steps-shown", model(r), feed)
+        val folded = draw("steps-folded", model(r), feed, PanelLayout().toggle(Group.Steps))
+        assertTrue(differs(with, without), "the group should draw its heading and four rows")
+        assertTrue(differs(with, folded), "a folded group draws only its heading")
+        assertTrue(differs(folded, without), "a folded group still has its heading")
+        assertFalse(differs(draw("steps-no-sequence", null, feed), draw("steps-no-sequence-without", null, null)), "no sequence, no Steps group")
+    }
+
+    @Test fun clickingAStepDoesWhatItSaysAndOpensWhatIsClosed() {
+        val calls = ArrayList<String>()
+        val actions = LeftPanelActions(showFrameView = { calls += "frame" }, openExport = { calls += "export" })
+        val closed = PanelLayout().toggle(Group.Keyframes).toggle(Group.Deflicker).toggle(Area.RIGHT)
+        var layout = closed
+        fun click(kind: StepKind) = openStep(kind, layout, { layout = it }, actions)
+
+        click(StepKind.Keyframes)
+        assertFalse(Group.Keyframes in layout.collapsed)
+        assertTrue(Group.Deflicker in layout.collapsed && Area.RIGHT in layout.hidden)
+        click(StepKind.Deflicker)
+        assertFalse(Group.Deflicker in layout.collapsed)
+        assertFalse(Area.RIGHT in layout.hidden)
+        assertEquals(emptyList(), calls)
+        click(StepKind.Preview)
+        click(StepKind.Export)
+        assertEquals(listOf("frame", "export"), calls)
+        // Steps are never gates: a click on a later step does not need an earlier one.
+        val fresh = PanelLayout()
+        assertEquals(fresh, fresh.reveal(StepKind.Export))
+        assertEquals(fresh, fresh.reveal(StepKind.Preview))
+    }
+
+    @Test fun aClickOnTheRowsOfTheGroupReachesTheActions() {
+        val r = opened()
+        val calls = ArrayList<String>()
+        val actions = LeftPanelActions(showFrameView = { calls += "frame" }, openExport = { calls += "export" })
+        var layout by mutableStateOf(PanelLayout().toggle(Group.Keyframes).toggle(Group.Deflicker).toggle(Area.RIGHT))
+        val model = model(r)
+        val scene = ImageComposeScene(300, 700, Density(1f)) {
+            KeylapseTheme { LeftPanel(280.dp, layout, { layout = it }, model, actions, steps = StepsFeed()) }
+        }
+        try {
+            scene.render().close()
+            // The four rows lie under the heading at the top, one every 30 pixels.
+            for (y in listOf(66, 96, 126, 156)) {
+                scene.sendPointerEvent(PointerEventType.Press, Offset(60f, y.toFloat()))
+                scene.sendPointerEvent(PointerEventType.Release, Offset(60f, y.toFloat()))
+                scene.render().close()
+            }
+        } finally {
+            scene.close()
+        }
+        assertTrue("frame" in calls && "export" in calls, "Preview and Export rows should be clickable, got $calls")
+        assertFalse(Group.Keyframes in layout.collapsed)
+        assertFalse(Group.Deflicker in layout.collapsed)
+        assertFalse(Area.RIGHT in layout.hidden)
     }
 }

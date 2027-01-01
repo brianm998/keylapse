@@ -47,9 +47,27 @@ When two or more engines have keyframes, the playback bar shows a segmented cont
 >
 Re-create is in the history; undoing it returns to the engine you came from, and redo shows the new one. A plain switch is saved with the project but is not a history step and does not remove steps you can redo. Undo and redo show the engine that the step edited. Switching closes Suggest Keyframes, stops a running deflicker, and turns Boost off if the new engine cannot do it.
 
+## See which steps are done
+
+With a sequence open, the **Steps** group at the top of the left panel lists four steps for the active engine. Each row has a symbol (✓ done, ◐ in progress, ○ not started, ! needs attention) as well as a colour:
+
+```
+✓ Keyframes   12 set
+◐ Preview     412 of 832, about 6 min left
+! Deflicker   Out of date
+○ Export      Not exported
+```
+
+- **Keyframes** shows how many frames have a keyframe and how many of those are still to review.
+- **Preview** shows how many frames have a picture. The time left appears once Keylapse has rendered enough frames to estimate it, and not while playback or a slider drag holds the rendering. Failed frames, or an engine that cannot be used, show as needing attention. After an edit or a deflicker run the previews are made again, so this goes back to in progress.
+- **Deflicker** shows not run (nothing wrong), the pass that is running, converged, best correction kept, or out of date after an edit.
+- **Export** shows not exported, exported, only frames a to b exported, incomplete, edited since the last export, or running. Undoing an edit brings back **Exported** if the result is the same as what was exported. This also holds after a restart.
+
+Switching engine shows the other engine's steps. Click a step to go to it: Keyframes opens the Keyframes group, Preview shows the Frame view, Deflicker shows the right panel with its Deflicker group open, and Export opens the Export dialog. The steps are a guide, not a checklist: you can do any of them in any order. [TESTED offscreen: the rows, their states and the clicks. UNTESTED: on a real screen, with real engines, and how close the time estimate is to real render times.]
+
 ## Open the frame in its own window
 
-The button in the top right corner of the photo opens the frame in a separate window with the photo and its zoom controls. The main window shows the Grid, with the same current frame and selection, and the Frame tab is hidden. Choosing a frame in the main window updates the new window. Double-clicking a tile, View > Frame or "Edit area" in Deflicker brings the frame window forward. Click the same button in the frame window, or close the window, to put the frame back as the main view. The window docks itself when you close the sequence, and Keylapse always starts docked. Playback pauses while the frame is popped out. [UNTESTED: real window focus, a second display and the Mac menu bar.]
+The button in the top right corner of the photo opens the frame in a separate window with the photo and its zoom controls. The main window shows the Grid, with the same current frame and selection, and the Frame tab is hidden. Choosing a frame in the main window updates the new window. Double-clicking a tile, View > Frame or "Edit area" in Deflicker brings the frame window forward. Click the same button in the frame window, or close the window, to put the frame back as the main view. The window docks itself when you close the sequence, and Keylapse always starts docked. Play works while the frame is popped out: the picture plays in the frame window and the main view stays on Grid or Compare. Playback keeps going when you switch between Grid and Compare, or pop the frame out or back in. The Play controls stay in the main window, which drives the playback clock, so playback may stall while the main window is minimized; keep it open, not minimized. [UNTESTED: minimizing.] [UNTESTED: real window focus, a second display and the Mac menu bar.]
 
 ## Import and edit
 
@@ -132,6 +150,8 @@ Look for rapid brightness jumps during playback. Compare the luminance curve abo
 ## Export and resume
 
 Choose **Export** and try a short range first. At 24 frames per second, 240 photos give ten seconds of video. Pick **Sharing** for a compact HEVC copy, **Editing** for ProRes 422 HQ, or **Highest quality** for a larger ProRes 4444 master. Choose the width, frame rate and a new movie name outside the source folder. Choose the **Photo format** (explained below). Review the size estimate and select **Start export**. At the top, **Save** chooses what the export keeps (explained below). The video codec’s bit depth cannot recover shades lost in an 8-bit final frame.
+
+**Stages.** An export has several stages: developing the photos, making the video from them, saving the photos (when you keep them), joining the video and checking it, and, for Sharing, compressing it to HEVC. Keylapse now keeps track of which stage it is in and how far that stage is, and the command line prints a line when joining starts and when compression starts, so the last minutes of a long export no longer look like a hang. This is part 1 of 6: the window does not show the stages yet, but **Copy diagnostics** names the stage. Counts move once per chunk of 25 frames for now. **[UNTESTED]** on a real screen and with real engines; covered by tests with the fake engine.
 
 **Save.** **Video** is the default: you get the video, and the developed photos are temporary and deleted after each chunk is made into video. **Photos** keeps the developed photos and makes no video, so it needs no FFmpeg and no codec, width or frame-rate choice; the photos are always full size. **Both** makes the video and keeps the photos. For Photos and Both you choose a **new** folder for the photos (the usual **Choose…** button, and a name). Keylapse refuses a folder that already exists or lies inside your photo (source) folder, also when it is reached through a link, and it never replaces a file. The photos are named after the folder and the frame's number, for example `shots_00001.tif`, so a frame that failed leaves a visible gap. While the export runs the photos are in a folder named like the one you chose with `.unfinished` added beside it, and Keylapse renames it only when the export is complete. If frames failed, Keylapse says the photo set is incomplete and it keeps the `.unfinished` name. Keylapse checks the free space for the photos on the disk that will hold them, in addition to its working space. If you stop an export and continue it, Keylapse checks every kept photo (size and checksum) and makes a chunk again if one is missing or changed.
 

@@ -17,7 +17,7 @@ enum class Area(val initial: Int, val range: IntRange) {
     STRIP(86, 54..240),
 }
 
-enum class Group { Sequence, Engine, Keyframes, History, Metadata, Histogram, Basic, Deflicker }
+enum class Group { Steps, Sequence, Engine, Keyframes, History, Metadata, Histogram, Basic, Deflicker }
 
 @Serializable
 data class PanelLayout(
@@ -31,6 +31,12 @@ data class PanelLayout(
 
     fun toggle(area: Area) = copy(hidden = hidden.toggle(area))
     fun toggle(group: Group) = copy(collapsed = collapsed.toggle(group))
+
+    /** Opens [group] if it is folded. */
+    fun expand(group: Group) = copy(collapsed = collapsed - group)
+
+    /** Shows [area] if it is hidden. */
+    fun show(area: Area) = copy(hidden = hidden - area)
     fun resize(area: Area, size: Int) = copy(sizes = sizes + (area to size.coerceIn(area.range)))
 }
 
