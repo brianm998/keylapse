@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.ui.right
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -8,12 +9,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
+import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlin.math.roundToInt
 
 @Composable
 private fun Note(text: String) = Text(text, color = KeylapseColors.Text, fontSize = 12.sp)
+
+/** "Pass 2 of at most 5 · 240 of 832 · about 4 min left in this pass". The total time is not known: the passes are not. */
+internal fun deflickerStatusLine(p: DeflickerProgress): String {
+    val label = when (p.stage) {
+        DeflickerStage.MEASURE -> "Measuring before correction"
+        DeflickerStage.RESPONSE -> "Testing the photos’ response"
+        DeflickerStage.PASS -> "Pass ${p.pass} of at most $DEFLICKER_MAX_PASSES"
+    }
+    if (p.total == 0) return "$label…"
+    val where = if (p.stage == DeflickerStage.PASS) "this pass" else "this stage"
+    val left = p.secondsLeft?.let { " · about ${durationText(it)} left in $where" } ?: ""
+    return "$label · ${p.done} of ${p.total}$left"
+}
 
 @Composable
 internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
@@ -34,7 +50,8 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
         }
         Note("Reference area · $reference")
         if (pass != null) {
-            Note(if (pass.number == 0) "Measuring before correction…" else "Pass ${pass.number} of 5")
+            Note(deflickerStatusLine(pass))
+            if (pass.total > 0) LinearProgressIndicator(progress = { pass.done.toFloat() / pass.total }, modifier = Modifier.fillMaxWidth())
             pass.rms?.let { Note("Remaining error · ${format(it)} EV RMS") }
             Action("Cancel") { controller.cancel() }
         } else {

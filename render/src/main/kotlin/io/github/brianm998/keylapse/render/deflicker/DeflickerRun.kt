@@ -36,8 +36,19 @@ data class DeflickerOptions(val window: Int = 15, val area: Area? = null, val to
 
 sealed interface DeflickerEvent {
     data class Pass(val number: Int, val rms: Double?) : DeflickerEvent
+
+    /**
+     * Frames done of the [total] of the current stage, sent when a stage starts (0 done) and after each batch of 12.
+     * [pass] is the pass number during [DeflickerStage.PASS] and 0 otherwise. A run that starts again on full raws
+     * sends a new [DeflickerStage.MEASURE] with 0 done.
+     */
+    data class Frames(val stage: DeflickerStage, val pass: Int, val done: Int, val total: Int) : DeflickerEvent
+
     data class Finished(val result: DeflickerResult) : DeflickerEvent
 }
+
+/** Measuring before correction, testing the response to exposure, then the correction passes. */
+enum class DeflickerStage { MEASURE, RESPONSE, PASS }
 
 data class DeflickerResult(
     val layer: DeflickerLayer,
@@ -62,7 +73,7 @@ class DeflickerRun(
 
     fun events(baseline: List<FrameJob>, previous: DeflickerLayer, options: DeflickerOptions): Flow<DeflickerEvent> =
         channelFlow {
-            val result = run(baseline, previous, options) { send(it) }
+            val result = run(baseline, previous, options, { send(it) }, { send(it) })
             send(DeflickerEvent.Finished(result))
         }
 
@@ -71,17 +82,18 @@ class DeflickerRun(
         previous: DeflickerLayer = DeflickerLayer(),
         options: DeflickerOptions = DeflickerOptions(),
         progress: suspend (DeflickerEvent.Pass) -> Unit = {},
+        frames: suspend (DeflickerEvent.Frames) -> Unit = {},
     ): DeflickerResult {
         require(baseline.isNotEmpty() && baseline.zipWithNext().all { (a, b) -> b.index == a.index + 1 })
         // One run, one kind of source: if proxies fail at any point the whole run starts again on full raws.
         val detail = proxies?.prepare(baseline, edge)
         if (proxies != null && detail != null) {
             try {
-                return attempt(baseline, previous, options, progress, RunInputs(proxies.provider, detail))
+                return attempt(baseline, previous, options, progress, frames, RunInputs(proxies.provider, detail))
             } catch (_: ProxyRunFailed) {
             }
         }
-        return attempt(baseline, previous, options, progress, null)
+        return attempt(baseline, previous, options, progress, frames, null)
     }
 
     private suspend fun attempt(
@@ -89,6 +101,7 @@ class DeflickerRun(
         previous: DeflickerLayer,
         options: DeflickerOptions,
         progress: suspend (DeflickerEvent.Pass) -> Unit,
+        report: suspend (DeflickerEvent.Frames) -> Unit,
         source: RunInputs?,
     ): DeflickerResult = withContext(Dispatchers.IO) {
         val queue = PreviewQueue(
@@ -97,10 +110,12 @@ class DeflickerRun(
         )
         try {
             val measure = PreviewMeasure(queue, edge, options, source)
+            fun stage(stage: DeflickerStage, pass: Int = 0): suspend (Int, Int) -> Unit =
+                { done, total -> report(DeflickerEvent.Frames(stage, pass, done, total)) }
             val frames = baseline.associateBy { it.index }
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()
-            val first = measure.read(baseline, skipped)
+            val first = measure.read(baseline, skipped, stage(DeflickerStage.MEASURE))
             val curve = smoothTarget(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN }, options.window)
             val target = first.keys.associateWith { curve[it - baseline.first().index] }
             val active = first.keys.sorted().toMutableList()
@@ -109,7 +124,7 @@ class DeflickerRun(
             val stalled = mutableSetOf<Int>()
             var gain = 1.0
             var passes = 0
-            val probed = probeResponses(active, frames, first, measure, skipped)
+            val probed = probeResponses(active, frames, first, measure, skipped, stage(DeflickerStage.RESPONSE))
             for ((index, response) in probed) {
                 if (!(response >= MIN_RESPONSE)) {
                     skipped.putIfAbsent(index, "preview does not respond to exposure (response %.2f per EV at +/-%.1f EV)".format(response, PROBE_STEP))
@@ -148,7 +163,7 @@ class DeflickerRun(
                 }
                 if (jobs.isEmpty()) break
                 passes++
-                val results = measure.read(jobs, skipped)
+                val results = measure.read(jobs, skipped, stage(DeflickerStage.PASS, passes))
                 for ((index, value) in results) {
                     val goal = target.getValue(index)
                     if (abs(goal - value) < abs(goal - best.getValue(index))) {
@@ -192,13 +207,14 @@ class DeflickerRun(
         first: Map<Int, Double>,
         measure: PreviewMeasure,
         skipped: MutableMap<Int, String>,
+        report: suspend (Int, Int) -> Unit,
     ): Map<Int, Double> {
         val signs = active.associateWith { if (exposureOf(frames.getValue(it)) + PROBE_STEP <= exposure.max) 1 else -1 }
         val probes = active.map {
             val job = frames.getValue(it)
             withExposure(job, exposureOf(job) + signs.getValue(it) * PROBE_STEP)
         }
-        val shifted = measure.read(probes, skipped)
+        val shifted = measure.read(probes, skipped, report)
         return active.filter { it !in skipped }.associateWith {
             ((shifted[it] ?: Double.NaN) - first.getValue(it)) * signs.getValue(it) / PROBE_STEP
         }
