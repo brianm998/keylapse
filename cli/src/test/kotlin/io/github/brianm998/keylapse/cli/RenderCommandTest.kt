@@ -192,8 +192,8 @@ class RenderCommandTest {
     }
 
     @Test fun deflickerWindowDefaultsToAutoAndAcceptsAutoExplicitly() {
-        for (args in listOf(arrayOf("--deflicker"), arrayOf("--deflicker", "--deflicker-window", "auto"))) {
-            val (code, text) = cli(source.toString(), "--out", movie().toString(), *args)
+        for ((n, args) in listOf(arrayOf("--deflicker"), arrayOf("--deflicker", "--deflicker-window", "auto")).withIndex()) {
+            val (code, text) = cli(source.toString(), "--out", outFolder.resolve("auto$n.mov").toString(), *args)
             assertEquals(0, code, text)
             assertTrue("smoothing auto" in text, text)
         }

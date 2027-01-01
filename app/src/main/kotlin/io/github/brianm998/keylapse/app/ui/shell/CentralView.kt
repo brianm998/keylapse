@@ -58,5 +58,5 @@ internal val views = mapOf(
 
 @Composable
 internal fun Label(text: String, dim: Boolean = true) {
-    Text(text, color = if (dim) KeylapseColors.TextDim else KeylapseColors.Text, fontSize = 13.sp, maxLines = 1)
+    Text(text, color = if (dim) KeylapseColors.TextDim else KeylapseColors.Text, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
