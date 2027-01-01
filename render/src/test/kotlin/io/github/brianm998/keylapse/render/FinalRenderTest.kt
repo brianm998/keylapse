@@ -372,6 +372,56 @@ class FinalRenderTest {
         assertTrue(at(RenderEvent.StageProgress(RenderStage.COMPRESS, 3, 3)) < timeline.indexOf(events.last()))
     }
 
+    /** Counts frames from another thread, the way the FFmpeg output reader does, slowly enough for each to be sent. */
+    private fun reporting(counts: List<Int>, order: MutableList<Any>) = object : RenderEncoder by recordingCodec {
+        private suspend fun report() {
+            val sink = kotlin.coroutines.coroutineContext[EncodeProgress]
+            assertNotNull(sink)
+            for (n in counts) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sink.onFrames(n) }
+                kotlinx.coroutines.delay(300)
+            }
+        }
+
+        override suspend fun encode(images: ImageSequence, expected: ExpectedVideo, target: Path, sourceFormats: Set<String>): VideoOutcome {
+            report()
+            return recordingCodec.encode(images, expected, target, sourceFormats)
+        }
+
+        override suspend fun transcode(master: Path, expected: ExpectedVideo, target: Path): VideoOutcome {
+            order += "transcode-start"
+            report()
+            order += "transcode-end"
+            return recordingCodec.transcode(master, expected, target)
+        }
+    }
+
+    @Test fun frameCountsFromTheEncoderBecomeRisingEventsAndEndAtTheTotal() = runBlocking {
+        val order = mutableListOf<Any>()
+        val codec = reporting(listOf(1, 1, 3, 2, 3, 3), order)
+        val jobs = (1..3).map { FrameJob(source.resolve("$it.raw"), it, emptyMap()) }
+        val events = mutableListOf<RenderEvent>()
+        FinalRender(::engine, codec, DiskSpace { free }, export = ExportSettings(VideoProfile.HEVC, 64))
+            .render(ChunkPlan(jobs, 32, 24), FrameRate(24), root.resolve("counted.mov"))
+            .collect { events += it; order += it }
+        assertIs<RenderEvent.Complete>(events.last())
+        for (stage in listOf(RenderStage.ENCODE, RenderStage.COMPRESS)) {
+            val done = progress(events, stage).map { it.done }
+            assertEquals(done.sorted(), done, "$stage never goes down: $done")
+            assertTrue(done.size > 2 && done.toSet().size > 2, "$stage rises within the run: $done")
+            assertEquals(RenderEvent.StageProgress(stage, 3, 3), progress(events, stage).last())
+        }
+        // Compressing says "checking" after the last frame, before its final count, and never shows a full count before that.
+        val compress = progress(events, RenderStage.COMPRESS)
+        val checking = events.indexOf(RenderEvent.StageChecking(RenderStage.COMPRESS))
+        assertTrue(checking >= 0)
+        assertEquals(RenderEvent.StageProgress(RenderStage.COMPRESS, 3, 3), events.last { it is RenderEvent.StageProgress && it.stage == RenderStage.COMPRESS })
+        assertTrue(events.indexOf(compress.last()) > checking)
+        assertTrue(compress.dropLast(1).all { it.done < 3 })
+        // The join is checked after it ran.
+        assertTrue(events.indexOf(RenderEvent.StageChecking(RenderStage.JOIN)) in 0 until events.indexOf(RenderEvent.StageProgress(RenderStage.JOIN, 3, 3)))
+    }
+
     @Test fun aSkippedFrameStillCompletesDevelopAndEncodeEndsAtTheGoodFrames() {
         faults = mapOf(2 to FakeEngine.Fault.FAIL_ALWAYS)
         val events = stageRun(6, SaveMode.BOTH, photosDir = root.resolve("p4"), video = root.resolve("s.mov"))
@@ -385,7 +435,7 @@ class FinalRenderTest {
         val events = stageRun(51, SaveMode.VIDEO)
         assertEquals(listOf(0, 25, 50, 51), progress(events, RenderStage.DEVELOP).map { it.done })
         assertEquals(3, events.filterIsInstance<RenderEvent.SegmentReady>().size)
-        val kinds = events.map { it::class.simpleName }.filter { it != "StageProgress" && it != "StagesPlanned" }
+        val kinds = events.map { it::class.simpleName }.filter { it != "StageProgress" && it != "StagesPlanned" && it != "StageChecking" }
         assertEquals(listOf("Started", "SegmentReady", "SegmentReady", "SegmentReady", "Complete"), kinds)
     }
 

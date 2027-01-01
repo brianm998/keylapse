@@ -117,6 +117,8 @@ class TestRig(
     var facts: EngineFacts = EngineFacts(HostSystem.LINUX, rawTherapeeInstalled = true, dngConverterInstalled = false, photoshopInstalled = false, photoshopWorking = false),
     var version: String = "1.0",
     val batchSize: Int = 50,
+    /** Writes the status file on the calling thread, so a test can delete or read it without racing a write. */
+    val synchronousStatus: Boolean = false,
     /** Called for every batch the metadata reader is asked for. */
     var onRead: suspend (List<Path>) -> Unit = {},
     var records: (Path, Int) -> ExifRecord? = { f, i -> invented(f.fileName.toString(), i) },
@@ -198,7 +200,9 @@ class TestRig(
     /** One refresh at a time: side by side, a newer one can replace the one a test waited for, and publish only later. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1))
-    val session = Session(scope, wiring, app, engines, batchSize = batchSize)
+    val session = Session(scope, wiring, app, engines, batchSize = batchSize,
+        ioContext = if (synchronousStatus) Dispatchers.Unconfined else Dispatchers.IO,
+        statusDelayMillis = if (synchronousStatus) 0L else 3_000L)
 
     fun photos(vararg names: String) {
         for (n in names) source.resolve(n).writeText("raw $n")
