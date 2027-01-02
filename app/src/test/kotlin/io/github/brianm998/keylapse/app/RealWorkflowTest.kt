@@ -676,7 +676,7 @@ class RealWorkflowTest {
             report.appendLine("## Playback at 24 fps (offscreen, real clock, 60 Hz frame callback, real cached pictures)")
             report.appendLine("This does not prove smoothness on a real screen: the scene is drawn offscreen by the CPU and nobody watched it **[UNTESTED on a real screen]**.")
             report.appendLine()
-            report.appendLine("| playback | frames | dropped | dropped % | seconds (ideal %.1f) | mean / max draw ms | frames without a picture |".format(n / 24.0))
+            report.appendLine("| playback | frames | dropped | dropped %% | seconds (ideal %.1f) | mean / max draw ms | frames without a picture |".format(n / 24.0))
             report.appendLine("|---|---|---|---|---|---|---|")
             for (p in listOf(play1, play2, play3)) {
                 report.appendLine("| ${p.label} | ${p.frames} | ${p.dropped} | %.2f | %.1f | %.1f / %.1f | ${p.failedFrames.size} |".format(p.percent, p.seconds, p.presentMeanMs, p.presentMaxMs))
