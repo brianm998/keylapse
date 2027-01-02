@@ -107,8 +107,18 @@ class ThumbnailTest {
                 }
             }
         }
+        fun settle(until: () -> Boolean) {
+            val end = System.nanoTime() + 10_000_000_000L
+            while (true) {
+                scene.render().close()
+                if (until()) break
+                check(System.nanoTime() < end) { "state did not settle" }
+                Thread.sleep(10)
+            }
+            repeat(3) { scene.render().close() }
+        }
         try {
-            repeat(5) { scene.render().close() }
+            settle { browser.shown.size == keys.size && browser.strip.isNotEmpty() && browser.grid.isNotEmpty() }
             assertEquals(keys.size, browser.shown.size)
             assertTrue(browser.strip.isNotEmpty() && browser.strip.all { it in keys }, "${browser.strip}")
             assertTrue(browser.grid.isNotEmpty() && browser.grid.all { it in keys }, "${browser.grid}")
@@ -125,11 +135,11 @@ class ThumbnailTest {
             key(androidx.compose.ui.input.key.Key.MoveEnd)
             assertEquals(keys.last(), app.currentFrame.value)
             // The filmstrip follows the current frame.
-            repeat(5) { scene.render().close() }
+            settle { keys.last() in browser.strip && keys.last() in browser.grid }
             assertTrue(keys.last() in browser.strip && keys.last() in browser.grid, "${browser.strip}")
             // Turning the filter off restores every frame without moving the current frame.
             app.setFrameFilter(FrameFilter.ALL)
-            repeat(5) { scene.render().close() }
+            settle { browser.shown.size == 2000 }
             assertEquals(2000, browser.shown.size)
             assertEquals(keys.last(), app.currentFrame.value)
         } finally {
