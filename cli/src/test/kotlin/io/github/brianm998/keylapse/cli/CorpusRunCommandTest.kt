@@ -1,16 +1,24 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.core.BaseLayer
 import io.github.brianm998.keylapse.core.ControlKey
+import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.Keyframe
 import io.github.brianm998.keylapse.core.KeyframeLayer
 import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.corpus.CorpusCase
 import io.github.brianm998.keylapse.corpus.CorpusSequence
 import io.github.brianm998.keylapse.corpus.CorpusStore
 import io.github.brianm998.keylapse.corpus.EngineSettings
 import io.github.brianm998.keylapse.corpus.run.EngineAvailability
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FrameJob
+import io.github.brianm998.keylapse.engine.FrameResult
+import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.engine.RawEngine
+import kotlinx.coroutines.flow.Flow
 import io.github.brianm998.keylapse.metadata.ExifRecord
 import io.github.brianm998.keylapse.metadata.MetadataSource
 import io.github.brianm998.keylapse.platform.CloneMethod
@@ -36,6 +44,25 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+/** Wraps an engine and records the exposure of every final it is asked for, and how many previews it is asked for. */
+private class RecordingEngine(
+    private val inner: RawEngine,
+    private val finals: MutableList<Pair<Int, Double>>,
+    private val previews: java.util.concurrent.atomic.AtomicInteger,
+) : RawEngine by inner {
+    override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
+        synchronized(finals) {
+            for (j in jobs) finals += j.index to ((j.settings[FakeEngine.EXPOSURE_KEY] as? SettingValue.Numeric)?.value ?: Double.NaN)
+        }
+        return inner.renderFinals(jobs, format)
+    }
+
+    override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+        previews.addAndGet(jobs.size)
+        return inner.renderPreviews(jobs, longEdge)
+    }
+}
 
 /** `keylapse corpus run` through the real render path with a fake engine and generated files. */
 class CorpusRunCommandTest {
@@ -67,6 +94,8 @@ class CorpusRunCommandTest {
     @AfterTest fun cleanup() { base.toFile().deleteRecursively() }
 
     private val chosen = ArrayList<EngineOption>()
+    private val recordedFinals = ArrayList<Pair<Int, Double>>()
+    private val previewCount = java.util.concurrent.atomic.AtomicInteger()
     private val encoder = object : RenderEncoder {
         override suspend fun encode(images: io.github.brianm998.keylapse.video.ImageSequence, expected: io.github.brianm998.keylapse.video.ExpectedVideo, target: Path, sourceFormats: Set<String>) =
             io.github.brianm998.keylapse.video.VideoOutcome.Failed("no video here")
@@ -78,7 +107,7 @@ class CorpusRunCommandTest {
         EngineFacts(HostSystem.MACOS, rt, dng, photoshop, photoshopWorking = photoshop)
 
     private fun wiring(facts: EngineFacts) = Wiring(
-        engineFor = { FakeEngine(it, "rawtherapee") },
+        engineFor = { RecordingEngine(FakeEngine(it, "rawtherapee"), recordedFinals, previewCount) },
         encoder = encoder,
         metadata = {
             MetadataSource { files -> files.map { ExifRecord(it.fileName.toString(), dateTime = "2024:05:01 20:00:" + it.fileName.toString().substring(6, 8), make = "Sony", model = "FX3", width = 32, height = 24) } }
@@ -90,7 +119,7 @@ class CorpusRunCommandTest {
             facts = { facts },
             engineFor = { option, dir ->
                 chosen += option
-                FakeEngine(dir, id = option.engine.id)
+                RecordingEngine(FakeEngine(dir, id = option.engine.id), recordedFinals, previewCount)
             },
         ),
     )
@@ -241,5 +270,61 @@ class CorpusRunCommandTest {
         val inside = run(wiring(facts()), false, "--out-dir", root.resolve("x").toString())
         assertEquals(2, inside.first, inside.second)
         assertTrue(inside.second.contains("inside the corpus"), inside.second)
+    }
+
+    private fun offsetOf(frame: Int) = 0.02 * frame
+
+    /** Adds a 12-frame sequence (its own bytes, so its own ID) with one case 4-9 and [settings]. */
+    private fun addCase(label: String, seed: Int, settings: EngineSettings) {
+        val dir = Files.createDirectory(base.resolve("src-$label"))
+        val files = (1..12).map { i -> dir.resolve("IMG_%04d.ARW".format(i)).also { it.writeBytes(ByteArray(300) { b -> (i * seed + b).toByte() }) } }
+        store.add(files, label, 32, 24, listOf(settings), listOf(CorpusCase(4, 9, true)))
+    }
+
+    private fun finalsOf(label: String): Map<Int, Double> {
+        verified()
+        val (code, text) = run(wiring(facts(rt = true)), false, "$label:4-9")
+        assertEquals(0, code, text)
+        assertEquals(0, previewCount.get(), "a corpus render starts no measuring run")
+        return synchronized(recordedFinals) { recordedFinals.filter { it.first in 4..9 }.toMap().also { assertEquals((4..9).toList(), it.keys.sorted()) } }
+    }
+
+    private val exposureKey = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    private val offsets = DeflickerLayer((1..12).associateWith { offsetOf(it) })
+
+    @Test
+    fun recordedOffsetsAreAddedToTheKeyframesOfACaseThatStartsAfterFrameOne() {
+        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 6, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
+        addCase("seq-off-kf", 7, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes, deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-off-kf")) assertEquals(n / 6.0 + offsetOf(n), ev, 1e-9, "frame $n")
+    }
+
+    @Test
+    fun recordedOffsetsWorkWithoutExposureKeyframes() {
+        addCase("seq-off-plain", 11, EngineSettings(EngineRef("rawtherapee", "5.9"), deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-off-plain")) assertEquals(offsetOf(n), ev, 1e-9, "frame $n")
+    }
+
+    @Test
+    fun recordedOffsetsAreAddedToAnExposureBaseValue() {
+        val base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.5)))
+        addCase("seq-off-base", 13, EngineSettings(EngineRef("rawtherapee", "5.9"), base = base, deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-off-base")) assertEquals(0.5 + offsetOf(n), ev, 1e-9, "frame $n")
+    }
+
+    @Test
+    fun withoutOffsetsTheFinalsAreTheKeyframesAndTheNoteSaysNoCorrectionIsRecorded() {
+        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
+        addCase("seq-no-off", 17, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes))
+        for ((n, ev) in finalsOf("seq-no-off")) assertEquals(n / 6.0, ev, 1e-9, "frame $n")
+    }
+
+    @Test
+    fun aRequestCannotCarryBothMeasuringAndRecordedOffsets() {
+        val e = kotlin.runCatching {
+            RenderRequest(base, null, null, io.github.brianm998.keylapse.video.FrameRate(24), emptyList(), null,
+                deflicker = io.github.brianm998.keylapse.render.deflicker.DeflickerOptions(), recordedDeflicker = offsets)
+        }.exceptionOrNull()
+        assertTrue(e is InputError, e.toString())
     }
 }

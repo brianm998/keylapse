@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.FrameRange
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
@@ -32,7 +33,15 @@ data class RenderRequest(
     val save: SaveMode = SaveMode.VIDEO,
     /** `--photos-dir`: the new folder for the photos; set exactly when photos are saved. */
     val photosDir: java.nio.file.Path? = null,
+    /** A deflicker correction measured earlier (corpus runs); no command-line option. Frame numbers are those of the whole sequence. */
+    val recordedDeflicker: DeflickerLayer = DeflickerLayer(),
 ) {
+    init {
+        if (deflicker != null && recordedDeflicker.offsets.isNotEmpty()) {
+            throw InputError("--deflicker cannot be combined with a recorded deflicker correction")
+        }
+    }
+
     companion object {
         fun parse(
             folder: String,
