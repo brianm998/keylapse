@@ -21,8 +21,7 @@ class SequencePreviewsTest {
     private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    /** Waits for the renders to end: one that is still writing would stop JUnit from deleting the temporary folder. */
-    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     private fun layer(vararg frames: Pair<Int, Double>) =
         KeyframeLayer(listOf(Keyframes(exposure, frames.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })))
@@ -261,7 +260,60 @@ class SequencePreviewsTest {
             previews.setViewer(Viewport(1, null, emptyList()))
             val normal = previews.queuesOf("fake")!!.normal.statuses.value
             assertEquals(listOf(1), normal.filterValues { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready }.keys.toList())
-        } finally { parent.cancel() }
+        } finally { parent.cancelAndWait() }
+    }
+
+    @Test
+    fun theReasonIsInFailuresWhenProgressFirstSaysAnEngineRendersNothing(@TempDir dir: Path) {
+        val parent = CoroutineScope(AtOnce + SupervisorJob())
+        val engine = Boostable(dir.resolve("out"))
+        val src = sources(dir, 3)
+        val projects = MutableStateFlow(project(src, 3, otherSetUp = false))
+        val previews = SequencePreviews(
+            parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64,
+            { if (it.id == "fake") engine else error("${it.id} is not set up here") }, projects, MutableStateFlow(false), MutableStateFlow(false),
+        )
+        val seen = ArrayList<String?>()
+        try {
+            parent.launch {
+                previews.progress.collect { if (it["other"]?.unavailable != null) seen += previews.failures.value["other"] }
+            }
+            projects.value = project(src, 3)
+            assertEquals("other is not set up here", seen.firstOrNull())
+        } finally { parent.cancelAndWait() }
+    }
+
+    /** Runs one queued step at a time, in the order [pick] says: every coroutine of the previews runs on the test's thread. */
+    private class Stepped : CoroutineDispatcher() {
+        private val steps = ArrayList<Runnable>()
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { steps.add(block) }
+        fun runAll(pick: (Int) -> Int) { while (steps.isNotEmpty()) steps.removeAt(pick(steps.size)).run() }
+    }
+
+    @Test
+    fun theOtherEngineRendersWhateverOrderTheActiveOnesRendersAndWatchersRunIn(@TempDir dir: Path) {
+        val src = sources(dir, 3)
+        val stuck = (0 until 100).filter { seed ->
+            val out = dir.resolve("seed-$seed")
+            val steps = Stepped()
+            val random = java.util.Random(seed.toLong())
+            val parent = CoroutineScope(steps + SupervisorJob())
+            val log = ArrayList<Pair<String, Int>>()
+            val other = Counting(out.resolve("other"), "other", log)
+            val byId = listOf(Counting(out.resolve("fake"), "fake", log), other).associateBy { it.id }
+            val previews = SequencePreviews(
+                parent, PreviewCache(out.resolve("cache"), 100_000_000), 64, { byId.getValue(it.id) },
+                MutableStateFlow(project(src, 3)), MutableStateFlow(false), MutableStateFlow(false),
+            )
+            previews.setViewer(Viewport(1, null, emptyList()))
+            steps.runAll(random::nextInt)
+            // Nothing is left to run: a frame of the other engine that is not rendered now never will be.
+            val rendered = other.finished.get()
+            parent.cancel()
+            steps.runAll { 0 }
+            rendered != 3
+        }
+        assertEquals(emptyList(), stuck, "step orders in which the other engine never rendered")
     }
 
     @Test
