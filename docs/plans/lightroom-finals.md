@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 to 4 are built and Gate A has passed; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1 to 5 are built and Gate A has passed; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -115,7 +115,7 @@ Nothing in the app uses it yet. It ran in Lightroom itself for Gate A **[TESTED:
 - `LightroomPlugin.kt`: puts the plug-in in place and takes it away. It leaves any other plug-in alone.
 - `LightroomFinals.kt`: turns a chunk into a job and opens every file. `FinalChecks.kt` holds the file checks it shares with Photoshop.
 - `RawEngine.kt`: `finishFinals()` and `EngineStoppedException`. `FinalRender.kt` and `EngineVerifier.kt` use both.
-- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it unproven; Gate A has passed since, so part 5 changes that.
+- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it proven since Gate A passed.
 
 Tests play every row of the table in "When something goes wrong". Most use a stand-in that runs on every system. The plug-in itself is run by the `lua` program with a made-up SDK, and those tests are skipped where `lua` is missing, as `CatalogBuilder`'s are without macOS's `sqlite3`.
 
@@ -167,7 +167,9 @@ Still open **[UNTESTED]**: a catalog of several gigabytes; more than 100 frames 
 
 If the catalog does not open reliably, stop here. The fallback is to ask the user to create an empty catalog once, by hand.
 
-### Part 5: the app
+### Part 5: the app (built)
+
+Tested with the fake engine, a stand-in for Lightroom and offscreen pictures. The app itself has not yet made an export with Lightroom **[UNTESTED]**; the same session and checks ran from the command line for Gate A.
 
 - `ExportState.kt`, `ExportDialog.kt`: a "Finals made with" choice, Photoshop or Lightroom Classic, shown only when the Adobe engine exports and Lightroom is installed. `photoshopNotice` becomes `finalsNotice`. The button says "Start export (opens Lightroom)".
 - The choice is saved in the export request file, so continuing uses the same program. It is remembered in the project as an optional field with a new schema version; older files have none.
@@ -197,7 +199,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Parts 1 to 4 and Gate A are done. Then 5, 6, Gate B.
+Parts 1 to 5 and Gate A are done. Then 6 and Gate B.
 
 ## Speed, later
 

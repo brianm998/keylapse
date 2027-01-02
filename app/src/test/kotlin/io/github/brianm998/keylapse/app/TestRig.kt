@@ -148,11 +148,16 @@ class TestRig(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     val reads = ArrayList<Int>()
 
+    /** Stands in for Lightroom; it only counts how it is used. */
+    val lightroom = FakeLightroomHost()
+    var lightroomVersion = "16.1"
+
     /** Records what the end view asks to open; nothing real is ever opened. */
     val opener = RecordingOpener()
 
     val wiring = Wiring(
         opener = opener,
+        lightroom = lightroom,
         metadata = {
             MetadataSource { files ->
                 reads += files.size
@@ -164,7 +169,10 @@ class TestRig(
         engineFor = { option, dir ->
             val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
             object : RawEngine by inner {
-                override suspend fun separateFinalsMaker() = finalsMaker
+                override suspend fun separateFinalsMaker() =
+                    if (option.finalsProgram == io.github.brianm998.keylapse.verify.FinalsProgram.LIGHTROOM)
+                        io.github.brianm998.keylapse.engine.FinalsMaker("adobe-lightroom", Detection.Installed(lightroomVersion, Path.of("fake-lightroom")))
+                    else finalsMaker
 
                 override fun supportedFormats(): Set<PhotoFormat> = formats(option) ?: PhotoFormat.entries.toSet()
 
@@ -225,6 +233,23 @@ class TestRig(
         scope.cancel()
         root.toFile().deleteRecursively()
     }
+}
+
+class FakeLightroomHost : LightroomHost {
+    override val messages = ProgramMessages()
+    val runs = java.util.concurrent.atomic.AtomicInteger()
+    val ended = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile var leftCatalog: Path? = null
+    val opened = java.util.concurrent.CopyOnWriteArrayList<Path>()
+
+    override suspend fun asOneRun(work: suspend () -> Unit) {
+        runs.incrementAndGet()
+        try { work() } finally { ended.incrementAndGet() }
+    }
+
+    override suspend fun cleanUpAfterCrash() = leftCatalog
+
+    override suspend fun openCatalog(catalog: Path) { opened.add(catalog) }
 }
 
 /** A [io.github.brianm998.keylapse.platform.FileOpener] that only records, and fails with [problem] when that is set. */

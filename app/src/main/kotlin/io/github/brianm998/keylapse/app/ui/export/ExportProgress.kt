@@ -36,7 +36,9 @@ import io.github.brianm998.keylapse.render.MissingFrame
 @Composable
 internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (String) -> Unit) {
     val run by controller.run.collectAsState()
+    val notes by controller.programNotes.collectAsState()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        notes.forEach { Note(it, bright = true) }
         when (val r = run) {
             ExportRun.Idle -> {}
             is ExportRun.Checking -> {

@@ -3,6 +3,8 @@ package io.github.brianm998.keylapse.verify
 import io.github.brianm998.keylapse.engine.HostSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -38,6 +40,23 @@ class EngineChoiceTest {
         assertTrue("not installed" in reason(f.copy(lightroomInstalled = false)))
         assertTrue("DNG Converter" in reason(f.copy(dngConverterInstalled = false)))
         assertTrue("only on a Mac" in reason(f.copy(host = HostSystem.WINDOWS)))
+    }
+
+    @Test fun lightroomForAnEngineInUseKeepsWhereItsVersionComesFrom() {
+        val f = EngineFacts(HostSystem.MACOS, true, true, true, true, lightroomInstalled = true)
+        for (facts in listOf(f, f.copy(photoshopWorking = false), f.copy(photoshopInstalled = false, photoshopWorking = false))) {
+            val own = EngineChoice.decide(facts).options.single { it.engine == EngineKind.ADOBE }
+            val option = assertNotNull(EngineChoice.lightroomFinals(facts, own))
+            assertEquals(FinalsProgram.LIGHTROOM, option.finalsProgram)
+            assertEquals(own.finalsProgram, option.versionFrom)
+            assertEquals(own.previews, option.previews)
+            assertFalse(option.isEightBitFinal)
+        }
+        val own = EngineChoice.decide(f).options
+        assertNull(EngineChoice.lightroomFinals(f, own.single { it.engine == EngineKind.RAWTHERAPEE }))
+        assertNull(EngineChoice.lightroomFinals(f.copy(lightroomInstalled = false), own.single { it.engine == EngineKind.ADOBE }))
+        assertNull(EngineChoice.lightroomFinals(f, null))
+        assertEquals(own, EngineChoice.decide(f.copy(lightroomInstalled = false)).options, "having Lightroom changes no default")
     }
 
     @Test fun photoshopCanBeAskedForBeforeItsCheckHasPassed() {

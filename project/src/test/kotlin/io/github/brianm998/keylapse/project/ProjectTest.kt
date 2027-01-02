@@ -181,7 +181,7 @@ class ProjectTest {
         assertEquals(Smoothing.Auto, ProjectFile.decode(ProjectFile.encode(auto)).analysis?.smoothing)
         // A version 7 file always has a window: it stays fixed, and the result and offsets are not marked stale.
         val fixed = sample().withAnalysis(analysis)
-        val v7 = ProjectFile.encode(fixed).replace("\"schemaVersion\": 8", "\"schemaVersion\": 7")
+        val v7 = ProjectFile.encode(fixed).replace("\"schemaVersion\": 9", "\"schemaVersion\": 7")
         val old = ProjectFile.decode(v7)
         assertEquals(fixed, old)
         assertEquals(Smoothing.Fixed(9), old.analysis?.smoothing)
@@ -316,7 +316,7 @@ class ProjectTest {
 
     @Test
     fun newerSchemaIsRefused() {
-        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 99")
+        val newer = ProjectFile.encode(sample()).replace("\"schemaVersion\": 9", "\"schemaVersion\": 99")
         val e = assertFailsWith<ProjectFormatException> { ProjectFile.decode(newer) }
         assertTrue("newer Keylapse" in e.message!! && "99" in e.message!!)
     }
@@ -327,9 +327,20 @@ class ProjectTest {
         val chosen = sample().copy(exportPhotoFormat = "JPEG")
         assertEquals("JPEG", ProjectFile.decode(ProjectFile.encode(chosen)).exportPhotoFormat)
         // A version 5 file, as saved before the choice existed, opens with the default and is otherwise unchanged.
-        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 5")
+        val v5 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 9", "\"schemaVersion\": 5")
             .replace(Regex(",\\s*\"exportPhotoFormat\": null"), "")
         assertEquals(sample(), ProjectFile.decode(v5))
+    }
+
+    @Test
+    fun theProgramForTheFinalsIsRememberedAndOlderFilesHaveNone() {
+        val chosen = sample().copy(exportFinals = "lightroom")
+        assertEquals("lightroom", ProjectFile.decode(ProjectFile.encode(chosen)).exportFinals)
+        // A version 8 file, as saved before the choice existed.
+        val v8 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 9", "\"schemaVersion\": 8")
+            .replace(Regex(",\\s*\"exportFinals\": null"), "")
+        assertTrue("exportFinals" !in v8)
+        assertEquals(sample(), ProjectFile.decode(v8))
     }
 
     @Test
@@ -342,7 +353,7 @@ class ProjectTest {
         assertEquals(setOf(1, 3), back.unreviewedOf("adobe"))
         assertEquals(emptySet(), back.unreviewedOf("rawtherapee"))
         // A version 6 file has no marks at all.
-        val v6 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 8", "\"schemaVersion\": 6")
+        val v6 = ProjectFile.encode(sample()).replace("\"schemaVersion\": 9", "\"schemaVersion\": 6")
             .replace(Regex(",\\s*\"unreviewed\": \\[\\s*\\]"), "")
         assertTrue("unreviewed" !in v6)
         assertEquals(sample(), ProjectFile.decode(v6))
@@ -381,7 +392,7 @@ class ProjectTest {
         assertEquals(mapOf(1 to 0.1), p.deflicker.offsets)
         assertEquals(PreviewSettings(1280, 720, 80), p.preview)
         assertEquals(30, p.export.fps)
-        assertTrue("\"schemaVersion\": 8" in ProjectFile.encode(p))
+        assertTrue("\"schemaVersion\": 9" in ProjectFile.encode(p))
     }
 
     @Test

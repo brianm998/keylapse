@@ -71,6 +71,11 @@ data class Project(
      * it is never part of the undo history.
      */
     val exportPhotoFormat: String? = null,
+    /**
+     * The program last chosen in the Export dialog to make the Adobe engine's finals, when it is not the one the engine
+     * uses by itself ("lightroom"); null otherwise. Remembered like [exportPhotoFormat].
+     */
+    val exportFinals: String? = null,
 ) {
     private val activeRecord: EngineRecord get() = engines[engine.id] ?: EngineRecord()
 
@@ -185,7 +190,7 @@ sealed interface EngineLockStatus {
 class ProjectFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 object ProjectFile {
-    const val CURRENT_VERSION = 8
+    const val CURRENT_VERSION = 9
 
     internal val json = Json {
         prettyPrint = true
@@ -328,6 +333,8 @@ internal data class ProjectDto(
     val export: ExportDto,
     /** Absent in files before version 6. */
     val exportPhotoFormat: String? = null,
+    /** Absent in files before version 9. */
+    val exportFinals: String? = null,
 )
 
 private fun SettingValue.toDto() = when (this) {
@@ -390,6 +397,7 @@ internal fun Project.toDto() = ProjectDto(
     preview = PreviewDto(preview.width, preview.height, preview.jpegQuality),
     export = ExportDto(export.fps, export.codec, export.bitDepth),
     exportPhotoFormat = exportPhotoFormat,
+    exportFinals = exportFinals,
 )
 
 internal fun ProjectDto.toProject(): Project {
@@ -416,5 +424,6 @@ internal fun ProjectDto.toProject(): Project {
         preview = PreviewSettings(preview.width, preview.height, preview.jpegQuality),
         export = ExportSettings(export.fps, export.codec, export.bitDepth),
         exportPhotoFormat = exportPhotoFormat,
+        exportFinals = exportFinals,
     )
 }

@@ -2,6 +2,8 @@ package io.github.brianm998.keylapse.app
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.ImageComposeScene
 import org.jetbrains.skia.EncodedImageFormat
@@ -24,10 +26,19 @@ object OffscreenRenderer {
     )
 
     @OptIn(ExperimentalComposeUiApi::class)
-    fun render(name: String, width: Int = 400, height: Int = 300, content: @Composable () -> Unit): Result {
+    fun render(name: String, width: Int = 400, height: Int = 300, scrolledToEnd: Boolean = false, content: @Composable () -> Unit): Result {
         val scene = ImageComposeScene(width, height, Density(1f), content = content)
         try {
-            val image = scene.render()
+            if (scrolledToEnd) {
+                scene.render(0)
+                val middle = Offset(width / 2f, height / 2f)
+                scene.sendPointerEvent(PointerEventType.Move, middle)
+                repeat(40) {
+                    scene.sendPointerEvent(PointerEventType.Scroll, middle, scrollDelta = Offset(0f, 20f))
+                    scene.render((it + 1) * 50_000_000L)
+                }
+            }
+            val image = scene.render(if (scrolledToEnd) 4_000_000_000L else 0L)
             val bytes = image.encodeToData(EncodedImageFormat.PNG)?.bytes
                 ?: error("PNG encoding failed for $name")
             Files.createDirectories(outputDir)

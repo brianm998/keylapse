@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Lets Keylapse send Apple events to Photoshop (technical guide section 4). -->
+    <!-- Lets Keylapse send Apple events to Photoshop and Lightroom Classic (technical guide section 4). -->
     <key>com.apple.security.automation.apple-events</key>
     <true/>
     <!-- The Java runtime compiles code at run time. -->

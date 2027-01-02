@@ -141,7 +141,3 @@ fun realCorpusRenderSide(photoshop: Boolean): CorpusRenderSide {
     }
     return CorpusRenderSide(RenderRunnerCaseRenderer(wiring, photoshop), inspector)
 }
-
-/** True when this looks like a run nobody is watching: CI, or a MASON pipeline. Photoshop is never started then. */
-fun isAutomatedRun(env: Map<String, String> = System.getenv()): Boolean =
-    env["CI"]?.isNotBlank() == true || env.keys.any { it.startsWith("MASON") }

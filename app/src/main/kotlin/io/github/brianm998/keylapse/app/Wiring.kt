@@ -10,6 +10,10 @@ import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
 import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
 import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomPlaces
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomSession
+import io.github.brianm998.keylapse.engine.adobe.lightroom.MacLightroom
 import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
 import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
@@ -31,7 +35,9 @@ import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.verify.EngineVerifier
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.verify.VerificationStore
+import io.github.brianm998.keylapse.verify.isAutomatedRun
 import kotlinx.coroutines.flow.Flow
 import java.nio.file.Path
 
@@ -76,6 +82,8 @@ class Wiring(
     val proxyReason: String = "Adobe DNG Converter was not found, so no proxies are built",
     /** Opens finished files from the export dialog. Tests pass a recording fake; the default opens nothing. */
     val opener: io.github.brianm998.keylapse.platform.FileOpener = io.github.brianm998.keylapse.platform.NoFileOpener,
+    /** Lightroom Classic, when it is installed and can make finals. */
+    val lightroom: LightroomHost? = null,
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -150,6 +158,14 @@ fun realWiring(): Wiring {
     fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
     val dng = install(AdobeProgram.DNG_CONVERTER)
     val photoshop = install(AdobeProgram.PHOTOSHOP)
+    // It appears on screen, so it is not even offered in a run nobody is watching.
+    val lightroom = install(AdobeProgram.LIGHTROOM)?.takeUnless { isAutomatedRun() }
+    val lightroomMessages = ProgramMessages()
+    val lightroomSession = lightroom?.let {
+        val dirs = platform.appDirs
+        val places = LightroomPlaces.mac(Path.of(System.getProperty("user.home")), dirs.cacheDir, dirs.dataDir)
+        LightroomSession(places, MacLightroom(it.app, places.work.resolve("logs")), notifyUser = { text -> if (text != LightroomSession.OPENING) lightroomMessages.tell(text) })
+    }
     val host = hostOf(platform.os)
     val dngExecutable = dng?.app?.resolve("Contents")?.resolve("MacOS")?.resolve("Adobe DNG Converter")
         ?.takeIf { java.nio.file.Files.isRegularFile(it) }
@@ -162,6 +178,7 @@ fun realWiring(): Wiring {
     return Wiring(
         proxyConverter = proxyConverter,
         proxyReason = proxyReason,
+        lightroom = lightroomSession?.let { SessionHost(it, lightroomMessages) },
         tools = results,
         metadata = { dir ->
             ExifToolReader(
@@ -177,15 +194,19 @@ fun realWiring(): Wiring {
                 photoshopInstalled = photoshop != null,
                 // Working means a stored check passed for this Photoshop version on this machine.
                 photoshopWorking = photoshop != null && store.lookup("adobe", photoshop.version)?.passed == true,
+                lightroomInstalled = lightroom != null,
             )
         },
         engineFor = { option, dir ->
             when (option.engine) {
                 EngineKind.RAWTHERAPEE -> RawTherapeeEngine(workDir = dir, executable = checkNotNull(rawTherapee))
                 EngineKind.ADOBE -> {
+                    // The engine's version comes from Photoshop when it is in use, also while Lightroom makes the finals.
+                    val usesPhotoshop = (option.versionFrom ?: option.finalsProgram) == FinalsProgram.PHOTOSHOP
                     val engine = AdobeEngine(
                         install = dng, workDir = dir, exiftool = listOfNotNull(exiftool?.toString()), platform = platform,
-                        photoshop = if (option.isEightBitFinal) null else photoshop?.let { PhotoshopFinals(it, notifyUser = {}) },
+                        photoshop = photoshop?.takeIf { usesPhotoshop }?.let { PhotoshopFinals(it, notifyUser = {}) },
+                        lightroom = if (option.finalsProgram == FinalsProgram.LIGHTROOM) LightroomFinals(checkNotNull(lightroom), checkNotNull(lightroomSession)) else null,
                     )
                     if (option.isEightBitFinal) EightBitFinalEngine(engine) else engine
                 }
