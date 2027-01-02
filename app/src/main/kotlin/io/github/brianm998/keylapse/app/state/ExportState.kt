@@ -387,6 +387,9 @@ class ExportController(
     @Volatile
     private var lastResults: List<EngineResult> = emptyList()
 
+    /** Guards every read-modify-write of the form together with the default-name bookkeeping (autoKey, autoFile). */
+    private val formLock = Any()
+
     /** The names the controller made itself, and what they were made from; a name equal to its own is not edited by the user. */
     private var autoFile: String? = null
     private var autoPhotos: String? = null
@@ -454,6 +457,12 @@ class ExportController(
 
     fun open() {
         val seq = app.sequence.value
+        synchronized(formLock) { openLocked(seq) }
+        _dialog.value = true
+        recompute()
+    }
+
+    private fun openLocked(seq: OpenSequence?) {
         var f = _form.value
         if (seq != null && f.folder.isBlank()) {
             val movies = home.resolve("Movies")
@@ -468,8 +477,6 @@ class ExportController(
         // The project remembers the format; a form carried over from another project must not leak into this one.
         if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project))
         _form.value = f
-        _dialog.value = true
-        recompute()
     }
 
     fun close() {
@@ -477,13 +484,13 @@ class ExportController(
     }
 
     fun update(change: (ExportForm) -> ExportForm) {
-        _form.value = change(_form.value)
+        synchronized(formLock) { _form.value = change(_form.value) }
         recompute()
     }
 
     /** Chooses the photo format and remembers it in the project. This is not an edit and not an undo step. */
     fun choosePhotoFormat(format: PhotoFormat) {
-        _form.value = _form.value.copy(photoFormat = format)
+        synchronized(formLock) { _form.value = _form.value.copy(photoFormat = format) }
         app.setExportPhotoFormat(format.name)
         recompute()
     }
@@ -570,12 +577,16 @@ class ExportController(
     }
 
     fun recompute() {
-        val project = app.sequence.value?.project
-        if (project != null && _form.value.let { it.folder.isNotBlank() }) {
-            val named = withDefaultNames(_form.value, project, fillBlank = false)
-            if (named != _form.value) _form.value = named
+        // Read the project under the lock, so the names are made from the newest project and engine.
+        val (project, form) = synchronized(formLock) {
+            val project = app.sequence.value?.project
+            if (project != null && _form.value.folder.isNotBlank()) {
+                val named = withDefaultNames(_form.value, project, fillBlank = false)
+                if (named != _form.value) _form.value = named
+            }
+            project to _form.value
         }
-        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summaryOf(project, _form.value)
+        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summaryOf(project, form)
     }
 
     /** The set-up engines the form would export with, in order; just the active one unless two or more are set up. */
@@ -938,7 +949,7 @@ class ExportController(
             val going = _offers.value.firstOrNull { it.engine == (engine ?: "") && it.form == form }
             if (going != null) setOffers(_offers.value - going) else if (restart) setOffers(_offers.value.filter { it.engine != (engine ?: currentEngine()) })
         }
-        _form.value = form
+        synchronized(formLock) { _form.value = form }
         _dialog.value = true
         _run.value = ExportRun.Checking("Getting ready")
         val started = scope.launch(ioContext) {
