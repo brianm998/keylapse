@@ -15,6 +15,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Added
 
+- **Update and preview:** when the deflicker is out of date or not applied, the playback bar says so and offers one click that runs deflicker, renders the pictures with the new correction and plays from frame 1 (also View > Update and Preview and the Deflicker panel). Cancel ends it; a cancelled, failed or edit-stopped run plays nothing. Preview Sequence is unchanged. Tested with the fake engine and offscreen **[TESTED]**; not on a real screen or with real engines **[UNTESTED]**.
 - A sequence that already has keyframes (on the active engine) opens in the keypoint view, Grid with the Keyframes filter, instead of Frame or the last saved view; the current frame is frame 1 or else the first keyframe. Without keyframes nothing changes. **[DESIGN]**; covered by unit tests, real-screen use [UNTESTED].
 - Corpus renders now apply the deflicker correction recorded in a case's settings (each frame's exposure is its keyframe value plus its offset, by the frame numbers of the whole sequence) instead of rendering the plain baseline. No measuring run is started.
 - The curves show a **Deflicker amount** line: how much exposure deflicker adds to or takes from each frame, in EV with two decimals, on its own scale with a 0 EV line, whenever the project has a saved correction. Click its legend entry to hide it. Tested offscreen with the fake engine; not tried on a real screen or with real engines [UNTESTED].

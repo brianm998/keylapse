@@ -65,7 +65,7 @@ class AppState(
     private val _sequence = lock.flow<OpenSequence?>(null)
 
     /** Preview Sequence: waits for every picture, then plays from frame 1. */
-    val sequencePreview = SequencePreview({ _sequence.value?.project })
+    val sequencePreview = SequencePreview({ _sequence.value?.project }, runs = deflicker, scope = scope)
     private val _currentFrame = lock.flow(1)
     private val _selection = lock.flow(Selection())
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)

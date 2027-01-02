@@ -656,4 +656,8 @@ It replaces the CI `macos-package` job's asset for that build only. It never cre
 
 Drag renders (decisions 4531, 4607) come from the 4x proxy through their own `ProxyInputProvider` that skips the accuracy check; resting previews still need the check.
 
+### Update and preview
+
+`SequencePreview.updateAndPreview(open)` (state `UpdatingDeflicker`) starts `DeflickerController.start` with the caller's opener (`Session::deflickerEngine`; `AppState` has no session) or joins the run going on (`DeflickerRuns.current`). It goes on to the waiting state only when `DeflickerRuns.applied(job)` says that run applied a result; the outcome is read from the run, not from the job ending. Otherwise it ends idle with the controller's message. Cancel cancels the run; ordinary Play, an engine switch and closing end the update (Play leaves the run going). The controller's lock is never taken while the holder's monitor is held. `deflickerNotice(project)` gives the bar's notice. [TESTED with the fake engine, offscreen; UNTESTED on a real screen and with real engines.]
+
 **Export never-run notice.** [DESIGN] `deflickerWarnings` also returns a `DeflickerWarning` (text `NEVER_RUN_TEXT`, `canRun` only for the active engine) for a ticked engine whose record has no analysis and no offsets, instead of the "not applied" line; Clear gives the same record, so the text claims only the present state. Not for a one-frame range, and while a run is going the running notice wins. One message per engine; out-of-date text is unchanged. [TESTED, fake engine, offscreen] [UNTESTED] real screen, real engines.

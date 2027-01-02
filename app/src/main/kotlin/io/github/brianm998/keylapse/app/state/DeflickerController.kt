@@ -64,12 +64,13 @@ internal fun Project.deflickerInputs() = DeflickerInputs(sourceFolder, frames, e
 private fun DeflickerAnalysis.options() = DeflickerOptions(smoothing, area, reference = reference)
 
 /** Draft controls are independent of history. Only complete measurements and Clear edit the project. */
-internal class DeflickerController(private val app: AppState, private val scope: CoroutineScope, private val lock: PublishingLock) {
+internal class DeflickerController(private val app: AppState, private val scope: CoroutineScope, private val lock: PublishingLock) : DeflickerRuns {
     private val state = lock.flow(DeflickerControls())
     val controls: StateFlow<DeflickerControls> = state
     private var job: Job? = null
     private var stopReason: String? = null
     private var applying = false
+    private var appliedJob: Job? = null
 
     fun reset(analysis: DeflickerAnalysis?) = lock.locked {
         job?.cancel()
@@ -88,7 +89,15 @@ internal class DeflickerController(private val app: AppState, private val scope:
         if (job == null) state.value = state.value.block()
     }
 
-    fun cancel() = lock.locked { job?.cancel() }
+    override fun cancel() { lock.locked { job?.cancel() } }
+
+    /** The run going on now, if any. */
+    override fun current(): Job? = lock.locked { job }
+
+    /** True when [run] applied a result to the project (CONVERGED or BEST_EFFORT), whatever happened after. */
+    override fun applied(run: Job): Boolean = lock.locked { appliedJob === run }
+
+    override fun message(): String? = lock.locked { state.value.message }
 
     /** Stops the run at once, with [STOPPED_BY_EDIT] as the message, when the open project no longer matches what it started with. */
     private fun stopIfChanged(running: Job, started: DeflickerInputs) = lock.locked {
@@ -98,7 +107,7 @@ internal class DeflickerController(private val app: AppState, private val scope:
         }
     }
 
-    fun start(open: (Project) -> Pair<RawEngine, PreviewCache>): Job? = lock.locked {
+    override fun start(open: (Project) -> Pair<RawEngine, PreviewCache>): Job? = lock.locked {
         val sequence = app.sequence.value ?: return null
         if (job != null) return null
         val project = sequence.project
@@ -138,6 +147,7 @@ internal class DeflickerController(private val app: AppState, private val scope:
                             is DeflickerEvent.Finished -> {
                                 applying = true
                                 app.execute(EditCommand.ApplyDeflicker(event.result.layer, event.result.analysis))
+                                appliedJob = coroutineContext[Job]
                             }
                         }
                     }

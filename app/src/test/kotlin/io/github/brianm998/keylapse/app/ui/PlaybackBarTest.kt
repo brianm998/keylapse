@@ -120,6 +120,40 @@ class PlaybackBarTest {
         }
     }
 
+    @Test
+    fun theStaleNoticeAndUpdatingKeepTheSelectorVisibleAtTheMinimumWidth() = runTestAndWait {
+        val app = AppState(backgroundScope)
+        val base = twoEngines()
+        val analysis = io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis(
+            emptyMap(), io.github.brianm998.keylapse.core.deflicker.Smoothing.Auto, null,
+            io.github.brianm998.keylapse.core.deflicker.DeflickerState.STALE)
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), base.withDeflicker(DeflickerLayer(mapOf(1 to 0.1)), analysis))
+        val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(viewer, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            assertEquals("Deflicker is out of date", io.github.brianm998.keylapse.app.state.deflickerNotice(app.sequence.value!!.project))
+            val stale = filled(scene, 640)
+            assertTrue(stale.isNotEmpty() && stale.last().last <= 640 - 14, "the selector fits: $stale")
+            // Offscreen picture of the bar with the notice.
+            val image = scene.render()
+            try { assertTrue(image.width == 640 && image.height == 34) } finally { image.close() }
+        } finally {
+            scene.close()
+            sceneWork.awaitNone()
+        }
+    }
+
     private fun twoEngines(count: Int = 30, second: Boolean = true): Project {
         val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
         val record = EngineRecord(version = "1", keyframes = KeyframeLayer(listOf(Keyframes(key, listOf(Keyframe(1, SettingValue.Numeric(1.0)))))))

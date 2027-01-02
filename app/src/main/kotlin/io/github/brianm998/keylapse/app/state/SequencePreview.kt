@@ -1,6 +1,12 @@
 package io.github.brianm998.keylapse.app.state
 
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.project.Project
+import io.github.brianm998.keylapse.render.preview.PreviewCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +30,30 @@ data class PreviewReadiness(
     val finished: Boolean get() = project.frames.isNotEmpty() && waiting == 0 && ready + failed.size >= project.frames.size
 }
 
+/** What [SequencePreview] needs from the deflicker run: the controller in the app, a fake in tests. */
+internal interface DeflickerRuns {
+    /** Starts a run; null when one is going on or there is no sequence. */
+    fun start(open: (Project) -> Pair<RawEngine, PreviewCache>): Job?
+    /** The run going on now, if any. */
+    fun current(): Job?
+    /** True when [job] applied a result to the project. */
+    fun applied(job: Job): Boolean
+    /** Why the last run ended without a result. */
+    fun message(): String?
+    fun cancel()
+}
+
+/** The notice beside Preview Sequence, or null when the correction is current (or an old project has offsets but no analysis). */
+fun deflickerNotice(project: Project): String? = when {
+    project.analysis?.state == DeflickerState.STALE -> "Deflicker is out of date"
+    project.analysis == null && project.deflicker.offsets.isEmpty() -> "Deflicker not applied"
+    else -> null
+}
+
 sealed interface SequencePreviewState {
+    /** Deflicker runs first (its stage is shown from the controller's progress); then the pictures are awaited. */
+    data object UpdatingDeflicker : SequencePreviewState
+
     /** Nothing runs. [message] says why the last one ended, such as an engine that cannot render. */
     data class Idle(val message: String? = null) : SequencePreviewState
 
@@ -47,9 +76,11 @@ sealed interface SequencePreviewState {
  * the sequence, [cancel] and an engine that cannot render end the wait. The start is sent through [starts], which the
  * frame view turns into a call of the player, so that the player's own state changes on the interface thread.
  */
-class SequencePreview(
+class SequencePreview internal constructor(
     private val project: () -> Project?,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val runs: DeflickerRuns? = null,
+    private val scope: CoroutineScope? = null,
 ) {
     private val _state = MutableStateFlow<SequencePreviewState>(SequencePreviewState.Idle())
     val state: StateFlow<SequencePreviewState> get() = _state
@@ -81,6 +112,64 @@ class SequencePreview(
         evaluate()
     }
 
+    /** Counts each update, so that the end of an update that was cancelled or replaced is ignored. */
+    private var updateToken = 0
+
+    /**
+     * Update and preview: runs deflicker (or joins the run going on), and when that run applied a result goes on as
+     * [request] does. A cancelled, failed or stopped run ends idle with the controller's message and plays nothing.
+     * [open] is the caller's engine opener.
+     */
+    internal fun updateAndPreview(open: (Project) -> Pair<RawEngine, PreviewCache>) {
+        val runs = runs ?: return
+        val scope = scope ?: return
+        val token: Int
+        synchronized(this) {
+            val current = project() ?: return
+            if (current.frames.isEmpty()) return
+            val now = _state.value
+            if (now is SequencePreviewState.UpdatingDeflicker || now is SequencePreviewState.Waiting ||
+                (now is SequencePreviewState.Playing && started)) return
+            engine = current.engine.id
+            token = ++updateToken
+            _state.value = SequencePreviewState.UpdatingDeflicker
+        }
+        // Outside the monitor: the controller's lock is never taken while this one is held.
+        val own = runs.start(open)
+        val job = own ?: runs.current()
+        if (job == null) {
+            val why = runs.message()
+            synchronized(this) {
+                if (updateToken == token && _state.value is SequencePreviewState.UpdatingDeflicker) {
+                    _state.value = SequencePreviewState.Idle(why)
+                }
+            }
+            return
+        }
+        val stale = synchronized(this) { updateToken != token }
+        if (stale) {
+            if (own != null) runs.cancel()
+            return
+        }
+        scope.launch {
+            job.join()
+            // The controller's lock is taken here, outside the monitor; the monitor only compares and sets.
+            val applied = runs.applied(job)
+            val why = runs.message()
+            synchronized(this@SequencePreview) {
+                if (updateToken != token || _state.value !is SequencePreviewState.UpdatingDeflicker) return@synchronized
+                val current = project()
+                if (applied && current != null && current.engine.id == engine) {
+                    estimate = PreviewEstimate()
+                    _state.value = SequencePreviewState.Waiting(0, current.frames.size, null, emptyList())
+                    evaluate()
+                } else {
+                    _state.value = SequencePreviewState.Idle(why ?: "Deflicker did not finish.")
+                }
+            }
+        }
+    }
+
     /** Starts at once with the pictures there are; the frames without one count as dropped. */
     @Synchronized
     fun playNow() {
@@ -88,16 +177,22 @@ class SequencePreview(
         begin(s.failed)
     }
 
-    /** Ends the wait. Playing goes on; only the pause ends it. */
-    @Synchronized
+    /** Ends the update and the wait; cancelling the update cancels the deflicker run. Playing goes on; only the pause ends it. */
     fun cancel() {
-        if (_state.value is SequencePreviewState.Waiting) _state.value = SequencePreviewState.Idle()
+        val updating = synchronized(this) {
+            val was = _state.value
+            if (was is SequencePreviewState.UpdatingDeflicker) updateToken++
+            if (was is SequencePreviewState.Waiting || was is SequencePreviewState.UpdatingDeflicker) _state.value = SequencePreviewState.Idle()
+            was is SequencePreviewState.UpdatingDeflicker
+        }
+        if (updating) runs?.cancel()
     }
 
     /** The sequence was closed or another opened: everything ends, playing included (the player is stopped there). */
     @Synchronized
     fun reset() {
         latest = null
+        updateToken++
         _state.value = SequencePreviewState.Idle()
     }
 
@@ -111,6 +206,11 @@ class SequencePreview(
     @Synchronized
     fun playbackChanged(playback: PlaybackState) {
         when (val s = _state.value) {
+            // Ordinary Play while updating ends only the wish to play afterwards; the deflicker run goes on.
+            is SequencePreviewState.UpdatingDeflicker -> if (playback == PlaybackState.PLAYING) {
+                updateToken++
+                _state.value = SequencePreviewState.Idle()
+            }
             // Ordinary Play while waiting: it plays what is ready, so the wait is over.
             is SequencePreviewState.Waiting -> if (playback == PlaybackState.PLAYING) _state.value = SequencePreviewState.Idle()
             is SequencePreviewState.Playing -> when {
@@ -131,11 +231,18 @@ class SequencePreview(
         val current = project()
         val s = _state.value
         if (current == null) {
-            if (s is SequencePreviewState.Waiting) _state.value = SequencePreviewState.Idle()
+            if (s is SequencePreviewState.Waiting || s is SequencePreviewState.UpdatingDeflicker) {
+                updateToken++
+                _state.value = SequencePreviewState.Idle()
+            }
             return
         }
         val r = latest?.takeIf { it.project == current }
         when (s) {
+            is SequencePreviewState.UpdatingDeflicker -> if (current.engine.id != engine) {
+                updateToken++
+                _state.value = SequencePreviewState.Idle()
+            }
             is SequencePreviewState.Waiting -> {
                 if (current.engine.id != engine) {
                     _state.value = SequencePreviewState.Idle()
