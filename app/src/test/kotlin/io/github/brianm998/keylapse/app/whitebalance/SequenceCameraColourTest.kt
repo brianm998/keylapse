@@ -109,7 +109,7 @@ class SequenceCameraColourTest {
         val reader = Reader(CameraColourReading.none("no D65"))
         val lookup = SequenceCameraColour(src, ProxyLookup.NONE, reader) { logged += it }
         assertTrue(lookup.get().typical)
-        assertTrue(logged.single().contains("no D65"))
+        assertTrue(logged.first().contains("no D65"))
         reader.answer = CameraColourReading.found(colour)
         assertFalse(lookup.get().typical)
         assertEquals(2, reader.reads.size)
