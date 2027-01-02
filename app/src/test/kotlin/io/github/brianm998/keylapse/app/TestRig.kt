@@ -138,6 +138,10 @@ class TestRig(
     var mountedVolumes: () -> List<Path> = { emptyList() },
     /** The photo formats the engine of an option can make; null means every format. */
     var onFinals: (PhotoFormat) -> Unit = {},
+    /** The white balance scale of the engine with this id; null (the default) means the engine has none. */
+    var scaleFor: (String) -> io.github.brianm998.keylapse.engine.WhiteBalanceScale? = { null },
+    /** The camera colour lookup Re-create runs; may change the project or throw. */
+    var cameraColour: suspend () -> io.github.brianm998.keylapse.core.whitebalance.CameraColour? = { null },
     /** Another program that makes the finals, when it is not the engine itself. */
     var finalsMaker: io.github.brianm998.keylapse.engine.FinalsMaker? = null,
     var formats: (io.github.brianm998.keylapse.verify.EngineOption) -> Set<PhotoFormat>? = { null },
@@ -164,6 +168,8 @@ class TestRig(
             val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
             object : RawEngine by inner {
                 override suspend fun separateFinalsMaker() = finalsMaker
+
+                override fun whiteBalanceScale() = scaleFor(option.engine.id)
 
                 override fun supportedFormats(): Set<PhotoFormat> = formats(option) ?: PhotoFormat.entries.toSet()
 
@@ -206,7 +212,7 @@ class TestRig(
     val app = AppState(scope, saveFile = { file, p -> io.github.brianm998.keylapse.project.ProjectFile.save(file, p) })
     /** One refresh at a time: side by side, a newer one can replace the one a test waited for, and publish only later. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1))
+    val engines = EngineController(scope, wiring, app, Dispatchers.IO.limitedParallelism(1), cameraColour = { cameraColour() })
     val session = Session(scope, wiring, app, engines, batchSize = batchSize,
         ioContext = if (synchronousStatus) Dispatchers.Unconfined else Dispatchers.IO,
         statusDelayMillis = if (synchronousStatus) 0L else 3_000L)

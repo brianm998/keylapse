@@ -524,6 +524,10 @@ ffmpeg -f concat -safe 0 -i list.txt -c copy joined.mov
 
 When the camera's colour data cannot be read (no proxy, no ExifTool, or an unreadable DNG), the conversion uses `CameraColour.TYPICAL`: one D65 matrix from the Sony ILCE-9 entry of RawTherapee's `camconst.json` (GPL v3, as Keylapse is). `SequenceCameraColour.get()` returns the camera's own colour or `TYPICAL` and marks which, so the interface and the log can tell. It is approximate. **[TESTED]** calculated, not rendered: against each camera's own matrices it costs a median of 0.10 stop and at most 0.16 on the ILCE-9, and 0.00 and 0.08 on the ILCE-7SM2. Other brands are **[UNTESTED]**. No illuminant A matrix is included.
 
+### Re-create converts temperature and tint
+
+`EditCommand.RecreateKeyframes` takes an optional `WhiteBalanceConversion` (old engine's `WhiteBalanceScale`, new engine's, and the `CameraColour`). At each keyframe frame it takes the old engine's temperature and tint as used there (curve, else base value, else default), converts the pair through the camera neutral, limits it to the new range and rounds it to the file format (whole kelvin; whole tint where the engine's step is 1 or more, else three decimals). `apply` stays pure: `EngineController.confirmSwitch` looks up the scales and the camera colour on `ioContext` (a failed lookup uses `CameraColour.TYPICAL`), then checks that the sequence and its engine are unchanged before executing. Without a scale on either engine, temperature is copied and tint takes the new default. Only Re-create converts; existing keyframes and frames added later by `syncKeyframeFrames` are left as they are. **[TESTED]** previews of 16 keyframes on two Sony cameras, Adobe to RawTherapee: mean Lab a/b distance median 2.5, max 4.5 (copying the numbers: 13.6 and 34.3). Photoshop and Lightroom finals and other camera brands are **[UNTESTED]**.
+
 ## Where each system is tested
 
 | System | Before a task lands | After the push to `develop` |

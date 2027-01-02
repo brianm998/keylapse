@@ -76,6 +76,8 @@ class Wiring(
     val proxyReason: String = "Adobe DNG Converter was not found, so no proxies are built",
     /** Opens finished files from the export dialog. Tests pass a recording fake; the default opens nothing. */
     val opener: io.github.brianm998.keylapse.platform.FileOpener = io.github.brianm998.keylapse.platform.NoFileOpener,
+    /** Makes the reader of a camera's colour matrices (logs go into the given folder); null without ExifTool. Used by Re-create. */
+    val cameraColourSource: (workDir: Path) -> io.github.brianm998.keylapse.metadata.CameraColourSource? = { null },
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -169,6 +171,7 @@ fun realWiring(): Wiring {
                 (exiftool ?: throw MissingToolException("ExifTool was not found. Get it: ${ToolHelp.whereToGet(Tool.EXIFTOOL, platform.os)}")).toString(),
             )
         },
+        cameraColourSource = { dir -> exiftool?.let { io.github.brianm998.keylapse.metadata.CameraColourReader(dir, it.toString()) } },
         facts = { store ->
             EngineFacts(
                 host = host,

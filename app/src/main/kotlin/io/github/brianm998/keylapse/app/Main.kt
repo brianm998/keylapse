@@ -62,7 +62,9 @@ fun ApplicationScope.KeylapseWindow() {
     val scope = rememberCoroutineScope()
     val app = remember { AppState(scope).apply { saved?.let { setViewMode(it.view) } } }
     val wiring = remember { realWiring() }
-    val engines = remember { EngineController(scope, wiring, app) }
+    val engines = remember { EngineController(scope, wiring, app, cameraColour = {
+        app.sequence.value?.project?.let { io.github.brianm998.keylapse.app.whitebalance.openSequenceCameraColour(wiring, it) }
+    }) }
     val guide = remember { GuidePreference(Platform.current().appDirs.dataDir) }
     var showAbout by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }

@@ -13,6 +13,10 @@ import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.valueAt
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.SharedControl
+import io.github.brianm998.keylapse.engine.WhiteBalanceScale
+import io.github.brianm998.keylapse.core.whitebalance.CameraColour
+import io.github.brianm998.keylapse.core.whitebalance.WhiteBalanceSetting
+import kotlin.math.roundToLong
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 
@@ -178,30 +182,63 @@ sealed interface EditCommand {
     /**
      * Switches to [engine] and gives it keyframes on every frame that has one on any slider of the active engine,
      * as one undo step. [from] and [to] are the controls both engines publish; the shared ones are found through
-     * [ControlSpec.shared]. Exposure and temperature take the old engine's value at the frame (its curve, or its base
-     * value; no deflicker offsets), limited to the new range. Tint takes the new engine's default, because the scales
-     * differ. Engine-specific sliders get nothing. The old engine's keyframes are not touched.
+     * [ControlSpec.shared]. Exposure takes the old engine's value at the frame (its curve, or its base value; no
+     * deflicker offsets), limited to the new range.
+     *
+     * Temperature and tint are converted as a pair when a [conversion] is given: at each frame the old engine's
+     * temperature and tint as they are used there (curve, else base value, else default) become the new engine's
+     * pair that gives the raw neutral, so the colour looks similar. The result is a starting point and is limited to
+     * the new range and rounded to what the engine's file holds (whole kelvin; whole tint where its step is 1 or more).
+     * Without a conversion (an engine with no scale) temperature is copied and tint takes the new engine's default.
+     * Engine-specific sliders get nothing. The old engine's keyframes are not touched, and every new frame is not reviewed.
      */
-    data class RecreateKeyframes(val engine: EngineRef, val from: List<ControlSpec>, val to: List<ControlSpec>) : EditCommand {
+    data class RecreateKeyframes(
+        val engine: EngineRef,
+        val from: List<ControlSpec>,
+        val to: List<ControlSpec>,
+        val conversion: WhiteBalanceConversion? = null,
+    ) : EditCommand {
         override val name get() = "Re-create keyframes for ${engine.id}"
 
         override fun apply(project: Project): Project {
             require(project.engine.id != engine.id) { "the ${engine.id} engine is already the active one" }
             val frames = keyframeFrames(project.keyframes)
             require(frames.isNotEmpty()) { "the active engine has no keyframes to re-create" }
+
+            fun sourceKey(spec: ControlSpec) = ControlKey(spec.cliName, spec.interpolation, SettingValue.Numeric(spec.default))
+            fun oldValue(source: ControlSpec, frame: Int): Double {
+                val key = sourceKey(source)
+                val curve = project.keyframes.byControl[key.id]?.takeIf { it.frames.isNotEmpty() }
+                val value = if (curve != null) curve.valueAt(frame) else project.base.valueOf(key)
+                return (value as? SettingValue.Numeric)?.value ?: source.default
+            }
+
+            val oldTemperature = from.firstOrNull { it.shared == SharedControl.TEMPERATURE }
+            val oldTint = from.firstOrNull { it.shared == SharedControl.TINT }
+            val newTemperature = to.firstOrNull { it.shared == SharedControl.TEMPERATURE }
+            val newTint = to.firstOrNull { it.shared == SharedControl.TINT }
+            val convert = conversion != null && oldTemperature != null && oldTint != null && newTemperature != null && newTint != null
+            // The converted pair of each frame, computed once for both sliders.
+            val pairs: Map<Int, WhiteBalanceSetting> = if (!convert) emptyMap() else frames.associateWith { frame ->
+                val setting = conversion!!.convert(oldValue(oldTemperature!!, frame), oldValue(oldTint!!, frame))
+                WhiteBalanceSetting(
+                    setting.temperature.roundToLong().toDouble().coerceIn(newTemperature!!.min, newTemperature.max),
+                    roundTint(setting.tint, newTint!!).coerceIn(newTint.min, newTint.max),
+                )
+            }
+
             val made = SharedControl.entries.mapNotNull { shared ->
                 val target = to.firstOrNull { it.shared == shared } ?: return@mapNotNull null
                 val key = ControlKey(target.cliName, target.interpolation, SettingValue.Numeric(target.default))
                 val source = from.firstOrNull { it.shared == shared }
-                val sourceKey = source?.let { ControlKey(it.cliName, it.interpolation, SettingValue.Numeric(it.default)) }
-                val curve = sourceKey?.let { project.keyframes.byControl[it.id] }?.takeIf { it.frames.isNotEmpty() }
                 Keyframes(
                     key,
                     frames.map { frame ->
                         val value = when {
-                            shared == SharedControl.TINT || sourceKey == null -> target.default
-                            curve != null -> (curve.valueAt(frame) as? SettingValue.Numeric)?.value ?: target.default
-                            else -> (project.base.valueOf(sourceKey) as? SettingValue.Numeric)?.value ?: target.default
+                            convert && shared == SharedControl.TEMPERATURE -> pairs.getValue(frame).temperature
+                            convert && shared == SharedControl.TINT -> pairs.getValue(frame).tint
+                            shared == SharedControl.TINT || source == null -> target.default
+                            else -> oldValue(source, frame)
                         }
                         Keyframe(frame, SettingValue.Numeric(value.coerceIn(target.min, target.max)))
                     },
@@ -211,6 +248,9 @@ sealed interface EditCommand {
             val layer = KeyframeLayer(made)
             return project.withEngine(engine).withKeyframes(layer).withUnreviewed(keyframeFrames(layer).toSet())
         }
+
+        private fun roundTint(tint: Double, spec: ControlSpec): Double =
+            if (spec.step >= 1.0) tint.roundToLong().toDouble() else Math.round(tint * 1000.0) / 1000.0
     }
 
     /** The old engine's keyframes stay stored; the new engine starts with its own (possibly empty) set. */
@@ -326,4 +366,13 @@ fun trackReviews(before: Project, after: Project, command: EditCommand): Project
     }
     val next = (moved - edited).filter { it in new }.toSet()
     return if (next == marks) after else after.withUnreviewed(next)
+}
+
+/**
+ * How to express one engine's temperature and tint in another's: through the camera's neutral. Pure; the scales and
+ * the camera colour are looked up before the edit is made.
+ */
+data class WhiteBalanceConversion(val from: WhiteBalanceScale, val to: WhiteBalanceScale, val camera: CameraColour) {
+    fun convert(temperature: Double, tint: Double): WhiteBalanceSetting =
+        to.fromNeutral(from.toNeutral(temperature, tint, camera), camera)
 }
