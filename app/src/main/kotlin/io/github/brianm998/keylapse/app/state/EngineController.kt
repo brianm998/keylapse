@@ -333,14 +333,17 @@ class EngineController(
             val oldControls = oldEngine?.controls(oldRef!!.version).orEmpty()
             val scales = oldEngine?.whiteBalanceScale()?.let { a -> newEngine.whiteBalanceScale()?.let { b -> a to b } }
             // A failed lookup never blocks the switch: the typical camera is used.
-            val camera = if (scales == null) null else try { cameraColour() } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: CameraColour.TYPICAL
+            val camera = if (scales == null) null else (try { cameraColour() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                System.err.println("camera colour lookup failed: converting with a typical camera")
+                null
+            } ?: CameraColour.TYPICAL)
             Triple(newControls, oldControls, scales?.let { (a, b) -> WhiteBalanceConversion(a, b, camera!!) })
         }
         val (newControls, oldControls, conversion) = lookup
         if (oldControls.isEmpty()) return refuse("The ${project.engine.id} engine is not ready, so its keyframes cannot be read.")
         // Something else may have changed the project while the lookup ran: edit nothing then.
         val now = app.sequence.value
-        if (now == null || now.file != opened.file || now.project.engine != waiting.from) return SwitchOutcome.Unchanged
+        if (opened == null || now == null || now.file != opened.file || now.project.engine != waiting.from) return SwitchOutcome.Unchanged
         return when (val result = app.execute(EditCommand.RecreateKeyframes(ref, oldControls, newControls, conversion))) {
             is EditResult.Rejected -> refuse(result.reason)
             else -> {

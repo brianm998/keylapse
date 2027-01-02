@@ -172,4 +172,52 @@ class SwitchEngineDialogTest {
         assertNotNull(r.engines.status.value.switchProblem)
         assertFalse(r.app.history.value!!.labels.any { it.startsWith("Re-create") })
     }
+
+    private fun TestRig.withScales() {
+        // The fake engine's tint runs around 0, like Adobe's.
+        scaleFor = { io.github.brianm998.keylapse.engine.adobe.AdobeWhiteBalance() }
+    }
+
+    @Test fun theCameraColourLookupRunsAndTheSwitchStillWorks() = runBlocking {
+        val r = rig()
+        var asked = 0
+        r.withScales()
+        r.cameraColour = { asked++; null }
+        r.open()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.engines.choose(EngineKind.ADOBE)
+        assertEquals(SwitchOutcome.Switched, r.engines.confirmSwitch())
+        assertEquals(1, asked)
+        assertEquals("adobe", r.id())
+    }
+
+    @Test fun aFailedCameraColourLookupNeverBlocksTheSwitch() = runBlocking {
+        val r = rig()
+        r.withScales()
+        r.cameraColour = { throw java.io.IOException("boom") }
+        r.open()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.engines.choose(EngineKind.ADOBE)
+        assertEquals(SwitchOutcome.Switched, r.engines.confirmSwitch())
+        assertEquals("adobe", r.id())
+    }
+
+    @Test fun aProjectThatChangesDuringTheLookupIsNotEdited() = runBlocking {
+        val r = rig()
+        r.withScales()
+        r.open()
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.engines.choose(EngineKind.ADOBE)
+        var other = false
+        r.cameraColour = {
+            // Something else re-creates for Adobe while the camera is being read.
+            other = r.app.execute(EditCommand.RecreateKeyframes(EngineRef("adobe", "1.0"), emptyList(), emptyList())) is io.github.brianm998.keylapse.app.state.EditResult.Applied
+            null
+        }
+        val labels = r.app.history.value!!.labels.size
+        assertEquals(SwitchOutcome.Unchanged, r.engines.confirmSwitch())
+        assertTrue(other)
+        // Only the other edit is in the history: the stale Re-create was not run.
+        assertEquals(labels + 1, r.app.history.value!!.labels.size)
+    }
 }

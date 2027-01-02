@@ -74,6 +74,22 @@ fun interface ProxyLookup {
     companion object {
         val NONE = ProxyLookup { null }
 
+        /**
+         * Looks in a proxy folder that another part of the app owns, without opening a second store on it (which would
+         * delete that part's unfinished files). Nothing is held: a proxy removed during the read makes that read fail,
+         * which gives the typical camera.
+         */
+        fun ofFolder(dir: Path, converterVersion: String): ProxyLookup = ProxyLookup { source ->
+            listOf(4, 8).firstNotNullOfOrNull { factor ->
+                dir.resolve("${ProxyKey.of(source, converterVersion, factor).hash}.dng").takeIf { java.nio.file.Files.isRegularFile(it) }
+            }?.let { found ->
+                object : ProxyFile {
+                    override val path: Path get() = found
+                    override fun close() {}
+                }
+            }
+        }
+
         fun of(store: ProxyStore, converterVersion: String): ProxyLookup = ProxyLookup { source ->
             listOf(4, 8).firstNotNullOfOrNull { factor ->
                 store.acquire(ProxyKey.of(source, converterVersion, factor))
@@ -84,5 +100,20 @@ fun interface ProxyLookup {
                 }
             }
         }
+    }
+}
+
+/**
+ * The camera colour of an open sequence for Re-create, or null when it cannot be had (no ExifTool, no frame to read).
+ * A null or a thrown error means the typical camera to the caller. One read per call; nothing is written outside the
+ * working folder's logs.
+ */
+suspend fun openSequenceCameraColour(wiring: io.github.brianm998.keylapse.app.Wiring, project: io.github.brianm998.keylapse.project.Project): CameraColour? {
+    return withContext(Dispatchers.IO) {
+        val source = Path.of(project.sourceFolder)
+        val work = io.github.brianm998.keylapse.project.WorkingFolder.create(wiring.workBase, io.github.brianm998.keylapse.app.state.Session.workName(source), source)
+        val reader = wiring.cameraColourSource(work.logs) ?: return@withContext null
+        val lookup = wiring.proxyConverter?.let { ProxyLookup.ofFolder(work.proxies, it.version) } ?: ProxyLookup.NONE
+        SequenceCameraColour(project.frames.map { source.resolve(it.name) }, lookup, reader).get().colour
     }
 }
