@@ -17,7 +17,8 @@ class RawTherapeeWhiteBalanceTest {
 
     @Test fun `rawtherapee forward matches the measured values`() {
         for ((t, g, r, b) in listOf(listOf(5500.0, 1.0, 0.3949, 0.6687), listOf(3000.0, 1.0, 0.6002, 0.3991), listOf(2960.0, 2.52, 1.0013, 0.5411), listOf(20000.0, 0.8, 0.2811, 0.9272))) {
-            val n = rt.toNeutral(t, g, camera)
+            // The measured values are RawTherapee's own; the conversion divides Green by its correction first.
+            val n = rt.toNeutral(t, g * RawTherapeeWhiteBalance.GREEN_CORRECTION, camera)
             assertEquals(r, n.r, 0.002, "R at $t/$g")
             assertEquals(b, n.b, 0.002, "B at $t/$g")
         }
