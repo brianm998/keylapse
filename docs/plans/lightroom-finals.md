@@ -130,7 +130,7 @@ Lightroom is used only with `--finals lightroom`; the table of defaults has not 
 - `keylapse doctor` lists Lightroom as optional, and corpus runs never see it.
 - `scripts/real-checks.sh --lightroom` (`LightroomRealChecks.kt`) is the owner's run for Gate A.
 
-The run for Gate A was rehearsed on a Mac with real raws and a stand-in for Lightroom that made its files with DNG Converter: nine starts, one opening of the user's catalog, every check passed except portrait orientation. That one showed that the DNG Converter route ignores the orientation of a raw, so its previews and 8-bit finals lie on their side **[TESTED: DNG Converter 19.1, macOS 27.2, one raw with its orientation tag changed]**. If Lightroom turns the photo, as expected, previews and finals of portrait photos differ until that is fixed.
+The run for Gate A was rehearsed on a Mac with real raws and a stand-in for Lightroom that made its files with DNG Converter: nine starts, one opening of the user's catalog, every check passed except portrait orientation. That one showed that the DNG Converter route ignored the orientation of a raw. It now turns its pictures upright, so Lightroom must do the same for previews and finals to match; Gate A checks it.
 
 ### Gate A: the owner runs it once
 
