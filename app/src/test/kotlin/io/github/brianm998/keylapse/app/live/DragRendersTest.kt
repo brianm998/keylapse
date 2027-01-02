@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.project.*
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,8 +20,7 @@ import kotlin.test.*
 class DragRendersTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    /** Waits for the work to end: JUnit deletes the temporary folder next, and a render could still be writing there. */
-    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     private fun n(v: Double) = SettingValue.Numeric(v)
 
@@ -34,7 +35,7 @@ class DragRendersTest {
     /** Records every call; calls from a proxy wait at a gate per exposure value until opened. */
     private class Gated(private val out: Path) : RawEngine by FakeEngine(out) {
         class Call(val index: Int, val exposure: Double, val fromProxy: Boolean)
-        val calls: MutableList<Call> = Collections.synchronizedList(ArrayList())
+        val calls: MutableList<Call> = CopyOnWriteArrayList()
         val running = AtomicInteger()
         val maxRunning = AtomicInteger()
         val gates = ConcurrentHashMap<Double, CompletableDeferred<Unit>>()
