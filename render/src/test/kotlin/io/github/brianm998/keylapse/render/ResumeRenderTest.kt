@@ -98,6 +98,18 @@ class ResumeRenderTest {
         assertTrue(events.none { it is RenderEvent.Resumed })
     }
 
+    @Test fun refusesWhenTheWayPicturesAreMadeChanged() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        val raised: (Path) -> RawEngine = { dir ->
+            object : RawEngine by ResumeFixtures.engines()(dir) {
+                override val finalsRevision = 2
+            }
+        }
+        val events = render(out, raised).toList()
+        assertTrue("the way Keylapse makes the pictures" in assertIs<RenderEvent.ResumeRefused>(events.last()).differences.single())
+    }
+
     /** The usual engines with their finals made by another program. */
     private fun withMaker(version: () -> String, beforeChunk: suspend (Int) -> Unit = {}): (Path) -> RawEngine {
         val engines = ResumeFixtures.engines(beforeChunk = beforeChunk)

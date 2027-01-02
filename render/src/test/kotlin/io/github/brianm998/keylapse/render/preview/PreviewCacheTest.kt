@@ -50,6 +50,13 @@ class PreviewCacheTest {
         assertTrue("input=proxy:8:format" in eighth.canonical)
     }
 
+    @Test fun `a raised revision gives another key and revision 1 leaves the key as it was`() {
+        val raised = key(1).copy(revision = 2)
+        assertNotEquals(key(1).hash, raised.hash)
+        assertFalse("revision" in key(1).canonical)
+        assertTrue("\nrevision=2\n" in raised.canonical)
+    }
+
     @Test fun `removes the least recently used first`() {
         val c = cache(3)
         for (i in 1..3) c.put(key(i), jpeg())

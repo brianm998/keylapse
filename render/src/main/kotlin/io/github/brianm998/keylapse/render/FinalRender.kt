@@ -434,7 +434,8 @@ class FinalRender(
             (if (save.video && export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
             "chunk=${plan.chunkSize}" +
             (if (save.video) " output=$target" else "") +
-            (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "")
+            (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "") +
+            (if (engine.finalsRevision != 1) " pictures=${engine.finalsRevision}" else "")
         fun h(text: CharSequence) = RenderJournal.sha256(text.toString().toByteArray(Charsets.UTF_8))
         return RenderFingerprint(maker.id, version, h(settings), h(sources), h(exportText))
     }
