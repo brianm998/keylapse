@@ -23,6 +23,8 @@ import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.PlaybackState
 import io.github.brianm998.keylapse.app.state.SequencePreview
 import io.github.brianm998.keylapse.app.state.SequencePreviewState
+import io.github.brianm998.keylapse.app.state.deflickerNotice
+import io.github.brianm998.keylapse.app.ui.right.deflickerStatusLine
 import androidx.compose.ui.semantics.Role
 import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -30,13 +32,16 @@ import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
 
 @Composable
-internal fun Playback(viewer: Viewer?, browser: FrameBrowser? = null, engines: EngineSwitchModel? = null) {
+internal fun Playback(
+    viewer: Viewer?, browser: FrameBrowser? = null, engines: EngineSwitchModel? = null,
+    updateAndPreview: () -> Unit = {},
+) {
     // The bar itself is fixed; only the transport controls scroll, so the selector stays visible at the right end.
     // The selector keeps its intrinsic width. When it does not fit in full, its gaps and the keyframe count are dropped
     // (a compact form), so the result never depends on one platform's font widths.
     val left: @Composable () -> Unit = {
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            if (viewer == null) Idle(browser) else Transport(viewer, browser)
+            if (viewer == null) Idle(browser) else Transport(viewer, browser, updateAndPreview)
         }
     }
     val bar = Modifier.fillMaxWidth().height(34.dp).background(KeylapseColors.Panel).padding(horizontal = 14.dp)
@@ -71,7 +76,7 @@ private fun Idle(browser: FrameBrowser?) {
 }
 
 @Composable
-private fun Transport(viewer: Viewer, browser: FrameBrowser?) {
+private fun Transport(viewer: Viewer, browser: FrameBrowser?, updateAndPreview: () -> Unit) {
     val player = viewer.player
     val state by viewer.app.playback.collectAsState()
     val playing = state == PlaybackState.PLAYING
@@ -99,7 +104,7 @@ private fun Transport(viewer: Viewer, browser: FrameBrowser?) {
     }
     Action("Loop", player.loop) { player.loop = !player.loop }
     BoostButton(viewer.app)
-    SequencePreviewControl(viewer.app)
+    SequencePreviewControl(viewer.app, updateAndPreview)
     if (player.dropped > 0) Label("   ${player.dropped} dropped")
 }
 
@@ -108,10 +113,17 @@ private fun Transport(viewer: Viewer, browser: FrameBrowser?) {
  * listed before and after playing; a click on a number goes to that frame. Only the first few numbers are shown.
  */
 @Composable
-internal fun SequencePreviewControl(app: AppState) {
+internal fun SequencePreviewControl(app: AppState, updateAndPreview: () -> Unit = {}) {
     val state by app.sequencePreview.state.collectAsState()
+    val project = app.sequence.collectAsState().value?.project
+    val notice = project?.let { deflickerNotice(it) }
     Label("   ")
     when (val s = state) {
+        is SequencePreviewState.UpdatingDeflicker -> {
+            val progress = app.deflicker.controls.collectAsState().value.progress
+            Label("Preview Sequence: ${progress?.let { deflickerStatusLine(it) } ?: "Updating deflicker…"}  ")
+            Action("Cancel") { app.sequencePreview.cancel() }
+        }
         is SequencePreviewState.Waiting -> {
             Label("Preview Sequence: ${SequencePreview.waitingText(s)}  ")
             Action("Play now") { app.sequencePreview.playNow() }
@@ -124,13 +136,23 @@ internal fun SequencePreviewControl(app: AppState) {
         }
         is SequencePreviewState.Finished -> {
             Action("Preview Sequence") { app.sequencePreview.request() }
+            UpdateNotice(notice, updateAndPreview)
             FailedFrames(app, s.failed)
         }
         is SequencePreviewState.Idle -> {
             Action("Preview Sequence") { app.sequencePreview.request() }
+            UpdateNotice(notice, updateAndPreview)
             s.message?.let { Label("  $it") }
         }
     }
+}
+
+/** "Deflicker is out of date" or "Deflicker not applied", with the one-click way to bring the sequence up to date. */
+@Composable
+private fun UpdateNotice(notice: String?, updateAndPreview: () -> Unit) {
+    if (notice == null) return
+    Label("  $notice  ")
+    Action("Update and preview") { updateAndPreview() }
 }
 
 @Composable

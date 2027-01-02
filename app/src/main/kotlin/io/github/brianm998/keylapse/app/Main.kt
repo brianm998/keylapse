@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.ui.about.AboutDialog
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.deflickerEngine
 import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
@@ -100,7 +101,7 @@ fun ApplicationScope.KeylapseWindow() {
     val commands = remember {
         shortcuts(meta, app, nextEngine = {
             nextSetUpEngine(app.sequence.value?.project)?.let { id -> EngineKind.parse(id)?.let { engines.chooseInBackground(it) } }
-        }) { layout = layout.toggle(it) }
+        }, updateAndPreview = { app.sequencePreview.updateAndPreview(session::deflickerEngine) }) { layout = layout.toggle(it) }
     }
     var normal by remember {
         val width = state.size.width.value.toInt()

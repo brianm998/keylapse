@@ -653,3 +653,7 @@ It replaces the CI `macos-package` job's asset for that build only. It never cre
 **Exports per engine.** [DESIGN] `RenderJournal.runDirectory(segments, source, engine)` names the chunk directory from the source folder and engine id; the app's request file is `export-request-<engine>.properties` and records the engine. Work left by the old scheme (`final-<hash of source>`, `export-request.properties`) is used only by the engine its journal names and is otherwise left alone. [TESTED, fake engine, macOS]
 
 Drag renders (decisions 4531, 4607) come from the 4x proxy through their own `ProxyInputProvider` that skips the accuracy check; resting previews still need the check.
+
+### Update and preview
+
+`SequencePreview.updateAndPreview(open)` (state `UpdatingDeflicker`) starts `DeflickerController.start` with the caller's opener (`Session::deflickerEngine`; `AppState` has no session) or joins the run going on (`DeflickerRuns.current`). It goes on to the waiting state only when `DeflickerRuns.applied(job)` says that run applied a result; the outcome is read from the run, not from the job ending. Otherwise it ends idle with the controller's message. Cancel cancels the run; ordinary Play, an engine switch and closing end the update (Play leaves the run going). The controller's lock is never taken while the holder's monitor is held. `deflickerNotice(project)` gives the bar's notice. [TESTED with the fake engine, offscreen; UNTESTED on a real screen and with real engines.]

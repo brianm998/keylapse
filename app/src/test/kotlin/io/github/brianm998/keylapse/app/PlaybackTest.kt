@@ -16,6 +16,7 @@ import io.github.brianm998.keylapse.app.ui.compare.CompareView
 import io.github.brianm998.keylapse.app.ui.shell.*
 import androidx.compose.ui.graphics.asSkiaBitmap
 import io.github.brianm998.keylapse.core.*
+import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.project.*
 import io.github.brianm998.keylapse.render.preview.*
@@ -429,6 +430,144 @@ class PlaybackTest {
         assertEquals("View", next.menu)
         next.invoke()
         assertEquals(1, asked)
+    }
+
+    /** A deflicker run under the test's control: it applies (or not) when [gate] opens. */
+    private class FakeRuns(private val scope: CoroutineScope, private val onApply: () -> Unit = {}) : DeflickerRuns {
+        var starts = 0
+        var cancels = 0
+        var message: String? = null
+        var applyOnFinish = true
+        val gate = CompletableDeferred<Unit>()
+        private var job: Job? = null
+        private var appliedJob: Job? = null
+        override fun start(open: (Project) -> Pair<io.github.brianm998.keylapse.engine.RawEngine, PreviewCache>): Job? {
+            if (job?.isActive == true) return null
+            starts++
+            val running = scope.launch {
+                gate.await()
+                if (applyOnFinish) { onApply(); appliedJob = coroutineContext[Job] }
+            }
+            job = running
+            return running
+        }
+        override fun current() = job?.takeIf { it.isActive }
+        override fun applied(job: Job) = appliedJob === job
+        override fun message() = message
+        override fun cancel() { cancels++; message = "Cancelled"; job?.cancel() }
+    }
+
+    private val noEngine: (Project) -> Pair<io.github.brianm998.keylapse.engine.RawEngine, PreviewCache> = { error("not opened") }
+
+    private suspend fun untilState(preview: SequencePreview, want: (SequencePreviewState) -> Boolean) =
+        withTimeout(5_000) { while (!want(preview.state.value)) delay(5) }
+
+    private fun updating(scope: CoroutineScope, app: AppState, runs: FakeRuns) =
+        SequencePreview({ app.sequence.value?.project }, { 0L }, runs, scope)
+
+    @Test
+    fun updateAndPreviewRunsDeflickerThenWaitsForTheNewPicturesThenPlays(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
+        val runs = FakeRuns(this) { edit(app, 0.5) }
+        val preview = updating(this, app, runs)
+        val old = readiness(app, 10, 0)
+        preview.observe(old)
+        preview.updateAndPreview(noEngine)
+        assertEquals(SequencePreviewState.UpdatingDeflicker, preview.state.value)
+        preview.observe(old)
+        assertEquals(SequencePreviewState.UpdatingDeflicker, preview.state.value, "the old pictures never play")
+        runs.gate.complete(Unit)
+        untilState(preview) { it is SequencePreviewState.Waiting }
+        preview.observe(old)
+        assertIs<SequencePreviewState.Waiting>(preview.state.value, "the old pictures still do not play")
+        assertEquals(PlaybackState.STOPPED, app.playback.value)
+        preview.observe(readiness(app, 10, 0))
+        assertEquals(SequencePreviewState.Playing(emptyList()), preview.state.value)
+        withTimeout(5_000) { preview.starts.first() }
+    }
+
+    @Test
+    fun aCancelledOrFailedRunEndsIdleWithItsMessageAndNothingPlays(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
+        val runs = FakeRuns(this)
+        val preview = updating(this, app, runs)
+        preview.updateAndPreview(noEngine)
+        preview.cancel()
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+        assertEquals(1, runs.cancels)
+        runs.gate.complete(Unit)
+        delay(100)
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+
+        val failing = FakeRuns(this).also { it.applyOnFinish = false; it.message = "Deflicker failed." }
+        val second = updating(this, app, failing)
+        second.updateAndPreview(noEngine)
+        failing.gate.complete(Unit)
+        untilState(second) { it is SequencePreviewState.Idle }
+        assertEquals(SequencePreviewState.Idle("Deflicker failed."), second.state.value)
+        second.observe(readiness(app, 10, 0))
+        assertEquals(SequencePreviewState.Idle("Deflicker failed."), second.state.value)
+    }
+
+    @Test
+    fun cancelDuringTheWaitEndsItAndARunGoingOnIsJoinedNotRestarted(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
+        val runs = FakeRuns(this) { edit(app, 0.5) }
+        val preview = updating(this, app, runs)
+        runs.start(noEngine)
+        preview.updateAndPreview(noEngine)
+        assertEquals(1, runs.starts, "joined, not started again")
+        runs.gate.complete(Unit)
+        untilState(preview) { it is SequencePreviewState.Waiting }
+        preview.cancel()
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+        preview.observe(readiness(app, 10, 0))
+        assertEquals(SequencePreviewState.Idle(), preview.state.value)
+    }
+
+    @Test
+    fun anEditDuringTheWaitKeepsWaitingAndOrdinaryPlayEndsOnlyTheWishToPlay(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
+        val runs = FakeRuns(this) { edit(app, 0.5) }
+        val preview = updating(this, app, runs)
+        preview.updateAndPreview(noEngine)
+        runs.gate.complete(Unit)
+        untilState(preview) { it is SequencePreviewState.Waiting }
+        edit(app, 0.75)
+        assertIs<SequencePreviewState.Waiting>(preview.state.value)
+
+        val again = FakeRuns(this)
+        val other = updating(this, app, again)
+        other.updateAndPreview(noEngine)
+        other.playbackChanged(PlaybackState.PLAYING)
+        assertEquals(SequencePreviewState.Idle(), other.state.value)
+        assertEquals(0, again.cancels, "the run goes on")
+        again.gate.complete(Unit)
+        delay(100)
+        assertEquals(SequencePreviewState.Idle(), other.state.value)
+    }
+
+    @Test
+    fun theNoticeFollowsStaleNotAppliedClearUndoRedoAndEngineSwitch(@TempDir dir: Path) = runBlocking {
+        val app = openTen(this, dir)
+        fun notice() = deflickerNotice(app.sequence.value!!.project)
+        // Offsets without an analysis: an old project, no notice.
+        assertNull(notice())
+        val none = project(Path.of("src"), 10).withDeflicker(DeflickerLayer(), null)
+        app.open(dir.resolve("other"), none)
+        assertEquals("Deflicker not applied", notice())
+        val analysis = io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis(
+            emptyMap(), io.github.brianm998.keylapse.core.deflicker.Smoothing.Auto, null, DeflickerState.CONVERGED)
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)), analysis))
+        assertNull(notice())
+        edit(app, 1.0)
+        assertEquals("Deflicker is out of date", notice())
+        app.undo()
+        assertNull(notice())
+        app.redo()
+        assertEquals("Deflicker is out of date", notice())
+        app.execute(EditCommand.ClearDeflicker)
+        assertEquals("Deflicker not applied", notice())
     }
 
     private fun readiness(app: AppState, ready: Int, waiting: Int, failed: List<Int> = emptyList(), why: String? = null) =
