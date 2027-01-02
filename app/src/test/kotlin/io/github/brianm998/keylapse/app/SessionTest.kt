@@ -238,6 +238,21 @@ class SessionTest {
         assertEquals(3, r.app.sequence.value!!.frameCount)
     }
 
+    @Test fun reopeningASavedProjectWithKeyframesShowsTheKeypointView() = runBlocking {
+        val r = rig { photos("a.ARW", "b.ARW", "c.ARW") }
+        r.session.importFolder(r.source).join()
+        val key = ControlKey(FakeEngine.EXPOSURE_KEY, InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+        assertEquals(EditResult.Applied, r.app.execute(EditCommand.AddKeyframe(key, 2, SettingValue.Numeric(1.0))))
+        val file = r.app.sequence.value!!.file
+        r.app.save()
+        r.app.closeSequence()
+        r.app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.COMPARE)
+        r.session.openProject(file).join()
+        assertEquals(io.github.brianm998.keylapse.app.state.ViewMode.GRID, r.app.viewMode.value)
+        assertEquals(io.github.brianm998.keylapse.app.state.FrameFilter.KEYFRAMES, r.app.frameFilter.value)
+        assertEquals(2, r.app.currentFrame.value)
+    }
+
     @Test fun reopeningWithTheSourceFolderGoneSaysSo() = runBlocking {
         val r = rig { photos("a.ARW") }
         r.session.importFolder(r.source).join()
