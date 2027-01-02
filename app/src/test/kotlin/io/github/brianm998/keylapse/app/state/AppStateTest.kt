@@ -201,6 +201,83 @@ class AppStateTest {
         assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
     }
 
+    private fun withKeys(vararg frames: Int): Project {
+        val r = Rig(TestScope())
+        for (f in frames) r.state.execute(EditCommand.AddKeyframe(exposure, f, num(1.0)))
+        return r.project
+    }
+
+    @Test
+    fun `a sequence with keyframes opens in the keypoint view from any view`() = runTest {
+        for (before in listOf(ViewMode.FRAME, ViewMode.GRID, ViewMode.COMPARE)) {
+            val r = Rig(this)
+            r.state.setViewMode(before)
+            r.state.open(file, withKeys(1, 40))
+            assertEquals(ViewMode.GRID, r.state.viewMode.value, "from $before")
+            assertEquals(FrameFilter.KEYFRAMES, r.state.frameFilter.value)
+            assertEquals(1, r.state.currentFrame.value)
+            assertEquals(emptySet(), r.state.selection.value.frames)
+        }
+    }
+
+    @Test
+    fun `the current frame is the first keyframe when frame 1 has none`() = runTest {
+        val r = Rig(this)
+        r.state.open(file, withKeys(40, 90))
+        assertEquals(40, r.state.currentFrame.value)
+        r.state.selectFrame(90, extend = true, toggle = false)
+        assertEquals(setOf(40, 90), r.state.selection.value.frames)
+    }
+
+    @Test
+    fun `without keyframes the filter is All and the view is unchanged, also after a keyed sequence`() = runTest {
+        val r = Rig(this)
+        r.state.setViewMode(ViewMode.COMPARE)
+        r.state.open(file, newProject())
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+        assertEquals(ViewMode.COMPARE, r.state.viewMode.value)
+        r.state.open(file, withKeys(5))
+        assertEquals(ViewMode.GRID, r.state.viewMode.value)
+        r.state.setViewMode(ViewMode.FRAME)
+        r.state.open(file, newProject())
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+        assertEquals(ViewMode.FRAME, r.state.viewMode.value)
+    }
+
+    @Test
+    fun `keyframes on another engine only do not count`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.ChangeEngine(EngineRef("adobe", "1")))
+        val p = r.project
+        r.state.open(file, newProject())
+        r.state.open(file, p)
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+        assertEquals(ViewMode.FRAME, r.state.viewMode.value)
+    }
+
+    @Test
+    fun `opening with the frame window popped out keeps it out and shows the keypoint view`() = runTest {
+        val r = Rig(this)
+        r.state.openFrameWindow()
+        r.state.open(file, withKeys(10))
+        assertTrue(r.state.frameDetached.value)
+        assertEquals(ViewMode.GRID, r.state.viewMode.value)
+        assertEquals(FrameFilter.KEYFRAMES, r.state.frameFilter.value)
+    }
+
+    @Test
+    fun `adding a keyframe by hand and switching engine leave the view and filter`() = runTest {
+        val r = Rig(this)
+        r.state.execute(EditCommand.AddKeyframe(exposure, 10, num(1.0)))
+        r.state.execute(EditCommand.ChangeEngine(EngineRef("adobe", "1")))
+        assertEquals(ViewMode.FRAME, r.state.viewMode.value)
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+        r.state.undo()
+        assertEquals(ViewMode.FRAME, r.state.viewMode.value)
+        assertEquals(FrameFilter.ALL, r.state.frameFilter.value)
+    }
+
     @Test
     fun `edits are undone and redone with readable names`() = runTest {
         val r = Rig(this)

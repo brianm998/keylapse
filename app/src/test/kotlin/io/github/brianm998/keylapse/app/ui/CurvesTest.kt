@@ -250,6 +250,8 @@ class CurvesTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.ALL)
+        app.setCurrentFrame(1)
         for (stripHeight in listOf(60.dp, 100.dp, 160.dp)) {
             val state = LazyListState()
             val sceneWork = SceneWork()
@@ -355,6 +357,8 @@ class CurvesTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.ALL)
+        app.setCurrentFrame(1)
         val state = LazyListState()
         val sceneWork = SceneWork()
         val scene = ImageComposeScene(900, 300, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
@@ -405,6 +409,8 @@ class CurvesTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0, 9 to 4000.0))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.ALL)
+        app.setCurrentFrame(1)
         dragScene(app, LazyListState()) { scene, axis ->
             fun settle() = settleScene(scene)
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
@@ -472,6 +478,8 @@ class CurvesTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.ALL)
+        app.setCurrentFrame(1)
         val metadata = GatedMetadata(Thread.currentThread())
         // The state the calculating thread writes: the strip's curves.
         val curves = AtomicReference<State<*>?>()
