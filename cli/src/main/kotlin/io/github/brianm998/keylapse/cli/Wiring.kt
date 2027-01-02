@@ -10,11 +10,17 @@ import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.engine.adobe.AdobeEngine
 import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
 import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomApp
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomPlaces
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomSession
+import io.github.brianm998.keylapse.engine.adobe.lightroom.MacLightroom
 import kotlinx.coroutines.flow.Flow
 import io.github.brianm998.keylapse.platform.OperatingSystem
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.engine.rawtherapee.RawTherapeeEngine
 import io.github.brianm998.keylapse.metadata.ExifToolReader
 import io.github.brianm998.keylapse.metadata.MetadataSource
@@ -56,6 +62,8 @@ class Wiring(
     val engines: EngineSet? = null,
     /** The ffprobe to read a finished video with, when there is one. */
     val ffprobe: String? = null,
+    /** Tells an automated run, in which Lightroom is never started. */
+    val environment: Map<String, String> = System.getenv(),
 )
 
 /** What the machine has, and how to build the engine a chosen option stands for. */
@@ -64,6 +72,8 @@ class EngineSet(
     val facts: (VerificationStore) -> EngineFacts,
     /** Makes the engine for [option] writing its finals into the given new folder. */
     val engineFor: (EngineOption, Path) -> RawEngine,
+    /** Runs a whole command, in which engines may be finished several times, and puts other programs back after it. */
+    val asOneRun: suspend (suspend () -> Int) -> Int = { it() },
 )
 
 /** Stands in for the encoder when FFmpeg is not installed: photos can still be saved, a video cannot. */
@@ -87,9 +97,9 @@ internal fun hostOf(os: OperatingSystem) = when (os) {
 
 /**
  * Finds ExifTool, which every render needs, FFmpeg, which only a video needs, and RawTherapee and the Adobe programs, of which at least one is
- * needed. Throws [WiringException] naming what is missing.
+ * needed. Throws [WiringException] naming what is missing. [lightroomApp] may wrap Lightroom, to watch it.
  */
-fun realWiring(): Wiring {
+fun realWiring(lightroomApp: (LightroomApp) -> LightroomApp = { it }): Wiring {
     val platform = Platform.current()
     val results = platform.discoverTools(cliResources())
 
@@ -110,6 +120,13 @@ fun realWiring(): Wiring {
     fun install(program: AdobeProgram) = (adobe.firstOrNull { it.program == program } as? AdobeLookupResult.Found)?.selected
     val dng = install(AdobeProgram.DNG_CONVERTER)
     val photoshop = install(AdobeProgram.PHOTOSHOP)
+    val lightroom = install(AdobeProgram.LIGHTROOM)
+    // One for the whole command, so that the check and the render open the user's catalog again only once.
+    val lightroomSession = lightroom?.let {
+        val dirs = platform.appDirs
+        val places = LightroomPlaces.mac(Path.of(System.getProperty("user.home")), dirs.cacheDir, dirs.dataDir)
+        LightroomSession(places, lightroomApp(MacLightroom(it.app, places.work.resolve("logs"))), notifyUser = ::println)
+    }
     val host = hostOf(platform.os)
 
     val engines = EngineSet(
@@ -121,6 +138,7 @@ fun realWiring(): Wiring {
                 photoshopInstalled = photoshop != null,
                 // Working means a stored check passed for this Photoshop version on this machine.
                 photoshopWorking = photoshop != null && store.lookup("adobe", photoshop.version)?.passed == true,
+                lightroomInstalled = lightroom != null,
             )
         },
         engineFor = { option, dir ->
@@ -129,12 +147,14 @@ fun realWiring(): Wiring {
                 EngineKind.ADOBE -> {
                     val engine = AdobeEngine(
                         install = dng, workDir = dir, exiftool = listOf(exiftool.toString()), platform = platform,
-                        photoshop = if (option.isEightBitFinal) null else photoshop?.let { PhotoshopFinals(it, notifyUser = ::println) },
+                        photoshop = if (option.isEightBitFinal || option.finalsProgram != FinalsProgram.PHOTOSHOP) null else photoshop?.let { PhotoshopFinals(it, notifyUser = ::println) },
+                        lightroom = if (option.finalsProgram == FinalsProgram.LIGHTROOM) LightroomFinals(checkNotNull(lightroom), checkNotNull(lightroomSession)) else null,
                     )
                     if (option.isEightBitFinal) EightBitFinalEngine(engine) else engine
                 }
             }
         },
+        asOneRun = { work -> lightroomSession?.openUserCatalogOnce(work) ?: work() },
     )
     return Wiring(
         engineFor = { dir ->

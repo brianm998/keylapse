@@ -176,7 +176,7 @@ class PreviewQueue(
                 if (job.index in fullWanted && prior != null && (prior.job.settings != job.settings || prior.job.source != job.source)) edited = true
                 val wanted = inputFor(job)
                 val key = try {
-                    PreviewKey.of(job, engine.id, engineVersion, previewSize, wanted)
+                    PreviewKey.of(job, engine.id, engineVersion, previewSize, wanted, engine.previewRevision)
                 } catch (e: java.io.IOException) {
                     prior?.lease?.close()
                     prior?.closeDraft()
@@ -332,7 +332,7 @@ class PreviewQueue(
             if (e.draftFile == null) {
                 if (i !in armed || e.status !is PreviewStatus.Ready || key.input !is PreviewInput.Proxy) continue
                 val fullKey = try {
-                    PreviewKey.of(e.job, engine.id, engineVersion, previewSize, PreviewInput.Full)
+                    PreviewKey.of(e.job, engine.id, engineVersion, previewSize, PreviewInput.Full, engine.previewRevision)
                 } catch (_: java.io.IOException) {
                     continue
                 }
@@ -429,7 +429,7 @@ class PreviewQueue(
                 val key = e.key!!
                 if (key.input != input) {
                     val rekeyed = try {
-                        PreviewKey.of(e.job, engine.id, engineVersion, previewSize, input)
+                        PreviewKey.of(e.job, engine.id, engineVersion, previewSize, input, engine.previewRevision)
                     } catch (ex: java.io.IOException) {
                         source?.close()
                         e.closeDraft()
@@ -512,7 +512,7 @@ class PreviewQueue(
         if (e.key != key || e.owner !== batch || e.status is PreviewStatus.Ready) return false
         badProxies.add(originalOf(e.job))
         val full = try {
-            PreviewKey.of(e.job, engine.id, engineVersion, previewSize, PreviewInput.Full)
+            PreviewKey.of(e.job, engine.id, engineVersion, previewSize, PreviewInput.Full, engine.previewRevision)
         } catch (_: java.io.IOException) {
             return false
         }

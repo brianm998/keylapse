@@ -23,6 +23,7 @@ class TestMosaic(
     val cropOrigin: Pair<Int, Int>? = null,
     val cropSize: Pair<Int, Int>? = null,
     val digests: Boolean = true,
+    val orientation: Int? = null,
     /** The extra bytes after the strip, if any. */
     val trailer: Int = 0,
     val sample: (Int, Int) -> Int = ::defaultSample,
@@ -61,6 +62,7 @@ class TestMosaic(
         activeArea?.let { sub += Tag(50829, 4, 4, num(4, *it.toIntArray())) }
         sub.sortBy { it.tag }
         val first = ArrayList<Tag>()
+        orientation?.let { first += Tag(274, 3, 1, num(3, it)) }
         first += Tag(330, 4, 1, num(4, 0)) // patched below
         if (digests) {
             first += Tag(50972, 1, 16, ByteArray(16) { 7 })

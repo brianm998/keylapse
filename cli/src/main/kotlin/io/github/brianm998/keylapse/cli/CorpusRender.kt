@@ -32,13 +32,13 @@ internal fun corpusWiring(wiring: Wiring, photoshop: Boolean): Wiring {
     val set = wiring.engines ?: return wiring
     if (photoshop) return wiring
     val masked = EngineSet(
-        facts = { store -> set.facts(store).let { it.copy(photoshopInstalled = false, photoshopWorking = false) } },
+        facts = { store -> set.facts(store).let { it.copy(photoshopInstalled = false, photoshopWorking = false, lightroomInstalled = false) } },
         engineFor = set.engineFor,
     )
     return Wiring(
         engineFor = wiring.engineFor, encoder = wiring.encoder, metadata = wiring.metadata,
         verificationFolder = wiring.verificationFolder, defaultWorkBase = wiring.defaultWorkBase, disk = wiring.disk,
-        verifier = wiring.verifier, engines = masked, ffprobe = wiring.ffprobe,
+        verifier = wiring.verifier, engines = masked, ffprobe = wiring.ffprobe, environment = wiring.environment,
     )
 }
 

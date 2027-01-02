@@ -10,9 +10,7 @@ import kotlinx.coroutines.withContext
 import io.github.brianm998.keylapse.engine.FinalsProgress
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
-import java.awt.image.BufferedImage
 import java.util.concurrent.CopyOnWriteArrayList
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -35,10 +33,11 @@ class DngConverterTest {
 
     private val starts get() = dir.resolve("exiftool-starts.txt")
 
+    // Counts ExifTool starts, so nothing may be ended for being slow: a loaded machine can take over 2 s to start a JVM.
     private fun countingConverter(batch: Int) = DngConverter(
         main(FakeDngConverter::class.java),
         listOf(java, "-Dkeylapse.fake.starts=$starts", "-cp", classpath, FakeExifTool::class.java.name),
-        batchSize = batch, stallTimeout = 2.seconds,
+        batchSize = batch, stallTimeout = 30.seconds,
     )
 
     private fun exifToolStarts() = if (Files.exists(starts)) Files.readAllLines(starts).map { it.toInt() } else emptyList()
@@ -188,8 +187,7 @@ class DngConverterTest {
         val ok = assertIs<FrameResult.Ok>(run("ok", output = DngOutput.JpegFinal)[0])
         assertEquals("8-bit final", ok.label)
         assertTrue(ok.file.toString().endsWith(".jpg"))
-        val expected = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB), "jpg", it) }
-        assertTrue(expected.toByteArray().contentEquals(Files.readAllBytes(ok.file)))
+        assertTrue(FakeDng.jpeg().contentEquals(Files.readAllBytes(ok.file)))
         assertFalse(Files.list(dir.resolve("scratch/jpg")).use { it.findAny().isPresent })
     }
 

@@ -21,7 +21,9 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.InterpolationKind
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.engine.HostSystem
 import io.github.brianm998.keylapse.engine.PhotoFormat
@@ -29,14 +31,18 @@ import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.video.FrameRate
+import io.github.brianm998.keylapse.video.VideoSize
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import io.github.brianm998.keylapse.verify.VerificationStore
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,6 +82,15 @@ class ExportTest {
         } catch (e: Exception) {
             error("Timed out waiting for $what")
         }
+    }
+
+    @Test fun aPortraitPhotoKeepsItsShapeAndIsNeverEnlarged() = runBlocking {
+        val (_, c) = opened { records = { f, i -> invented(f.fileName.toString(), i, width = 1600, height = 2400) } }
+        c.update { it.copy(preset = ExportPreset.EDITING, width = WidthChoice.Original) }
+        assertEquals(VideoSize(1600, 2400), c.summary.value.size)
+        // 1920 is less than the long side but more than the width, so it would enlarge the photo.
+        c.update { it.copy(preset = ExportPreset.SHARING, width = WidthChoice.PresetDefault) }
+        assertEquals(VideoSize(1600, 2400), c.summary.value.size)
     }
 
     @Test fun choicesAreByPurposeWithAnEstimatedSizeAndTheLengthOfTheVideo() = runBlocking {
@@ -128,6 +143,19 @@ class ExportTest {
         assertTrue(e.summary.value.bitDepthText.contains("8-bit final"))
         assertTrue(e.summary.value.bitDepthWarning!!.contains("8-bit"))
         assertNull(e.summary.value.photoshopNotice, "the 8-bit route does not use Photoshop")
+    }
+
+    @Test fun aSeparateFinalsProgramIsCheckedOnItsOwnAndLeavesTheProjectsEngineAlone() = runBlocking {
+        val (r, c) = opened(3)
+        val engine = r.app.sequence.value!!.project.engine
+        r.finalsMaker = FinalsMaker("other-finals", Detection.Installed("16.1", Path.of("other")))
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        val store = VerificationStore(r.wiring.verificationFolder)
+        assertTrue(store.isVerified16Bit("other-finals", "16.1"))
+        assertNull(store.lookup(engine.id, engine.version), "the engine's own finals were not checked")
+        assertEquals(engine, r.app.sequence.value!!.project.engine)
+        assertNull(r.engines.refresh().versionChange, "it is not an engine update")
     }
 
     @Test fun photoshopIsAnnouncedBeforeItStarts() = runBlocking {
@@ -283,6 +311,68 @@ class ExportTest {
         c.open()
         assertEquals("mine.mov", c.form.value.fileName)
         assertEquals("$base-rawtherapee photos", c.form.value.photosName)
+    }
+
+    /** A list of engines that holds up [thread] the first time it looks in it, which is in the middle of a recompute. */
+    private class HoldingList(private val items: List<String>) : AbstractList<String>() {
+        @Volatile var thread: Thread? = null
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        override val size get() = items.size
+        override fun get(index: Int) = items[index]
+        override fun contains(element: String): Boolean {
+            if (Thread.currentThread() === thread && reached.count > 0) {
+                reached.countDown()
+                release.await()
+            }
+            return element in items
+        }
+    }
+
+    /**
+     * Holds one recompute after it has read the form, switches the engine to Adobe and runs [other] on another thread.
+     * The held one goes on once [other] has finished or is waiting for a lock, so the order is the same every time.
+     */
+    private suspend fun whileARecomputeIsHeld(other: (ExportController) -> Unit): Pair<String, ExportController> {
+        val (r, c) = twoEngines(3)
+        val base = r.source.fileName.toString()
+        val held = HoldingList(listOf(rt))
+        c.update { it.copy(engines = held, fileName = "") }
+        c.open()
+        until("the default names of RawTherapee") { c.form.value.let { it.fileName == "$base-rawtherapee.mov" && it.photosName == "$base-rawtherapee photos" } }
+        // With the dialog closed only the engine's status starts a recompute, after the status has its new value.
+        c.close()
+        val first = thread(start = false, isDaemon = true) { c.recompute() }
+        held.thread = first
+        try {
+            first.start()
+            until("the recompute to be held") { held.reached.count == 0L }
+            val switch = r.scope.launch(kotlinx.coroutines.Dispatchers.IO) { r.engines.choose(EngineKind.ADOBE) }
+            until("the switch to Adobe") { r.engines.status.value.installed?.id == adobe }
+            val second = thread(isDaemon = true) { other(c) }
+            until("the other thread to finish or wait") { second.state == Thread.State.TERMINATED || second.state == Thread.State.BLOCKED }
+            held.release.countDown()
+            until("both threads to finish") { !first.isAlive && !second.isAlive }
+            withTimeout(20_000) { switch.join() }
+        } finally {
+            held.release.countDown()
+        }
+        c.recompute()
+        return base to c
+    }
+
+    @Test fun recomputesOnTwoThreadsDoNotLeaveTheNamesOnTheOldEngine() = runBlocking {
+        val (base, c) = whileARecomputeIsHeld { it.recompute() }
+        assertEquals("$base-adobe.mov", c.form.value.fileName)
+        assertEquals("$base-adobe photos", c.form.value.photosName)
+    }
+
+    @Test fun anEditMadeDuringARecomputeIsKept() = runBlocking {
+        val (base, c) = whileARecomputeIsHeld { it.update { f -> f.copy(fileName = "mine.mov", first = 2) } }
+        assertEquals(2, c.form.value.first)
+        assertEquals("mine.mov", c.form.value.fileName)
+        assertEquals("$base-adobe photos", c.form.value.photosName)
+        assertEquals(2, c.summary.value.firstFrame)
     }
 
     @Test fun aStoppedExportOfOneEngineSurvivesACompleteExportOfTheOtherAndContinues() = runBlocking {
@@ -789,6 +879,105 @@ class ExportTest {
         // Unticked engines are not named.
         c.toggleEngine(adobe)
         assertEquals(listOf(rt), c.warnings().map { it.engineId })
+    }
+
+    // ---- the deflicker line ----
+
+    private fun ExportController.line() = summary.value.engines.single().deflickerText
+
+    private fun ExportController.warnedAboutDeflicker() = summary.value.deflickerWarnings
+
+    @Test fun theDeflickerLineSaysWhatTheExportWillDoInEveryCase() = runBlocking {
+        val (r, c) = opened(5) { }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        c.recompute()
+        assertEquals("Deflicker: not applied. It has not been run for this engine, or was cleared.", c.line())
+        assertTrue(c.summary.value.canStart)
+        OffscreenRenderer.render("export-deflicker-not-applied", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
+
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals("Deflicker: applied.", c.line())
+        r.app.execute(measured(DeflickerState.BEST_EFFORT))
+        c.recompute()
+        assertEquals("Deflicker: applied. It did not fully converge, so the best correction is used.", c.line())
+
+        assertEquals("Deflicker: applied.", ExportController.deflickerLineOf(true, null), "offsets without an analysis")
+        assertEquals("Deflicker: applied, but measured before your last edits.", ExportController.deflickerLineOf(true, DeflickerAnalysis(mapOf(1 to 0.1), Smoothing.Fixed(5), null, DeflickerState.STALE)))
+
+        r.app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(), DeflickerAnalysis(mapOf(1 to 0.0), Smoothing.Fixed(5), null, DeflickerState.CONVERGED)))
+        c.recompute()
+        val none = c.line()!!
+        assertTrue(none.contains("was run") && none.contains("no correction"), none)
+        assertFalse(none.contains("not applied") || none.contains("not been run"), none)
+        assertTrue(c.summary.value.canStart)
+    }
+
+    @Test fun anOutOfDateResultIsSaidOnceInTheChoicesAndTheLineKeepsTheFactInTheRunningView() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 1) gate.complete(Unit) }
+        }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        c.recompute()
+        assertEquals(1, c.warnedAboutDeflicker().size)
+        assertNull(c.line(), "the warning already says it")
+        assertTrue(c.summary.value.canStart)
+        val job = c.start()!!
+        gate.await()
+        val line = (c.run.value as ExportRun.Running).deflicker
+        assertEquals("Deflicker: applied, but measured before your last edits.", line)
+        assertTrue(c.diagnostics().contains(line!!))
+        // Clearing deflicker and running it again meanwhile change nothing in the running view.
+        r.app.execute(EditCommand.ClearDeflicker)
+        assertEquals(line, (c.run.value as? ExportRun.Running)?.deflicker ?: line)
+        job.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun clearingDeflickerDuringAnExportDoesNotChangeTheRunningLine() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 1) { gate.complete(Unit); runBlocking { release.await() } } }
+        }
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals("Deflicker: applied.", c.line())
+        val job = c.start()!!
+        gate.await()
+        r.app.execute(EditCommand.ClearDeflicker)
+        val running = c.run.value as ExportRun.Running
+        assertEquals("Deflicker: applied.", running.deflicker)
+        OffscreenRenderer.render("export-deflicker-running", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        release.complete(Unit)
+        job.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun withTwoTickedEnginesEachShowsItsOwnDeflickerState() = runBlocking {
+        val (r, c) = twoEngines(5)
+        r.engines.choose(EngineKind.ADOBE)
+        r.engines.confirmSwitch()
+        r.app.execute(measured())
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        r.engines.confirmSwitch()
+        c.recompute()
+        assertEquals(
+            listOf(rt to "Deflicker: not applied. It has not been run for this engine, or was cleared.", adobe to "Deflicker: applied."),
+            c.summary.value.engines.map { it.id to it.deflickerText },
+        )
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        OffscreenRenderer.render("export-deflicker-two-engines-lines", 700, 1500) { KeylapseTheme { ExportOverlay(c) } }
+        // The active engine goes out of date: its line gives way to the warning, Adobe's stays.
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(1.5)))
+        c.recompute()
+        assertEquals(listOf(rt to null, adobe to "Deflicker: applied."), c.summary.value.engines.map { it.id to it.deflickerText })
     }
 
     private fun ExportRun.results(): List<EngineResult> = assertIs<ExportRun.Results>(this).results

@@ -15,6 +15,13 @@ enum class EngineKind(val id: String) {
     }
 }
 
+/** The programs that can make the Adobe engine's finals. */
+enum class FinalsProgram(val id: String) {
+    PHOTOSHOP("photoshop"),
+    LIGHTROOM("lightroom"),
+    DNG_CONVERTER("dng-converter"),
+}
+
 /**
  * What the machine offers, as found by detection and by stored verification results. The CLI fills this in;
  * [EngineChoice] only reads it.
@@ -26,6 +33,8 @@ data class EngineFacts(
     val photoshopInstalled: Boolean,
     /** True only when a stored check passed for this Photoshop version on this machine. */
     val photoshopWorking: Boolean,
+    /** Lightroom is never chosen by itself, only when it is asked for. */
+    val lightroomInstalled: Boolean = false,
 )
 
 /** One engine that can be used, with how it is used. */
@@ -37,6 +46,8 @@ data class EngineOption(
     val finalBits: Int,
     /** Shown wherever the engine's output is named; null when there is nothing to qualify. */
     val label: String?,
+    /** The program that makes the Adobe engine's finals; null for RawTherapee, which makes its own. */
+    val finalsProgram: FinalsProgram? = null,
 ) {
     val isEightBitFinal: Boolean get() = finalBits == 8
 }
@@ -60,19 +71,14 @@ object EngineChoice {
         val rawTherapee = facts.rawTherapeeInstalled
 
         val adobe = when {
-            photoshop -> EngineOption(
-                EngineKind.ADOBE,
-                previews = if (dng) "DNG Converter, 8-bit" else "none (DNG Converter is not installed)",
-                finals = "Photoshop, 16-bit",
-                finalBits = 16,
-                label = null,
-            )
+            photoshop -> photoshop(dng)
             dng -> EngineOption(
                 EngineKind.ADOBE,
                 previews = "DNG Converter, 8-bit",
                 finals = "DNG Converter, $EIGHT_BIT_LABEL",
                 finalBits = 8,
                 label = EIGHT_BIT_LABEL,
+                finalsProgram = FinalsProgram.DNG_CONVERTER,
             )
             else -> null
         }
@@ -93,9 +99,22 @@ object EngineChoice {
         return EngineDecision(options, default)
     }
 
-    /** The engine to use: [requested] if it is offered, else the default. */
-    fun select(facts: EngineFacts, requested: EngineKind?): EngineSelection {
+    private fun photoshop(dng: Boolean) = EngineOption(
+        EngineKind.ADOBE,
+        previews = if (dng) "DNG Converter, 8-bit" else "none (DNG Converter is not installed)",
+        finals = "Photoshop, 16-bit",
+        finalBits = 16,
+        label = null,
+        finalsProgram = FinalsProgram.PHOTOSHOP,
+    )
+
+    /**
+     * The engine to use: [requested] if it is offered, else the default. With [finals] it is the Adobe engine with
+     * that program, whether or not its check has passed yet: the check runs before the first render.
+     */
+    fun select(facts: EngineFacts, requested: EngineKind?, finals: FinalsProgram? = null): EngineSelection {
         val decision = decide(facts)
+        if (finals != null) return withFinals(facts, requested, finals, decision)
         if (requested == null) {
             val d = decision.default
                 ?: return EngineSelection.Refused("No engine is available. Install RawTherapee, or run 'keylapse doctor' for what is missing.")
@@ -104,6 +123,31 @@ object EngineChoice {
         val match = decision.options.firstOrNull { it.engine == requested }
             ?: return EngineSelection.Refused(unavailable(requested, facts))
         return EngineSelection.Chosen(match, overridden = match != decision.default)
+    }
+
+    private fun withFinals(facts: EngineFacts, requested: EngineKind?, finals: FinalsProgram, decision: EngineDecision): EngineSelection {
+        fun refused(reason: String) = EngineSelection.Refused(reason)
+        if (requested == EngineKind.RAWTHERAPEE) return refused("RawTherapee makes its own finals; another program for them can only be chosen with the Adobe engine.")
+        val dng = facts.dngConverterInstalled && AdobeSupport.offered(AdobeProgram.DNG_CONVERTER, facts.host)
+        val option = when (finals) {
+            FinalsProgram.PHOTOSHOP -> when {
+                !AdobeSupport.offered(AdobeProgram.PHOTOSHOP, facts.host) -> return refused("Photoshop finals are not offered on ${facts.host.name.lowercase()}: they are not proven there.")
+                !facts.photoshopInstalled -> return refused("Photoshop is not installed.")
+                else -> photoshop(dng)
+            }
+            FinalsProgram.LIGHTROOM -> when {
+                // Not AdobeSupport.offered: until Gate A has passed, Lightroom is offered only to those who ask for it.
+                facts.host != HostSystem.MACOS -> return refused("Lightroom Classic finals work only on a Mac.")
+                !facts.lightroomInstalled -> return refused("Lightroom Classic is not installed.")
+                !dng -> return refused("Lightroom Classic finals also need Adobe DNG Converter, which makes the previews.")
+                else -> EngineOption(
+                    EngineKind.ADOBE, "DNG Converter, 8-bit", "Lightroom Classic, 16-bit", 16, null, FinalsProgram.LIGHTROOM,
+                )
+            }
+            FinalsProgram.DNG_CONVERTER -> decision.options.firstOrNull { it.finalsProgram == finals }
+                ?: return refused("DNG Converter makes the finals only when it is installed and Photoshop is not in use.")
+        }
+        return EngineSelection.Chosen(option, overridden = option != decision.default)
     }
 
     private fun unavailable(engine: EngineKind, facts: EngineFacts): String = when (engine) {

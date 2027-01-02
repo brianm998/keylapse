@@ -35,7 +35,7 @@ data class RenderFingerprint(
         else if (version != old.version) add("the $engine version changed from ${old.version} to $version")
         if (settings != old.settings) add("the settings (keyframes or resolved values) are different")
         if (sources != old.sources) add("the source files or the chosen frames are different")
-        if (export != old.export) add("the export settings (what is saved, format, width, frame rate, bit depth, chunk size, output or photo folder) are different")
+        if (export != old.export) add("the export settings (what is saved, format, width, frame rate, bit depth, chunk size, output or photo folder) or the way Keylapse makes the pictures are different")
     }
 }
 

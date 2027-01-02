@@ -94,6 +94,17 @@ class FolderImportTest {
     }
 
     @Test
+    fun `the size is that of the upright picture`() {
+        assertTrue("-Orientation#" in ExifToolArguments.TAGS)
+        fun size(tags: String) = ExifToolJson.parse("""[{"SourceFile":"/x/a.ARW",$tags}]""").single().let { it.width to it.height }
+        for (n in 1..4) assertEquals(6000 to 4000, size(""""ImageWidth":6000,"ImageHeight":4000,"Orientation":$n"""))
+        for (n in 5..8) assertEquals(4000 to 6000, size(""""ImageWidth":6000,"ImageHeight":4000,"Orientation":$n"""))
+        for (n in listOf(0, 9)) assertEquals(6000 to 4000, size(""""ImageWidth":6000,"ImageHeight":4000,"Orientation":$n"""))
+        assertEquals(6000 to 4000, size(""""ImageWidth":6000,"ImageHeight":4000"""))
+        assertEquals(4000 to 6000, size(""""ExifImageWidth":6000,"ExifImageHeight":4000,"Orientation":6"""))
+    }
+
+    @Test
     fun `only supported raws are listed and the source folder is not changed`() {
         val dir = Files.createTempDirectory("keylapse-import")
         try {

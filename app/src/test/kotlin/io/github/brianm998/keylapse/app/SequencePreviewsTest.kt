@@ -6,7 +6,7 @@ import io.github.brianm998.keylapse.app.thumbs.removeOldPreviewFiles
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.project.*
-import io.github.brianm998.keylapse.render.preview.PreviewCache
+import io.github.brianm998.keylapse.render.preview.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
@@ -21,8 +21,7 @@ class SequencePreviewsTest {
     private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    /** Waits for the renders to end: one that is still writing would stop JUnit from deleting the temporary folder. */
-    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     private fun layer(vararg frames: Pair<Int, Double>) =
         KeyframeLayer(listOf(Keyframes(exposure, frames.map { Keyframe(it.first, SettingValue.Numeric(it.second)) })))
@@ -104,9 +103,9 @@ class SequencePreviewsTest {
         try {
             r.previews.setViewer(Viewport(1, null, emptyList()))
             val queues = withTimeout(10_000) { r.previews.active.filterNotNull().first() }
-            withTimeout(10_000) { queues.statuses.first { it[1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            withTimeout(10_000) { queues.statuses.first { it[1] is PreviewStatus.Ready } }
             r.previews.setViewer(Viewport(1, -1, emptyList()))
-            val result = withTimeout(10_000) { queues.statuses.first { it[-1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            val result = withTimeout(10_000) { queues.statuses.first { it[-1] is PreviewStatus.Ready } }
             assertNotEquals(result[-1], result[1])
         } finally { r.previews.close() }
     }
@@ -165,7 +164,7 @@ class SequencePreviewsTest {
             val edited = r.projects.value.withKeyframes(layer(1 to 0.0, 6 to 2.0))
             val before = r.previews.active.value!!.normal.statuses.value[6]
             r.projects.value = edited
-            until("edit rendered") { r.previews.active.value!!.normal.statuses.value[6].let { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready && it != before } }
+            until("edit rendered") { r.previews.active.value!!.normal.statuses.value[6].let { it is PreviewStatus.Ready && it != before } }
             assertEquals(finishedBefore, other.finished.get(), "no background batch finished before the edit was served")
             until("background resumes and finishes") { r.ready("other") == 6 }
         } finally { r.previews.close() }
@@ -244,6 +243,100 @@ class SequencePreviewsTest {
         } finally { blank.previews.close() }
     }
 
+    /** Runs every coroutine the moment it may run, inside the call that let it: a queue renders while it is being fed. */
+    private object AtOnce : CoroutineDispatcher() {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
+    }
+
+    /** With [AtOnce] the collector applies the inputs inside the constructor: it must find every field already set. */
+    @Test
+    fun theFirstInputsCanBeAppliedBeforeTheConstructorReturns(@TempDir dir: Path) {
+        val errors = Collections.synchronizedList(ArrayList<Throwable>())
+        val parent = CoroutineScope(AtOnce + SupervisorJob() + CoroutineExceptionHandler { _, e -> errors.add(e) })
+        val engine = Boostable(dir.resolve("out"))
+        val full = object : PreviewInputProvider {
+            override fun inputFor(job: FrameJob, detail: PreviewDetail) = PreviewInput.Full
+            override fun open(job: FrameJob, input: PreviewInput): PreviewSource? = null
+        }
+        try {
+            val previews = SequencePreviews(
+                parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+                MutableStateFlow(project(sources(dir, 3), 3, otherSetUp = false)), MutableStateFlow(false), MutableStateFlow(false),
+                dragProxies = { full },
+            )
+            assertEquals(emptyList(), errors)
+            assertNotNull(previews.active.value)
+        } finally { parent.cancelAndWait() }
+    }
+
+    @Test
+    fun boostHoldsTheNormalQueueFromTheFirstFrameItIsGiven(@TempDir dir: Path) {
+        val parent = CoroutineScope(AtOnce + SupervisorJob())
+        val engine = Boostable(dir.resolve("out"))
+        val previews = SequencePreviews(
+            parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+            MutableStateFlow(project(sources(dir, 6), 6, otherSetUp = false)), boost = MutableStateFlow(true), playing = MutableStateFlow(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            val normal = previews.queuesOf("fake")!!.normal.statuses.value
+            assertEquals(listOf(1), normal.filterValues { it is PreviewStatus.Ready }.keys.toList())
+        } finally { parent.cancelAndWait() }
+    }
+
+    @Test
+    fun theReasonIsInFailuresWhenProgressFirstSaysAnEngineRendersNothing(@TempDir dir: Path) {
+        val parent = CoroutineScope(AtOnce + SupervisorJob())
+        val engine = Boostable(dir.resolve("out"))
+        val src = sources(dir, 3)
+        val projects = MutableStateFlow(project(src, 3, otherSetUp = false))
+        val previews = SequencePreviews(
+            parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64,
+            { if (it.id == "fake") engine else error("${it.id} is not set up here") }, projects, MutableStateFlow(false), MutableStateFlow(false),
+        )
+        val seen = ArrayList<String?>()
+        try {
+            parent.launch {
+                previews.progress.collect { if (it["other"]?.unavailable != null) seen += previews.failures.value["other"] }
+            }
+            projects.value = project(src, 3)
+            assertEquals("other is not set up here", seen.firstOrNull())
+        } finally { parent.cancelAndWait() }
+    }
+
+    /** Runs one queued step at a time, in the order [pick] says: every coroutine of the previews runs on the test's thread. */
+    private class Stepped : CoroutineDispatcher() {
+        private val steps = ArrayList<Runnable>()
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { steps.add(block) }
+        fun runAll(pick: (Int) -> Int) { while (steps.isNotEmpty()) steps.removeAt(pick(steps.size)).run() }
+    }
+
+    @Test
+    fun theOtherEngineRendersWhateverOrderTheActiveOnesRendersAndWatchersRunIn(@TempDir dir: Path) {
+        val src = sources(dir, 3)
+        val stuck = (0 until 100).filter { seed ->
+            val out = dir.resolve("seed-$seed")
+            val steps = Stepped()
+            val random = java.util.Random(seed.toLong())
+            val parent = CoroutineScope(steps + SupervisorJob())
+            val log = ArrayList<Pair<String, Int>>()
+            val other = Counting(out.resolve("other"), "other", log)
+            val byId = listOf(Counting(out.resolve("fake"), "fake", log), other).associateBy { it.id }
+            val previews = SequencePreviews(
+                parent, PreviewCache(out.resolve("cache"), 100_000_000), 64, { byId.getValue(it.id) },
+                MutableStateFlow(project(src, 3)), MutableStateFlow(false), MutableStateFlow(false),
+            )
+            previews.setViewer(Viewport(1, null, emptyList()))
+            steps.runAll(random::nextInt)
+            // Nothing is left to run: a frame of the other engine that is not rendered now never will be.
+            val rendered = other.finished.get()
+            parent.cancel()
+            steps.runAll { 0 }
+            rendered != 3
+        }
+        assertEquals(emptyList(), stuck, "step orders in which the other engine never rendered")
+    }
+
     @Test
     fun oldPreviewFilesAreRemovedFromTheWorkingFolderOnly(@TempDir dir: Path) {
         val source = Files.createDirectory(dir.resolve("source"))
@@ -272,6 +365,37 @@ class SequencePreviewsTest {
         }
     }
 
+    /** Runs everything where it is asked for. `Dispatchers.Unconfined` would put nested work off until the caller is done. */
+    private object Inline : CoroutineDispatcher() {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
+    }
+
+    /** Work starts at once here, on the thread that asks for it, so a queue given frames before its hold would start them. */
+    @Test
+    fun withBoostOnFromTheStartNoOtherNormalFrameIsStarted(@TempDir dir: Path) = runBlocking {
+        val normal = Collections.synchronizedSet(HashSet<Int>())
+        val fake = Boostable(dir.resolve("out"))
+        val boostValues = checkNotNull(fake.boostValues("1.0"))
+        val engine = object : RawEngine by fake {
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                normal += jobs.filterNot { it.settings.entries.containsAll(boostValues.entries) }.map { it.index }
+                return fake.renderPreviews(jobs, longEdge)
+            }
+        }
+        val previews = SequencePreviews(
+            CoroutineScope(scope.coroutineContext + Inline), PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+            MutableStateFlow(project(sources(dir, 12), 12, otherSetUp = false)), boost = flowOf(true), playing = flowOf(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            until("the current frame, boosted and normal") {
+                val q = previews.active.value
+                listOf(q?.boosted, q?.normal).all { it?.statuses?.value?.get(1) is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready }
+            }
+            assertEquals(setOf(1), normal.toSet())
+        } finally { previews.close() }
+    }
+
     @Test
     fun withBoostOnTheNormalQueueRendersEveryFrameOnlyWhileASequencePreviewWaits(@TempDir dir: Path) = runBlocking {
         run {
@@ -287,7 +411,7 @@ class SequencePreviewsTest {
             try {
                 previews.setViewer(Viewport(1, null, emptyList()))
                 until("the boosted current frame") {
-                    previews.active.value?.boosted?.statuses?.value?.get(1) is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready
+                    previews.active.value?.boosted?.statuses?.value?.get(1) is PreviewStatus.Ready
                 }
                 delay(400)
                 assertTrue((previews.progress.value["fake"]?.ready ?: 0) < count, "Boost holds the normal queue")
