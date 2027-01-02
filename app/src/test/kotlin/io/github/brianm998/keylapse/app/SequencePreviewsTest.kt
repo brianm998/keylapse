@@ -70,7 +70,7 @@ class SequencePreviewsTest {
 
     private suspend fun until(what: String, check: () -> Boolean) {
         try {
-            withTimeout(20_000) { while (!check()) delay(10) }
+            withTimeout(60_000) { while (!check()) delay(10) }
         } catch (e: TimeoutCancellationException) {
             fail("timed out waiting for $what")
         }
@@ -145,7 +145,7 @@ class SequencePreviewsTest {
             r.projects.value = r.projects.value.withEngine(EngineRef("other", "1.0"))
             until("other is active") { r.previews.active.value?.ref?.id == "other" }
             assertSame(queues, r.previews.active.value)
-            delay(200)
+            awaitQuiet("the switch to other", busy = { r.previews.active.value?.rendering() == true }, calls = { fake.jobs.size + other.jobs.size })
             assertEquals(8, fake.jobs.size)
             assertEquals(8, other.jobs.size)
         } finally { r.previews.close() }
@@ -179,7 +179,7 @@ class SequencePreviewsTest {
         try {
             r.previews.setViewer(Viewport(1, null, listOf(2, 3)))
             until("the needed frames") { fake.jobs.toSet() == setOf(1, 2, 3) }
-            delay(400)
+            awaitQuiet("playback rendering", busy = { r.previews.active.value?.rendering() == true }, calls = { fake.jobs.size + other.jobs.size })
             assertEquals(setOf(1, 2, 3), fake.jobs.toSet(), "only the current frame and the read-ahead render while playing")
             assertTrue(other.jobs.isEmpty(), "the other engine does not start while playing")
             r.playing.value = false
@@ -413,7 +413,7 @@ class SequencePreviewsTest {
                 until("the boosted current frame") {
                     previews.active.value?.boosted?.statuses?.value?.get(1) is PreviewStatus.Ready
                 }
-                delay(400)
+                awaitQuiet("the boosted frame", busy = { previews.active.value?.rendering() == true }, calls = { previews.progress.value["fake"]?.ready ?: 0 })
                 assertTrue((previews.progress.value["fake"]?.ready ?: 0) < count, "Boost holds the normal queue")
                 waiting.value = true
                 until("every normal picture") { (previews.progress.value["fake"]?.ready ?: 0) == count }

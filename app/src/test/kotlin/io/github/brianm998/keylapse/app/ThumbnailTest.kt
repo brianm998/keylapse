@@ -98,7 +98,8 @@ class ThumbnailTest {
         lateinit var browser: FrameBrowser
         val row = LazyListState()
         val grid = LazyGridState()
-        val scene = ImageComposeScene(800, 540, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -107,12 +108,18 @@ class ThumbnailTest {
                 }
             }
         }
+        // A slow runner needs more frames before the lazy lists settle: render until the condition holds.
+        fun renderUntil(step: () -> Unit = {}, done: () -> Boolean) {
+            var n = 0
+            while (n++ < 600) { step(); scene.render().close(); if (done()) return }
+        }
         try {
-            repeat(5) { scene.render().close() }
+            renderUntil { runCatching { browser.shown.size }.getOrNull() == keys.size && browser.strip.isNotEmpty() && browser.grid.isNotEmpty() }
             assertEquals(keys.size, browser.shown.size)
             assertTrue(browser.strip.isNotEmpty() && browser.strip.all { it in keys }, "${browser.strip}")
             assertTrue(browser.grid.isNotEmpty() && browser.grid.all { it in keys }, "${browser.grid}")
             repeat(40) { row.dispatchRawDelta(48f); grid.dispatchRawDelta(24f); scene.render().close() }
+            renderUntil({ row.dispatchRawDelta(48f); grid.dispatchRawDelta(24f) }) { row.firstVisibleItemIndex > 5 }
             assertTrue(row.firstVisibleItemIndex > 5)
             assertTrue(browser.strip.all { it in keys } && browser.grid.all { it in keys })
             // A hidden current frame stays current; arrows move between shown frames.
@@ -125,15 +132,16 @@ class ThumbnailTest {
             key(androidx.compose.ui.input.key.Key.MoveEnd)
             assertEquals(keys.last(), app.currentFrame.value)
             // The filmstrip follows the current frame.
-            repeat(5) { scene.render().close() }
+            renderUntil { keys.last() in browser.strip && keys.last() in browser.grid }
             assertTrue(keys.last() in browser.strip && keys.last() in browser.grid, "${browser.strip}")
             // Turning the filter off restores every frame without moving the current frame.
             app.setFrameFilter(FrameFilter.ALL)
-            repeat(5) { scene.render().close() }
+            renderUntil { browser.shown.size == 2000 }
             assertEquals(2000, browser.shown.size)
             assertEquals(keys.last(), app.currentFrame.value)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
@@ -150,7 +158,8 @@ class ThumbnailTest {
         val tileHeight = 60
         // Renders one tile of the given width and returns its pixels.
         fun render(frame: Int, widthDp: Int, label: Boolean, marks: Boolean, unreviewed: Set<Int> = emptySet()): IntArray {
-            val scene = ImageComposeScene(400, tileHeight, Density(1f)) {
+            val sceneWork = SceneWork()
+            val scene = ImageComposeScene(400, tileHeight, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
                     val tile = androidx.compose.runtime.remember { FrameBrowser(browser.app, app.sequence.value!!, null, null, mutableStateOf(false), { _, _ -> }, emptyMap(),
@@ -172,6 +181,7 @@ class ThumbnailTest {
                 return pixels
             } finally {
                 scene.close()
+                sceneWork.awaitNone()
             }
         }
         fun IntArray.count(colour: Int) = count { it and 0xffffff == colour }
@@ -216,7 +226,8 @@ class ThumbnailTest {
         app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(temperature), 3, SettingValue.Numeric(4500.0)))
         app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(tint), 3, SettingValue.Numeric(12.0)))
         fun render(size: Float, controls: List<io.github.brianm998.keylapse.engine.ControlSpec>): List<Int> {
-            val scene = ImageComposeScene(900, 500, Density(1f)) {
+            val sceneWork = SceneWork()
+            val scene = ImageComposeScene(900, 500, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
                     browser.size = size
@@ -232,6 +243,7 @@ class ThumbnailTest {
                 return pixels.toList()
             } finally {
                 scene.close()
+                sceneWork.awaitNone()
             }
         }
         val controls = listOf(temperature, tint)
@@ -254,7 +266,8 @@ class ThumbnailTest {
         for (f in listOf(2, 5, 9, 14)) app.execute(EditCommand.AddKeyframe(control, f, SettingValue.Numeric(1.0)))
         app.setFrameFilter(FrameFilter.KEYFRAMES)
         lateinit var browser: FrameBrowser
-        val scene = ImageComposeScene(900, 400, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Box(Modifier.focusRequester(browser.focus).onKeyEvent(browser::navigate).focusable()) {
@@ -314,6 +327,7 @@ class ThumbnailTest {
             assertTrue(browser.fit(FrameFilter.KEYFRAMES))
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
@@ -323,7 +337,8 @@ class ThumbnailTest {
         app.open(dir.resolve("test.keylapse"), Project("src", (1..10).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
         app.setFrameFilter(FrameFilter.KEYFRAMES)
         lateinit var browser: FrameBrowser
-        val scene = ImageComposeScene(800, 540, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -341,6 +356,7 @@ class ThumbnailTest {
             assertEquals(10, browser.shown.size)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 

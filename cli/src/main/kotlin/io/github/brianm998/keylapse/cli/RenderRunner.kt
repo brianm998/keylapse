@@ -373,6 +373,10 @@ class RenderRunner(
                 perControl.getOrPut(name) { mutableListOf() } += Keyframe(k.frame, SettingValue.Numeric(value))
             }
         }
+        if (request.recordedDeflicker.offsets.isNotEmpty()) {
+            if ("exposure" !in byName) throw InputError("the recorded deflicker correction needs an exposure control, and this engine has none")
+            perControl.getOrPut("exposure") { mutableListOf() }
+        }
         if (request.deflicker != null) {
             if ("exposure" !in byName) throw InputError("--deflicker requires an exposure control")
             perControl.getOrPut("exposure") { mutableListOf() }
@@ -393,7 +397,7 @@ class RenderRunner(
             ranges[name] = spec.min..spec.max
             engineKeys[name] = spec.key
         }
-        return Plan(SettingsLayers(keyframes = KeyframeLayer(lists)), keys, ranges, engineKeys)
+        return Plan(SettingsLayers(keyframes = KeyframeLayer(lists), deflicker = request.recordedDeflicker), keys, ranges, engineKeys)
     }
 
     /**

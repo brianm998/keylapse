@@ -1,5 +1,9 @@
 package io.github.brianm998.keylapse.app.ui
 
+import io.github.brianm998.keylapse.app.SceneWork
+import io.github.brianm998.keylapse.app.runTestAndWait
+import io.github.brianm998.keylapse.app.settleScene
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -23,7 +27,6 @@ import io.github.brianm998.keylapse.app.ui.strip.stripPitch
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.project.*
-import kotlinx.coroutines.test.runTest
 import androidx.compose.runtime.State
 import androidx.compose.runtime.snapshots.Snapshot
 import java.awt.image.BufferedImage
@@ -164,7 +167,7 @@ class CurvesTest {
     }
 
     @Test
-    fun deflickerAmountFollowsRunClearUndoAndRedo() = runTest {
+    fun deflickerAmountFollowsRunClearUndoAndRedo() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(3))
         fun has() = app.sequence.value!!.project.let { p ->
@@ -182,13 +185,14 @@ class CurvesTest {
     }
 
     @Test
-    fun deflickerAmountLegendDrawsOffscreenAndSurvivesLegendClicks() = runTest {
+    fun deflickerAmountLegendDrawsOffscreenAndSurvivesLegendClicks() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(20))
         val m = (1..20).associateWith { -1.0 }
         app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(3 to 0.25)),
             DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
-        val scene = ImageComposeScene(1400, 200, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(1400, 200, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 120.dp, emptyMap(), null, listOf(spec)) }
         }
         try {
@@ -201,11 +205,12 @@ class CurvesTest {
             }
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun runClearUndoAndRedoSwitchTheCase() = runTest {
+    fun runClearUndoAndRedoSwitchTheCase() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(3))
         fun note() = app.sequence.value!!.project.let { deflickerNote(it.analysis, it.deflicker.offsets.isNotEmpty()) }
@@ -222,10 +227,11 @@ class CurvesTest {
     }
 
     @Test
-    fun theStripWithoutARunShowsTheNoteOffscreen() = runTest {
+    fun theStripWithoutARunShowsTheNoteOffscreen() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(20))
-        val scene = ImageComposeScene(900, 200, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 200, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 120.dp, emptyMap(), null, listOf(spec)) }
         }
         try {
@@ -235,17 +241,19 @@ class CurvesTest {
             image.close()
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun axisMatchesTheThumbnailsAtSeveralZoomLevelsAndClickSelectsAFrame() = runTest {
+    fun axisMatchesTheThumbnailsAtSeveralZoomLevelsAndClickSelectsAFrame() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
         for (stripHeight in listOf(60.dp, 100.dp, 160.dp)) {
             val state = LazyListState()
-            val scene = ImageComposeScene(900, 400, Density(1f)) {
+            val sceneWork = SceneWork()
+            val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
                     Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -273,12 +281,13 @@ class CurvesTest {
                 assertEquals(target, app.currentFrame.value, "click at $stripHeight")
             } finally {
                 scene.close()
+                sceneWork.awaitNone()
             }
         }
     }
 
     @Test
-    fun filteredCurvesLineUpWithTheFilteredThumbnailsAndClickChoosesThem() = runTest {
+    fun filteredCurvesLineUpWithTheFilteredThumbnailsAndClickChoosesThem() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         val keys = (1..2000 step 100).toList()
@@ -286,7 +295,8 @@ class CurvesTest {
         app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.KEYFRAMES)
         val stripHeight = 100.dp
         val state = LazyListState()
-        val scene = ImageComposeScene(900, 400, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 val browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -314,16 +324,18 @@ class CurvesTest {
             assertEquals(target, app.currentFrame.value)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun curvesDrawWithNoKeyframesInTheFilter() = runTest {
+    fun curvesDrawWithNoKeyframesInTheFilter() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(20))
         app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.KEYFRAMES)
-        val scene = ImageComposeScene(900, 300, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 300, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 200.dp, emptyMap(), null, listOf(spec)) }
         }
         try {
@@ -334,16 +346,18 @@ class CurvesTest {
             assertEquals(1, app.currentFrame.value)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun drawsTwoThousandFramesQuickly() = runTest {
+    fun drawsTwoThousandFramesQuickly() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(2000, 1 to 3000.0, 1500 to 6000.0))
         val state = LazyListState()
-        val scene = ImageComposeScene(900, 300, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 300, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, state, 80.dp, 200.dp, emptyMap(), null, listOf(spec)) }
         }
         try {
@@ -353,11 +367,13 @@ class CurvesTest {
             assertTrue(times[(times.size * 95) / 100] < 100)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     private fun dragScene(app: AppState, state: LazyListState, body: (ImageComposeScene, FrameAxis) -> Unit) {
-        val scene = ImageComposeScene(900, 400, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, state, 60.dp, 120.dp, emptyMap(), null, listOf(spec)) }
         }
         try {
@@ -365,6 +381,7 @@ class CurvesTest {
             body(scene, FrameAxis(state.firstVisibleItemIndex + 1, state.firstVisibleItemScrollOffset, stripPitch(60.dp).value.toInt(), 100))
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
@@ -384,12 +401,12 @@ class CurvesTest {
     }
 
     @Test
-    fun draggingAMarkerMovesTheKeyframeInOneUndoStepAndEscapeOrOccupiedChangeNothing() = runTest {
+    fun draggingAMarkerMovesTheKeyframeInOneUndoStepAndEscapeOrOccupiedChangeNothing() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0, 9 to 4000.0))
         dragScene(app, LazyListState()) { scene, axis ->
-            fun settle() = repeat(3) { scene.render().close() }
+            fun settle() = settleScene(scene)
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
                 scene.sendPointerEvent(PointerEventType.Press, Offset(axis.center(from), y),
                     buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = true))
@@ -451,7 +468,7 @@ class CurvesTest {
      * draw. This puts that store before each state read of a frame in turn, with a marker held so that it is drawn as well.
      */
     @Test
-    fun curvesStoredAtAnyPointOfADrawNeverMixWithTheEarlierOnes() = runTest {
+    fun curvesStoredAtAnyPointOfADrawNeverMixWithTheEarlierOnes() = runTestAndWait {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0))
@@ -459,7 +476,8 @@ class CurvesTest {
         // The state the calculating thread writes: the strip's curves.
         val curves = AtomicReference<State<*>?>()
         val writes = Snapshot.registerGlobalWriteObserver { if (Thread.currentThread() === metadata.worker) curves.set(it as? State<*>) }
-        val scene = ImageComposeScene(900, 400, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme { CurvesStrip(app, LazyListState(), 60.dp, 120.dp, metadata, null, listOf(spec)) }
         }
         try {
@@ -468,7 +486,7 @@ class CurvesTest {
                 SwingUtilities.invokeAndWait { Snapshot.sendApplyNotifications() }
                 return scene.render().use { Bitmap.makeFromImage(it) }
             }
-            fun settle() = repeat(3) { render().close() }
+            fun settle() = settleScene(scene)
             settle()
             val axis = FrameAxis(1, 0, stripPitch(60.dp).value.toInt(), 100)
             fun pointer(type: PointerEventType, x: Float, y: Float) = scene.sendPointerEvent(type, Offset(x, y),
@@ -525,6 +543,7 @@ class CurvesTest {
             metadata.open(1_000)
             writes.dispose()
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 }

@@ -52,6 +52,8 @@ class RawTherapeeEngine internal constructor(
         tint = ColourResponse(LogSlopes(-0.79, 0.39, -0.73), LogSlopes(-0.84, 0.34, -0.77)),
     )
 
+    override fun whiteBalanceScale(): WhiteBalanceScale = RawTherapeeWhiteBalance()
+
     override fun candidateControls(version: String) = RawTherapeeControls.entries.forVersion(version, includeUntested = true)
 
     override suspend fun detect(): Detection = withContext(Dispatchers.IO) {

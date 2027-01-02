@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Solo fast: explore, develop, fast tests, land directly. For side projects and low risk.
+# Reviewed solo: explore, develop, review by a second model, fast tests, land directly.
 schema = 1
 start = "explore"
 explored_entry = "develop"
@@ -23,6 +23,14 @@ type = "agent"
 category = "developing"
 agent = "deep"
 budget = "4h"
+next = "review"
+
+[step.review]
+type = "agent"
+category = "review"
+agent = "light"
+max_rounds = 2
+on_red = "develop"
 next = "test"
 
 [step.test]
