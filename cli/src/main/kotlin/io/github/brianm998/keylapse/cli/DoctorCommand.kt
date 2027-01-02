@@ -26,7 +26,7 @@ class DoctorCommand(
     private val source: () -> DoctorInput = ::realDoctorInput,
     private val print: (String) -> Unit = ::println,
 ) : CliktCommand(name = "doctor") {
-    override fun help(context: Context) = "Check that RawTherapee, ExifTool, FFmpeg and ffprobe are installed and usable. Lists Adobe DNG Converter and Photoshop as optional."
+    override fun help(context: Context) = "Check that RawTherapee, ExifTool, FFmpeg and ffprobe are installed and usable. Lists Adobe DNG Converter, Photoshop and Lightroom Classic as optional."
 
     override fun run() {
         val report = DoctorFormatter.format(source())

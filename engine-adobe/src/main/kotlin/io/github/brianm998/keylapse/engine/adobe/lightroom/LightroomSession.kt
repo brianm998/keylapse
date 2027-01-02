@@ -94,6 +94,33 @@ class LightroomSession(
     private var running: Running? = null
     private var stopped: String? = null
 
+    /** How many [openUserCatalogOnce] are running, one inside the other. */
+    private var held = 0
+
+    /** The user's catalog, when it still has to be opened again at the end of the outermost [openUserCatalogOnce]. */
+    private var owed: Path? = null
+
+    /**
+     * Runs [work], in which Lightroom may be started and finished several times, and opens the user's catalog again
+     * only after it. Without this the first [finish] would open it, and the next start would find Lightroom open.
+     */
+    suspend fun <T> openUserCatalogOnce(work: suspend () -> T): T {
+        mutex.withLock { held++ }
+        try {
+            return work()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                mutex.withLock {
+                    val theirs = owed
+                    if (--held == 0 && theirs != null) {
+                        owed = null
+                        if (!app.isRunning()) openAgain(theirs) // otherwise the user was quicker
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Gives the plug-in [job] and returns its result lines. [made] is any number that changes while files grow.
      * After an [EngineStoppedException] it throws the same one again, without starting Lightroom, until [finish].
@@ -283,6 +310,7 @@ class LightroomSession(
         r.exchange?.let { tidy("delete its working files") { it.deleteRecursively() } }
         if (!r.started) return
         val theirs = r.userCatalog!!
+        owed = null
         if (app.isRunning()) {
             if (elsewhere) return // the user has opened a catalog of their own
             val why = if (!denied) "" else " macOS did not let Keylapse close it: in System Settings > Privacy & Security > Automation, allow Keylapse to control Adobe Lightroom Classic."
@@ -290,6 +318,10 @@ class LightroomSession(
             return
         }
         tidy("delete its working files") { catalogFolder.deleteRecursively() }
+        if (held > 0) owed = theirs else openAgain(theirs)
+    }
+
+    private suspend fun openAgain(theirs: Path) {
         val opened = Files.isRegularFile(theirs) && try {
             app.open(theirs)
             true

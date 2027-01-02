@@ -15,8 +15,10 @@ import io.github.brianm998.keylapse.engine.adobe.AdobeInstall
 import io.github.brianm998.keylapse.engine.adobe.AdobeSource
 import io.github.brianm998.keylapse.engine.adobe.PhotoshopFinals
 import io.github.brianm998.keylapse.engine.finalsRef
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
@@ -115,6 +117,44 @@ class LightroomFinalsTest {
         nextCatalog(own) // and Lightroom still names Keylapse's
         assertIs<FrameResult.Ok>(engine.renderFinals(jobs("ok")).toList().single())
         engine.finishFinals()
+        assertEquals(listOf(own, theirs, own, theirs), app.opened.toList())
+    }
+
+    @Test fun theUsersCatalogOpensOnlyOnceAfterACheckAndARender() = runBlocking {
+        val session = session()
+        session.openUserCatalogOnce {
+            repeat(2) {
+                val engine = engine(session)
+                session.openUserCatalogOnce { engine.renderFinals(jobs("ok")).toList().also { assertIs<FrameResult.Ok>(it.single()) } }
+                engine.finishFinals()
+                assertFalse(app.open)
+                nextCatalog(own) // Lightroom now names Keylapse's
+            }
+        }
+        assertEquals(listOf(own, own, theirs), app.opened.toList())
+        assertTidy()
+    }
+
+    @Test fun theUsersCatalogOpensAgainWhenTheWorkIsCancelledOrFails() = runBlocking {
+        val session = session()
+        assertFailsWith<IllegalStateException> {
+            session.openUserCatalogOnce {
+                engine(session).run { renderFinals(jobs("ok")).toList(); finishFinals() }
+                error("the render failed")
+            }
+        }
+        assertEquals(listOf(own, theirs), app.opened.toList())
+        app.end()
+        val rendered = CompletableDeferred<Unit>()
+        val job = launch(Dispatchers.Default) {
+            session.openUserCatalogOnce {
+                engine(session).run { renderFinals(jobs("ok")).toList(); finishFinals() }
+                rendered.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        rendered.await()
+        job.cancelAndJoin()
         assertEquals(listOf(own, theirs, own, theirs), app.opened.toList())
     }
 

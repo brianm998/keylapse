@@ -46,7 +46,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion.map { generatedVersionDir })
 
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real", "lightroom-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -89,6 +89,18 @@ tasks.register<Test>("photoFormatsReal") {
     useJUnitPlatform { includeTags("photo-formats-real") }
     outputs.upToDateWhen { false }
     systemProperty("keylapse.real.formats", layout.buildDirectory.dir("formats").get().asFile.resolve("photo-formats.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: Lightroom Classic finals, Gate A of docs/plans/lightroom-finals.md. Lightroom opens on the screen.
+// Only the owner runs it, with scripts/real-checks.sh --lightroom; the report goes to cli/build/lightroom/gate-a.md.
+tasks.register<Test>("lightroomReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("lightroom-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("keylapse.real.lightroom", layout.buildDirectory.dir("lightroom").get().asFile.resolve("gate-a.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 

@@ -111,9 +111,8 @@ object AdobeApps {
         return AdobeLookupResult.Found(program, installs, selected, readiness)
     }
 
-    /** Lightroom is left out until the command line can use it (docs/plans/lightroom-finals.md, part 4). */
     fun findAll(lookup: AppLookup, userPaths: Map<AdobeProgram, Path> = emptyMap()): List<AdobeLookupResult> =
-        listOf(AdobeProgram.DNG_CONVERTER, AdobeProgram.PHOTOSHOP).map { find(it, lookup, userPaths[it]) }
+        AdobeProgram.entries.map { find(it, lookup, userPaths[it]) }
 
     /** Warnings about Camera Raw versions of the selected installs that differ. Empty when they agree or are unknown. */
     fun cameraRawWarnings(results: List<AdobeLookupResult>): List<String> {

@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1, 2 and 3 are built; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1 to 4 are built; Gate A is next, and the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -107,7 +107,7 @@ Built from a copy of a Lightroom 16.1 catalog, the result has the same structure
 
 ### Part 3: the plug-in and the session (built)
 
-Nothing in the app or the command line uses it yet, and it has not run in Lightroom itself **[UNTESTED]**.
+Nothing in the app uses it yet, and it has not run in Lightroom itself **[UNTESTED]**.
 
 - `engine-adobe/src/main/resources/lightroom/`: the plug-in. `Job.lua` describes the files it exchanges with Keylapse.
 - `LightroomSession.kt`: steps 1 to 7 of design 3, and `cleanUpAfterCrash()` for part 5.
@@ -115,29 +115,26 @@ Nothing in the app or the command line uses it yet, and it has not run in Lightr
 - `LightroomPlugin.kt`: puts the plug-in in place and takes it away. It leaves any other plug-in alone.
 - `LightroomFinals.kt`: turns a chunk into a job and opens every file. `FinalChecks.kt` holds the file checks it shares with Photoshop.
 - `RawEngine.kt`: `finishFinals()` and `EngineStoppedException`. `FinalRender.kt` and `EngineVerifier.kt` use both.
-- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps.find` knows Lightroom, but `findAll` leaves it out until part 4, and `AdobeSupport` marks it unproven until Gate A.
+- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it unproven until Gate A.
 
 Tests play every row of the table in "When something goes wrong". Most use a stand-in that runs on every system. The plug-in itself is run by the `lua` program with a made-up SDK, and those tests are skipped where `lua` is missing, as `CatalogBuilder`'s are without macOS's `sqlite3`.
 
-### Part 4: command line
+### Part 4: the command line (built)
 
-- `verify/.../EngineChoice.kt`: add `FinalsProgram` (`PHOTOSHOP`, `LIGHTROOM`, `DNG_CONVERTER`), `lightroomInstalled` in `EngineFacts`, and the program in `EngineOption`. The table of defaults does not change.
-- `cli/.../Wiring.kt`, `RenderCommand.kt`, `VerifyCommand.kt`: `--finals photoshop|lightroom`. Refuse it with RawTherapee, and refuse Lightroom in CI and pipeline runs, as `corpus run --photoshop` already is.
-- `RenderRunner.kt`: an export that first needs the 16-bit check makes two sessions in a row, or more when a sample is unsuitable. Each one ends by opening the user's catalog, and the next refuses to start while Lightroom is open. Open the user's catalog only once, at the very end.
-- `DoctorCommand.kt`: list Lightroom as optional.
-- `CorpusRender.kt`: hide Lightroom from corpus runs.
-- `scripts/real-checks.sh --lightroom`: the owner's run for Gate A. It writes a report without personal paths.
+Lightroom is used only with `--finals lightroom`; the table of defaults has not changed. It has not run in Lightroom itself **[UNTESTED]**.
 
-Done when:
-- without `--finals`, every existing command behaves as before
-- choosing Lightroom does not change the engine version of a project
-- a test proves that Lightroom cannot start when `CI` or a `MASON` variable is set.
+- `verify/.../EngineChoice.kt`: `FinalsProgram`, and the program in `EngineOption`. Asking for a program does not need a check that has passed: the check runs before the first render.
+- `keylapse render` and `keylapse verify` take `--finals photoshop|lightroom`. It is refused with RawTherapee, and Lightroom is refused when `CI` or a `MASON` variable is set (`EngineSelector.kt`).
+- `LightroomSession.openUserCatalogOnce`: the 16-bit check and the render each start and quit Lightroom, but the user's catalog is opened again only once, at the very end, also after a failure or Ctrl-C. Part 5 needs the same around a check and an export in the app.
+- Ctrl-C now lets `keylapse verify` clean up too, as `keylapse render` did.
+- `keylapse doctor` lists Lightroom as optional, and corpus runs never see it.
+- `scripts/real-checks.sh --lightroom` (`LightroomRealChecks.kt`) is the owner's run for Gate A.
 
-Testing: medium.
+The run for Gate A was rehearsed on a Mac with real raws and a stand-in for Lightroom that made its files with DNG Converter: nine starts, one opening of the user's catalog, every check passed except portrait orientation. That one showed that the DNG Converter route ignores the orientation of a raw, so its previews and 8-bit finals lie on their side **[TESTED: DNG Converter 19.1, macOS 27.2, one raw with its orientation tag changed]**. If Lightroom turns the photo, as expected, previews and finals of portrait photos differ until that is fixed.
 
 ### Gate A: the owner runs it once
 
-`./scripts/real-checks.sh --lightroom`, about 100 frames, with the owner's real catalog as the source of the structure. The app gets no Lightroom option until this passes.
+`./scripts/real-checks.sh --lightroom`, 100 frames, with the owner's real catalog as the source of the structure. Lightroom opens about ten times. The report goes to `cli/build/lightroom/gate-a.md` and names no folder or catalog; it also asks which dialogs appeared. The app gets no Lightroom option until this passes.
 
 | Must pass | Why it is open |
 |---|---|
@@ -184,7 +181,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Parts 1 to 3 are done. Then 4, Gate A, 5, 6, Gate B.
+Parts 1 to 4 are done. Then Gate A, 5, 6, Gate B.
 
 ## Speed, later
 
