@@ -178,7 +178,7 @@ class DeflickerPanelTest {
         }
     }
 
-    /** A project of six frames, frames 1 and 2 not yet reviewed, and an engine that waits at frame 2 until [gate] opens. */
+    /** A project of six frames, frames 1 and 2 not yet reviewed, and an engine that waits at frame 2 until [gate] opens (it delegates to the fake for every other member). */
     private class Gated(val root: java.nio.file.Path, val scope: CoroutineScope) {
         val gate = CompletableDeferred<Unit>()
         val reached = CompletableDeferred<Unit>()
