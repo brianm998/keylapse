@@ -646,7 +646,7 @@ class RealWorkflowTest {
                     }
                     val steps = verdict("Steps estimate", c.stepsLeft)
                     val waiting = if (w.label.startsWith("Deflicker switch") || w.label.startsWith("first") || w.label.startsWith("after Update")) verdict("Preview Sequence estimate", c.waitingLeft) else "n/a"
-                    judged += "| ${w.label} | ${c.percent}% | ${c.ready} | %.0f s | $steps | $waiting |".format(realLeft)
+                    judged += "| ${w.label} | ${c.percent}% | ${c.ready} | ${"%.0f".format(realLeft)} s | $steps | $waiting |"
                 }
             }
             failures += missed.map { "MISSED: $it" }
