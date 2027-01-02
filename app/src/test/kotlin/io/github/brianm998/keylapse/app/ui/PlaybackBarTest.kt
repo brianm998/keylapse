@@ -121,7 +121,7 @@ class PlaybackBarTest {
     }
 
     @Test
-    fun theStaleNoticeAndUpdatingKeepTheSelectorVisibleAtTheMinimumWidth() = runTest {
+    fun theStaleNoticeAndUpdatingKeepTheSelectorVisibleAtTheMinimumWidth() = runTestAndWait {
         val app = AppState(backgroundScope)
         val base = twoEngines()
         val analysis = io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis(
@@ -130,7 +130,8 @@ class PlaybackBarTest {
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), base.withDeflicker(DeflickerLayer(mapOf(1 to 0.1)), analysis))
         val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
         val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
-        val scene = ImageComposeScene(640, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
@@ -149,6 +150,7 @@ class PlaybackBarTest {
             try { assertTrue(image.width == 640 && image.height == 34) } finally { image.close() }
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
