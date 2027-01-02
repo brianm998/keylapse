@@ -88,6 +88,8 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
                 }
             }
             Action(if (result == null) "Start" else "Run again", click = start)
+            // Offered after a run, never started by itself: it plays the corrected pictures from frame 1.
+            if (result != null && result.state != DeflickerState.STALE) Action("Preview Sequence") { app.sequencePreview.request() }
             if (result != null || project.deflicker.offsets.isNotEmpty()) {
                 Action("Clear") { app.execute(EditCommand.ClearDeflicker) }
             }

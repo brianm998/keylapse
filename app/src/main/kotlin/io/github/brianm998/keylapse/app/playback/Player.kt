@@ -18,6 +18,17 @@ internal class Player(private val app: AppState, val count: Int) {
     fun play() {
         if (count == 0) return
         if (app.currentFrame.value == count) app.setCurrentFrame(1)
+        start()
+    }
+
+    /** Plays the whole sequence from frame 1, whatever the current frame is. The main view follows [play]'s rule. */
+    fun playFromStart() {
+        if (count == 0) return
+        app.setCurrentFrame(1)
+        start()
+    }
+
+    private fun start() {
         // Popped out, the frame window already shows the frame: leave the main view alone and do not raise the window.
         if (!app.frameDetached.value) app.setViewMode(ViewMode.FRAME)
         previous = null
