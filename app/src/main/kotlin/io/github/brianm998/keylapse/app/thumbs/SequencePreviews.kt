@@ -466,6 +466,12 @@ internal class SequencePreviews(
                     else -> Reach.ALL
                 },
             )
+            val values = q.boostValues
+            val on = (isActive || isVersus) && inputs.boost && values != null
+            // Boosted visible frames must not wait behind the normal queue's other work.
+            // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
+            // The hold is set before the frames, so the first batch already respects it.
+            q.normal.setHold(on && !(isActive && inputs.sequenceWaiting))
             if (q.appliedRecord != record) {
                 val jobs = PreviewJobs(p, q.controls)
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
@@ -475,11 +481,6 @@ internal class SequencePreviews(
             val base = beforeFrame.takeIf { isActive }
             q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
-            val values = q.boostValues
-            val on = (isActive || isVersus) && inputs.boost && values != null
-            // Boosted visible frames must not wait behind the normal queue's other work.
-            // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
-            q.normal.setHold(on && !(isActive && inputs.sequenceWaiting))
             if (!on || values == null) {
                 q.boosted.setFrames(emptyList())
                 q.boostedBefore.setFrames(emptyList())
