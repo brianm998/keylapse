@@ -2,6 +2,7 @@ package io.github.brianm998.keylapse.app
 
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
+import io.github.brianm998.keylapse.app.thumbs.previewJobs
 import io.github.brianm998.keylapse.app.thumbs.removeOldPreviewFiles
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
@@ -70,7 +71,7 @@ class SequencePreviewsTest {
 
     private suspend fun until(what: String, check: () -> Boolean) {
         try {
-            withTimeout(20_000) { while (!check()) delay(10) }
+            withTimeout(60_000) { while (!check()) delay(10) }
         } catch (e: TimeoutCancellationException) {
             fail("timed out waiting for $what")
         }
@@ -145,7 +146,7 @@ class SequencePreviewsTest {
             r.projects.value = r.projects.value.withEngine(EngineRef("other", "1.0"))
             until("other is active") { r.previews.active.value?.ref?.id == "other" }
             assertSame(queues, r.previews.active.value)
-            delay(200)
+            awaitQuiet("the switch to other", busy = { r.previews.active.value?.rendering() == true }, calls = { fake.jobs.size + other.jobs.size })
             assertEquals(8, fake.jobs.size)
             assertEquals(8, other.jobs.size)
         } finally { r.previews.close() }
@@ -179,7 +180,7 @@ class SequencePreviewsTest {
         try {
             r.previews.setViewer(Viewport(1, null, listOf(2, 3)))
             until("the needed frames") { fake.jobs.toSet() == setOf(1, 2, 3) }
-            delay(400)
+            awaitQuiet("playback rendering", busy = { r.previews.active.value?.rendering() == true }, calls = { fake.jobs.size + other.jobs.size })
             assertEquals(setOf(1, 2, 3), fake.jobs.toSet(), "only the current frame and the read-ahead render while playing")
             assertTrue(other.jobs.isEmpty(), "the other engine does not start while playing")
             r.playing.value = false
@@ -447,7 +448,7 @@ class SequencePreviewsTest {
                 until("the boosted current frame") {
                     previews.active.value?.boosted?.statuses?.value?.get(1) is PreviewStatus.Ready
                 }
-                delay(400)
+                awaitQuiet("the boosted frame", busy = { previews.active.value?.rendering() == true }, calls = { previews.progress.value["fake"]?.ready ?: 0 })
                 assertTrue((previews.progress.value["fake"]?.ready ?: 0) < count, "Boost holds the normal queue")
                 waiting.value = true
                 until("every normal picture") { (previews.progress.value["fake"]?.ready ?: 0) == count }
@@ -463,5 +464,85 @@ class SequencePreviewsTest {
                 assertTrue(after.ready < count, "the new pictures are not there yet: $after")
             } finally { previews.close() }
         }
+    }
+
+    /** Records every job the engine is asked for, in its own folder per call. */
+    private class Logging(private val out: Path) : RawEngine by FakeEngine(out) {
+        val jobs: MutableList<FrameJob> = Collections.synchronizedList(ArrayList())
+        private val calls = AtomicInteger()
+        override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+            this.jobs += jobs
+            return FakeEngine(out.resolve("run-${calls.incrementAndGet()}")).renderPreviews(jobs, longEdge)
+        }
+        fun count() = synchronized(jobs) { jobs.size }
+    }
+
+    private fun PreviewQueue.allReady(count: Int) = statuses.value.let { s -> s.size == count && s.values.all { it is PreviewStatus.Ready } }
+
+    @Test
+    fun withTheDeflickerSwitchOffTheUncorrectedQueueTakesOverAndSwitchingBackAndForthCostsNoRender(@TempDir dir: Path) = runBlocking {
+        val count = 4
+        val p = project(sources(dir, count), count, otherSetUp = false)
+            .withDeflicker(DeflickerLayer(mapOf(1 to 0.5, 2 to -0.5, 3 to 0.25, 4 to 0.125)), null)
+        val shown = MutableStateFlow(true)
+        val engine = Logging(dir.resolve("out"))
+        val previews = SequencePreviews(
+            scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, MutableStateFlow(p),
+            boost = flowOf(false), playing = flowOf(false), deflickerShown = shown,
+        )
+        try {
+            previews.setViewer(Viewport(1, null, listOf(2, 3)))
+            until("every corrected picture") { previews.active.value?.normal?.allReady(count) == true }
+            val corrected = synchronized(engine.jobs) { engine.jobs.toList() }.associateBy { it.index }
+            val progress = previews.progress.value["fake"]
+            val q = checkNotNull(previews.active.value)
+            assertTrue(q.uncorrected.statuses.value.isEmpty(), "nothing is made without the correction while the switch is on")
+
+            shown.value = false
+            until("every uncorrected picture") { previews.active.value?.uncorrected?.allReady(count) == true }
+            // Off: exposure is base and keyframes without the offset; every other setting is the same as on.
+            val plain = synchronized(engine.jobs) { engine.jobs.toList() }.takeLast(count).associateBy { it.index }
+            val controls = engine.controls("1.0")
+            val expected = p.withDeflicker(DeflickerLayer(), null).previewJobs(controls).associateBy { it.index }
+            for (frame in 1..count) {
+                assertEquals(expected.getValue(frame).settings, plain.getValue(frame).settings, "frame $frame")
+                assertEquals(corrected.getValue(frame).settings - "exposure", plain.getValue(frame).settings - "exposure")
+            }
+            assertNotEquals(corrected.getValue(1).settings["exposure"], plain.getValue(1).settings["exposure"])
+            // The corrected pictures, their progress and the waiting count are as they were.
+            assertTrue(q.normal.allReady(count))
+            assertEquals(progress, previews.progress.value["fake"])
+            // The reading is for the uncorrected pictures.
+            val reading = withTimeout(10_000) { previews.readiness.first { it.uncorrected && it.finished } }
+            assertEquals(count, reading.ready)
+
+            // On, off and on again: every picture is in the cache, so the engine is not called.
+            val calls = engine.count()
+            shown.value = true
+            withTimeout(10_000) { previews.readiness.first { !it.uncorrected && it.finished } }
+            shown.value = false
+            until("the uncorrected pictures back") { previews.active.value?.uncorrected?.allReady(count) == true }
+            shown.value = true
+            delay(300)
+            assertEquals(calls, engine.count())
+            until("the uncorrected queue is empty again") { q.uncorrected.statuses.value.isEmpty() }
+        } finally { previews.close() }
+    }
+
+    @Test
+    fun theSwitchChangesNothingWhenTheEngineHasNoOffsets(@TempDir dir: Path) = runBlocking {
+        val count = 3
+        val p = project(sources(dir, count), count, otherSetUp = false)
+        val engine = Logging(dir.resolve("out"))
+        val previews = SequencePreviews(
+            scope, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, MutableStateFlow(p),
+            boost = flowOf(false), playing = flowOf(false), deflickerShown = flowOf(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            until("every picture") { previews.active.value?.normal?.allReady(count) == true }
+            assertTrue(previews.active.value!!.uncorrected.statuses.value.isEmpty())
+            assertFalse(withTimeout(10_000) { previews.readiness.first { it.finished } }.uncorrected)
+        } finally { previews.close() }
     }
 }

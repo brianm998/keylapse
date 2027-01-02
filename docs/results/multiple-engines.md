@@ -8,7 +8,7 @@ Evidence: [TESTED] for RawTherapee and Adobe through DNG Converter's 8-bit route
 
 ## Keyframes
 - RawTherapee keyframe frames: [1, 15, 30]; Adobe after Re-create: [1, 15, 30] (the same)
-- Adobe tint after Re-create: [0.0, 0.0, 0.0], default 0.0 (neutral)
+- Adobe tint after Re-create: [0.0, 0.0, 0.0], default 0.0 (neutral). This run was made before Re-create converted temperature and tint; it now converts them, so tint is no longer the default.
 - One Adobe value changed: exposure at frame 15, 0.40 to 0.90; RawTherapee's keyframes unchanged
 
 ## Videos

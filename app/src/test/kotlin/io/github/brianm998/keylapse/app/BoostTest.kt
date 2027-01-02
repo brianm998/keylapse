@@ -199,7 +199,7 @@ class BoostTest {
         val app = AppState(this)
         for (meta in listOf(true, false)) {
             val commands = shortcuts(meta, app) {}
-            assertEquals(commands.size, commands.map { it.keys }.distinct().size)
+            assertEquals(commands.count { it.keys != null }, commands.mapNotNull { it.keys }.distinct().size)
             val boost = commands.single { it.label == "Boost" }
             assertEquals("View", boost.menu)
             assertEquals(KeyShortcut(Key.B, meta = meta, ctrl = !meta), boost.keys)

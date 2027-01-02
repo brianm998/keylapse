@@ -31,8 +31,8 @@ internal fun switchEngineTitle(pending: PendingSwitch): String =
 /** Why the keyframes have to be looked at again. */
 internal fun switchEngineExplanation(pending: PendingSwitch): String =
     "${pending.name} has no keyframes for this sequence yet. Re-create makes them on the same " +
-        "${if (pending.keyframeFrames == 1) "frame" else "frames"}, with exposure and temperature taken from the current engine and tint " +
-        "at the default. The same settings can look different in another engine, so go through the keyframes again and adjust them. " +
+        "${if (pending.keyframeFrames == 1) "frame" else "frames"}, with exposure taken from the current engine and temperature and tint " +
+        "converted to look similar. The conversion is a starting point, so go through the keyframes again and adjust them. " +
         "The current engine keeps its keyframes. Cancel keeps the current engine."
 
 /** The switch question, drawn inside the window (never as a window of its own, so it renders offscreen). */

@@ -1,5 +1,8 @@
 package io.github.brianm998.keylapse.app.ui
 
+import io.github.brianm998.keylapse.app.SceneWork
+import io.github.brianm998.keylapse.app.runTestAndWait
+
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.foundation.focusable
@@ -27,17 +30,17 @@ import io.github.brianm998.keylapse.app.thumbs.rememberBrowser
 import io.github.brianm998.keylapse.app.ui.shell.Playback
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.project.*
-import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 class PlaybackBarTest {
     @Test
-    fun selectorStaysVisibleAndClickableAtTheMinimumWindowWidth() = runTest {
+    fun selectorStaysVisibleAndClickableAtTheMinimumWindowWidth() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
             Project("/photos/seq", (1..30).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
-        val scene = ImageComposeScene(640, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(null, browser) }
@@ -81,16 +84,18 @@ class PlaybackBarTest {
             assertEquals(FrameFilter.ALL, app.frameFilter.value)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun waitingForASequencePreviewKeepsTheSelectorVisibleAtTheMinimumWidth() = runTest {
+    fun waitingForASequencePreviewKeepsTheSelectorVisibleAtTheMinimumWidth() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), twoEngines())
         val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
         val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
-        val scene = ImageComposeScene(640, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
@@ -111,6 +116,82 @@ class PlaybackBarTest {
             assertTrue(waiting.last().last <= 640 - 14)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
+        }
+    }
+
+    @Test
+    fun theDeflickerSwitchFitsAtTheMinimumWidthOnOrOffAndIsInertWithoutOffsets() = runTestAndWait {
+        val app = AppState(backgroundScope, saveFile = { _, _ -> })
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
+            twoEngines().withDeflicker(DeflickerLayer(mapOf(1 to 0.1)), null))
+        val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(viewer, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            val on = filled(scene, 640)
+            assertTrue(on.isNotEmpty() && on.last().last <= 640 - 14, "the selector fits with the switch on: $on")
+            app.setDeflickerShown(false)
+            settle()
+            val off = filled(scene, 640)
+            assertEquals(on.map { it.first }.size, off.map { it.first }.size)
+            assertTrue(off.isNotEmpty() && off.last().last <= 640 - 14, "the selector fits with the switch off: $off")
+            // The switch is a view setting: it made no history step and no project change.
+            assertEquals(0, app.history.value?.entries?.size)
+            // Clear: no offsets, so the switch is inert and on again; the bar still fits.
+            app.execute(io.github.brianm998.keylapse.app.state.EditCommand.ClearDeflicker)
+            app.setDeflickerShown(false)
+            assertTrue(app.deflickerShown.value)
+            settle()
+            val cleared = filled(scene, 640)
+            assertTrue(cleared.isNotEmpty() && cleared.last().last <= 640 - 14, "the selector fits without offsets: $cleared")
+        } finally {
+            scene.close()
+            sceneWork.awaitNone()
+        }
+    }
+
+    @Test
+    fun theStaleNoticeAndUpdatingKeepTheSelectorVisibleAtTheMinimumWidth() = runTestAndWait {
+        val app = AppState(backgroundScope)
+        val base = twoEngines()
+        val analysis = io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis(
+            emptyMap(), io.github.brianm998.keylapse.core.deflicker.Smoothing.Auto, null,
+            io.github.brianm998.keylapse.core.deflicker.DeflickerState.STALE)
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), base.withDeflicker(DeflickerLayer(mapOf(1 to 0.1)), analysis))
+        val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(viewer, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            assertEquals("Deflicker is out of date", io.github.brianm998.keylapse.app.state.deflickerNotice(app.sequence.value!!.project))
+            val stale = filled(scene, 640)
+            assertTrue(stale.isNotEmpty() && stale.last().last <= 640 - 14, "the selector fits: $stale")
+            // Offscreen picture of the bar with the notice.
+            val image = scene.render()
+            try { assertTrue(image.width == 640 && image.height == 34) } finally { image.close() }
+        } finally {
+            scene.close()
+            sceneWork.awaitNone()
         }
     }
 
@@ -140,7 +221,7 @@ class PlaybackBarTest {
     }
 
     @Test
-    fun engineControlFollowsWhichEnginesAreSetUpAndTheirCountsAndSwitches() = runTest {
+    fun engineControlFollowsWhichEnginesAreSetUpAndTheirCountsAndSwitches() = runTestAndWait {
         val app = AppState(backgroundScope)
         val file = java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse")
         app.open(file, twoEngines(second = false))
@@ -148,7 +229,8 @@ class PlaybackBarTest {
             mapOf("rawtherapee" to EngineProgress(30, 0, 0), "adobe" to EngineProgress(30, 0, 0)),
         )
         val history = app.history.value?.entries?.size
-        val scene = ImageComposeScene(900, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
@@ -200,11 +282,12 @@ class PlaybackBarTest {
             assertEquals(1, filled(scene, 900).size)
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
     @Test
-    fun narrowBarWithBothCountsAndTheKeyframeCountShowsNothingClippedOrOverlapping() = runTest {
+    fun narrowBarWithBothCountsAndTheKeyframeCountShowsNothingClippedOrOverlapping() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), twoEngines(832))
         app.setFrameFilter(FrameFilter.KEYFRAMES)
@@ -212,7 +295,8 @@ class PlaybackBarTest {
             mapOf("rawtherapee" to EngineProgress(412, 420, 0), "adobe" to EngineProgress(18, 800, 0)),
         )
         fun controls(width: Int): List<IntRange> {
-            val scene = ImageComposeScene(width, 34, Density(1f)) {
+            val sceneWork = SceneWork()
+            val scene = ImageComposeScene(width, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     rememberBrowser(app)?.let { browser ->
                         val model = remember { EngineSwitchModel(app, progress) {} }
@@ -225,6 +309,7 @@ class PlaybackBarTest {
                 return filled(scene, width)
             } finally {
                 scene.close()
+                sceneWork.awaitNone()
             }
         }
         val narrow = controls(640)
@@ -247,7 +332,7 @@ class PlaybackBarTest {
     }
 
     @Test
-    fun controlsKeepTheirPositionsWhileTheCurrentFrameMovesInBothModes() = runTest {
+    fun controlsKeepTheirPositionsWhileTheCurrentFrameMovesInBothModes() = runTestAndWait {
         val app = AppState(backgroundScope)
         val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
         val record = EngineRecord(version = "1", keyframes = KeyframeLayer(listOf(Keyframes(key,
@@ -256,7 +341,8 @@ class PlaybackBarTest {
             Project("/photos/seq", (1..30).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("rawtherapee", "1"),
                 engines = mapOf("adobe" to record, "rawtherapee" to record)))
         val progress = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, EngineProgress>())
-        val scene = ImageComposeScene(900, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) {} }
@@ -281,6 +367,7 @@ class PlaybackBarTest {
             }
         } finally {
             scene.close()
+            sceneWork.awaitNone()
         }
     }
 
@@ -295,12 +382,13 @@ class PlaybackBarTest {
     }
 
     @Test
-    fun goingToAFrameByNumberFromTheFrameIndex() = runTest {
+    fun goingToAFrameByNumberFromTheFrameIndex() = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
             Project("/photos/seq", (1..300).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 300, backgroundScope)
-        val scene = ImageComposeScene(900, 34, Density(1f)) {
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     Box(Modifier.onKeyEvent(browser::navigate).focusRequester(browser.focus).focusable()) { Playback(viewer, browser) }

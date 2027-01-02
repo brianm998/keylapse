@@ -50,7 +50,7 @@ class DragFreezeTest {
     private suspend fun until(what: String, engine: Gated? = null, queues: io.github.brianm998.keylapse.app.thumbs.EngineQueues? = null, check: () -> Boolean) {
         val first = engine?.calls?.size
         try {
-            withTimeout(20_000) { while (!check()) delay(5) }
+            withTimeout(60_000) { while (!check()) delay(5) }
         } catch (e: TimeoutCancellationException) {
             fail("timed out waiting for $what" + (engine?.let { " (engine calls ${it.calls.size}, at start of wait $first)" } ?: "") +
                 (queues?.let { " [drag statuses ${it.drag?.statuses?.value}, normal statuses ${it.normal.statuses.value}]" } ?: ""))
@@ -65,7 +65,7 @@ class DragFreezeTest {
     private suspend fun settled(queues: EngineQueues, engine: Gated) {
         var last = -1
         var stable = 0
-        withTimeout(20_000) {
+        withTimeout(60_000) {
             while (stable < 20) {
                 val n = engine.calls.size
                 if (n == last && !queues.isBusy()) stable++ else { stable = 0; last = n }

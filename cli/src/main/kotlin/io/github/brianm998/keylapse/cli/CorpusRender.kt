@@ -79,7 +79,7 @@ class RenderRunnerCaseRenderer(wiring: Wiring, photoshop: Boolean = false) : Cas
         val log = ArrayList<String>()
         val notes = ArrayList<String>()
         val settings = job.settings
-        if (settings.deflicker.offsets.isNotEmpty()) notes += "the recorded deflicker offsets are not applied: the render path measures deflicker itself"
+        if (settings.deflicker.offsets.isEmpty()) notes += "no deflicker correction is recorded for this engine"
         val request = RenderRequest(
             folder = job.framesDir,
             out = job.videoFile,
@@ -89,7 +89,8 @@ class RenderRunnerCaseRenderer(wiring: Wiring, photoshop: Boolean = false) : Cas
             workBase = job.workDir,
             engine = EngineKind.parse(settings.engine.id),
             restart = true,
-            save = if (job.videoFile != null) SaveMode.BOTH else SaveMode.PHOTOS,
+            recordedDeflicker = settings.deflicker,
+            save =if (job.videoFile != null) SaveMode.BOTH else SaveMode.PHOTOS,
             photosDir = job.photosDir,
         )
         val exit = runBlocking { RenderRunner({ wiring }, { log += it }, { log += it }).run(request) }

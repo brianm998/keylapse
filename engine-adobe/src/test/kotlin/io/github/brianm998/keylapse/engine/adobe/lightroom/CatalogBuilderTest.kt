@@ -21,7 +21,9 @@ import kotlin.test.assertTrue
 class CatalogBuilderTest {
     private val sqlite = Path.of("/usr/bin/sqlite3")
     private val root: Path = createTempDirectory("keylapse-catalog")
-    private val theirs = Files.createDirectories(root.resolve("Ann's \"Été\" 100% #1?"))
+    // Windows refuses a quote or a question mark in a file name; the other systems keep them.
+    private val oddName = if (System.getProperty("os.name").startsWith("Windows")) "Ann's Été 100% #1" else "Ann's \"Été\" 100% #1?"
+    private val theirs = Files.createDirectories(root.resolve(oddName))
     private val source = theirs.resolve("It's mine é.lrcat")
     private val target = root.resolve("cache").resolve("Keylapse.lrcat")
 
