@@ -2,7 +2,9 @@ package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.project.ProjectFile
+import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.FakeEngine
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
@@ -40,7 +42,10 @@ private class CheckableEngine(
     private val obeys: Boolean,
     private val blownOut: (Path) -> Boolean = { false },
     private val formats: Set<PhotoFormat> = PhotoFormat.entries.toSet(),
+    private val maker: FinalsMaker? = null,
 ) : RawEngine by fake {
+    override suspend fun separateFinalsMaker() = maker
+
     override fun supportedFormats(): Set<PhotoFormat> = formats
 
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
@@ -83,6 +88,7 @@ class RenderCommandTest {
     private var joined: ExpectedVideo? = null
     private var engineFormats: Set<PhotoFormat> = PhotoFormat.entries.toSet()
     private var encoderFails = false
+    private var maker: FinalsMaker? = null
     private var hevcReady = false
     private var onEncode: () -> Unit = {}
     private val log = StringBuilder()
@@ -116,12 +122,17 @@ class RenderCommandTest {
     }
 
     private var facts: io.github.brianm998.keylapse.verify.EngineFacts? = null
+    private var environment = emptyMap<String, String>()
+    private val chosen = mutableListOf<io.github.brianm998.keylapse.verify.EngineOption>()
+    private val runs = mutableListOf<String>()
 
     private fun wiring() = Wiring(
         engines = facts?.let { f ->
             EngineSet(
                 facts = { f },
+                asOneRun = { work -> runs += "start"; work().also { runs += "end" } },
                 engineFor = { option, dir ->
+                    chosen += option
                     val fake = FakeEngine(dir)
                     CheckableEngine(dir, fake, renders, obeys, formats = engineFormats).also { check(!option.isEightBitFinal) }
                 },
@@ -130,7 +141,7 @@ class RenderCommandTest {
         engineFor = { dir ->
             val fake = FakeEngine(dir)
             faults.forEach { (i, f) -> fake.inject(i, f) }
-            CheckableEngine(dir, fake, renders, obeys, blownOut, engineFormats)
+            CheckableEngine(dir, fake, renders, obeys, blownOut, engineFormats, maker)
         },
         encoder = encoder,
         metadata = {
@@ -144,6 +155,7 @@ class RenderCommandTest {
         verificationFolder = state.resolve("verification"),
         defaultWorkBase = state.resolve("cache"),
         disk = DiskSpace { Long.MAX_VALUE },
+        environment = environment,
     )
 
     private fun cli(vararg args: String): Pair<Int, String> {
@@ -223,6 +235,28 @@ class RenderCommandTest {
         assertEquals(0, code2, text2)
         assertFalse("first time" in text2)
         assertEquals(before, snapshot())
+    }
+
+    @Test fun aSeparateFinalsProgramIsCheckedAndNamedOnItsOwn() {
+        assertEquals(0, cli(*base).first)
+        Files.delete(movie())
+        // The engine has passed, but that says nothing about another program making the finals.
+        maker = FinalsMaker("other-finals", Detection.Installed("16.1", Path.of("other")))
+        val (code, text) = cli(*base)
+        assertEquals(0, code, text)
+        assertTrue("Checking other-finals 16.1 for the first time" in text, text)
+        assertTrue("Engine: other-finals 16.1; final bit depth: 16-bit" in text, text)
+        Files.delete(movie())
+        // Going back needs no new check.
+        maker = null
+        val (code2, text2) = cli(*base)
+        assertEquals(0, code2, text2)
+        assertFalse("first time" in text2, text2)
+        maker = FinalsMaker("other-finals", Detection.NotInstalled)
+        Files.delete(movie())
+        val (code3, text3) = cli(*base)
+        assertEquals(EXIT_FAILED, code3, text3)
+        assertTrue("other-finals" in text3 && "not installed" in text3, text3)
     }
 
     @Test fun aBlownOutFirstFrameDoesNotStopTheEngineCheck() {
@@ -474,6 +508,56 @@ class RenderCommandTest {
         assertTrue("RawTherapee is not installed" in text, text)
         assertFalse(Files.exists(movie()))
         assertEquals(EXIT_USAGE, cli(*base, "--engine", "darktable").first)
+    }
+
+    private fun verify(vararg args: String): Pair<Int, String> {
+        val text = StringBuilder()
+        val code = runCli(
+            listOf("verify") + args, out = { text.appendLine(it) }, err = { text.appendLine(it) },
+            command = buildCli(verify = VerifyCommand(::wiring, { text.appendLine(it) }, { text.appendLine(it) })),
+        )
+        return code to text.toString()
+    }
+
+    @Test fun finalsOptionChoosesLightroomForTheCheckAndTheRenderInOneRun() {
+        facts = machine(rt = true, dng = true).copy(lightroomInstalled = true)
+        val (code, text) = cli(*base, "--finals", "lightroom")
+        assertEquals(0, code, text)
+        assertTrue("Checking" in text, text)
+        assertEquals(setOf(io.github.brianm998.keylapse.verify.FinalsProgram.LIGHTROOM), chosen.map { it.finalsProgram }.toSet())
+        assertEquals(listOf("start", "end"), runs)
+        val (verified, t) = verify(source.toString(), "--finals", "lightroom")
+        assertEquals(0, verified, t)
+        chosen.clear()
+        Files.delete(movie())
+        assertEquals(0, cli(*base).first)
+        assertTrue(chosen.none { it.finalsProgram != null }, "without --finals the default has not changed")
+    }
+
+    @Test fun lightroomNeverStartsInAnAutomatedRun() {
+        facts = machine(rt = true, dng = true).copy(lightroomInstalled = true)
+        for (name in listOf("CI", "MASON_TASK")) {
+            environment = mapOf(name to "1")
+            for ((code, text) in listOf(cli(*base, "--finals", "lightroom"), verify(source.toString(), "--finals", "lightroom"))) {
+                assertEquals(EXIT_USAGE, code, text)
+                assertTrue("automated run" in text, text)
+            }
+        }
+        assertTrue(chosen.isEmpty(), "no engine was even built")
+    }
+
+    @Test fun finalsOptionIsRefusedWhereItCannotWork() {
+        facts = machine(rt = true, dng = true).copy(lightroomInstalled = true)
+        fun refused(part: String, vararg extra: String) = cli(*base, *extra).let { (code, text) ->
+            assertEquals(EXIT_USAGE, code, text)
+            assertTrue(part in text, text)
+        }
+        refused("RawTherapee makes its own", "--engine", "rawtherapee", "--finals", "lightroom")
+        refused("use photoshop or lightroom", "--finals", "darktable")
+        refused("Photoshop is not installed", "--finals", "photoshop")
+        facts = null
+        refused("--finals is not available", "--finals", "lightroom")
+        assertEquals(0, renders.get())
     }
 
     @Test fun engineOptionNeedsAnEngineSet() {

@@ -1,7 +1,10 @@
 package io.github.brianm998.keylapse.render
 
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.engine.Detection
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.engine.RawEngine
 import io.github.brianm998.keylapse.video.FrameRate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -93,6 +96,55 @@ class ResumeRenderTest {
         val events = render(out, restart = true).toList()
         assertEquals(RenderEvent.Complete(out), events.last())
         assertTrue(events.none { it is RenderEvent.Resumed })
+    }
+
+    @Test fun refusesWhenTheWayPicturesAreMadeChanged() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        val raised: (Path) -> RawEngine = { dir ->
+            object : RawEngine by ResumeFixtures.engines()(dir) {
+                override val finalsRevision = 2
+            }
+        }
+        val events = render(out, raised).toList()
+        assertTrue("the way Keylapse makes the pictures" in assertIs<RenderEvent.ResumeRefused>(events.last()).differences.single())
+    }
+
+    /** The usual engines with their finals made by another program. */
+    private fun withMaker(version: () -> String, beforeChunk: suspend (Int) -> Unit = {}): (Path) -> RawEngine {
+        val engines = ResumeFixtures.engines(beforeChunk = beforeChunk)
+        return { dir ->
+            object : RawEngine by engines(dir) {
+                override suspend fun separateFinalsMaker() = FinalsMaker("other-finals", Detection.Installed(version(), Path.of("other")))
+            }
+        }
+    }
+
+    @Test fun theJournalNamesTheEngineItselfUnlessAnotherProgramMakesTheFinals() = runBlocking {
+        val out = root.resolve("movie.mov")
+        fun made() = (RenderJournal.read(journal) as RenderJournal.Read.Found).journal.fingerprint.let { it.engine to it.version }
+        interruptAt(1, out)
+        assertEquals("fake" to "1.0", made())
+        val stopping = withMaker({ "16.1" }) { if (it == 1) throw CancellationException("stop") }
+        assertFailsWith<CancellationException> { render(out, stopping, restart = true).collect { } }
+        assertEquals("other-finals" to "16.1", made())
+        assertEquals(RenderEvent.Complete(out), render(out, withMaker({ "16.1" }), lockedVersion = "16.1").last())
+        assertEquals(reference(), Files.readString(out))
+    }
+
+    @Test fun finalsOfTwoProgramsAreNeverMixed() = runBlocking {
+        val out = root.resolve("movie.mov")
+        interruptAt(2, out)
+        // The same version number in both, so only the program differs.
+        assertIs<RenderEvent.ResumeRefused>(render(out, withMaker({ "1.0" })).last())
+        assertFalse(Files.exists(out))
+    }
+
+    @Test fun theLockedVersionIsThatOfTheProgramMakingTheFinals() = runBlocking {
+        val out = root.resolve("movie.mov")
+        var version = "16.1"
+        val failed = assertIs<RenderEvent.Failed>(render(out, withMaker({ version }) { if (it == 1) version = "16.2" }, lockedVersion = "16.1").last())
+        assertTrue("other-finals" in failed.reason && "16.1" in failed.reason && "16.2" in failed.reason, failed.reason)
     }
 
     /** An export stopped before two controls were added has frame settings with two entries fewer: it is refused, never mixed. */

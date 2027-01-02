@@ -7,12 +7,17 @@ import io.github.brianm998.keylapse.engine.Detection
 import io.github.brianm998.keylapse.engine.ColourResponse
 import io.github.brianm998.keylapse.engine.LinearGainApproximation
 import io.github.brianm998.keylapse.engine.LogSlopes
+import io.github.brianm998.keylapse.engine.FinalsMaker
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
+<<<<<<< HEAD
 import io.github.brianm998.keylapse.engine.WhiteBalanceScale
+=======
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
+>>>>>>> origin/develop
 import io.github.brianm998.keylapse.engine.forVersion
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.SourceFolderGuard
@@ -39,8 +44,16 @@ class AdobeEngine(
     private val xmp: XmpWriter = XmpWriter(),
     private val converterFactory: (Path) -> DngConverter = { DngConverter(listOf(it.toString()), exiftool) },
     private val photoshop: PhotoshopFinals? = null,
+    /** When set, it makes the finals. [detect] does not change, so choosing it never looks like an engine update. */
+    private val lightroom: LightroomFinals? = null,
 ) : RawEngine {
     override val id = "adobe"
+
+    /** 2: previews are turned upright by the camera's orientation. */
+    override val previewRevision = 2
+
+    /** The same change, in the finals DNG Converter makes. Photoshop's and Lightroom's did not change. */
+    override val finalsRevision get() = if (photoshop == null && lightroom == null) 2 else 1
 
     private val executable: Path? get() = install?.app?.resolve("Contents")?.resolve("MacOS")?.resolve("Adobe DNG Converter")
 
@@ -55,6 +68,15 @@ class AdobeEngine(
             !Files.isRegularFile(exe) -> Detection.Broken("Adobe DNG Converter is missing its program: $exe")
             else -> Detection.Installed(install.version, exe)
         }
+    }
+
+    override suspend fun separateFinalsMaker(): FinalsMaker? = lightroom?.let {
+        val app = it.install.app
+        FinalsMaker(LightroomFinals.MAKER_ID, if (Files.isDirectory(app)) Detection.Installed(it.install.version, app) else Detection.NotInstalled)
+    }
+
+    override suspend fun finishFinals() {
+        lightroom?.finish()
     }
 
     override fun controls(version: String) = AdobeControls.entries.forVersion(version)
@@ -76,8 +98,10 @@ class AdobeEngine(
 
     override fun candidateControls(version: String) = AdobeControls.entries.forVersion(version, includeUntested = true)
 
-    override suspend fun canOpen(sample: Path): OpenResult =
-        listOf(FrameJob(sample, 0, emptyMap())).let { jobs ->
+    override suspend fun canOpen(sample: Path): OpenResult {
+        // Lightroom is never started only to look at a photo.
+        if (lightroom != null && !hasFastPreviews) return OpenResult.Unsupported("Lightroom finals also need Adobe DNG Converter")
+        return listOf(FrameJob(sample, 0, emptyMap())).let { jobs ->
             val probe = if (hasFastPreviews) renderPreviews(jobs, 512) else renderFinals(jobs)
             when (val r = probe.single()) {
                 is FrameResult.Failed -> OpenResult.Unsupported(r.reason)
@@ -87,19 +111,23 @@ class AdobeEngine(
                 }
             }
         }
+    }
 
     override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
         require(longEdge > 0)
         return render(jobs, DngOutput.Preview(longEdge))
     }
 
-    /** With Photoshop every format comes from Photoshop; without it DNG Converter makes the two 8-bit formats. */
+    /** With Photoshop or Lightroom every format comes from that program; without them DNG Converter makes the two 8-bit formats. */
     override fun supportedFormats(): Set<PhotoFormat> =
-        if (photoshop != null) PhotoFormat.entries.toSet() else setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)
+        if (photoshop != null || lightroom != null) PhotoFormat.entries.toSet() else setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG)
 
     override suspend fun renderFinals(jobs: List<FrameJob>, format: PhotoFormat): Flow<FrameResult> {
         if (format !in supportedFormats()) return flow {
             for (job in jobs) emit(FrameResult.Failed(job.index, "16-bit finals need Photoshop; use the 8-bit final route", false))
+        }
+        lightroom?.let { finals ->
+            return staged(jobs, finals.batchSize) { frames, _, out -> finals.render(frames, out, format) }
         }
         val bridge = photoshop ?: return render(jobs, if (format == PhotoFormat.JPEG) DngOutput.JpegFinal else DngOutput.EightBitFinal)
         return flow {
