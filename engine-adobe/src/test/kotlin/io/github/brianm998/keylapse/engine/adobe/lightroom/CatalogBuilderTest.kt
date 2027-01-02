@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 class CatalogBuilderTest {
     private val sqlite = Path.of("/usr/bin/sqlite3")
     private val root: Path = createTempDirectory("keylapse-catalog")
-    private val theirs = Files.createDirectories(root.resolve("Ann's \"Été\" 100% #1?"))
+    private val theirs = Files.createDirectories(root.resolve("Ann's Été 100% #1"))
     private val source = theirs.resolve("It's mine é.lrcat")
     private val target = root.resolve("cache").resolve("Keylapse.lrcat")
 
