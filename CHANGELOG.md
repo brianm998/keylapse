@@ -11,6 +11,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 - Portrait photos no longer lie on their side in Adobe previews and in 8-bit TIFF and JPEG finals made by DNG Converter alone: all eight EXIF orientations are turned upright, also from proxies. Landscape output is unchanged, byte for byte. Cached Adobe previews are rendered again once, and an 8-bit DNG Converter export stopped before this change has to be started again. **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, copies of one 24 MP Sony ILCE-9 ARW with the tag set by ExifTool, 2027-01-01]**; Photoshop and other cameras **[UNTESTED]**.
 
 - The Export dialog gives the right video size for portrait photos, and its "never enlarge" rule looks at their real width: the metadata reader now applies the EXIF orientation to the photo size, for every engine. The size under frame details is upright too, and portrait frames among landscape ones are now reported as a different picture size. Covered by tests with invented metadata **[TESTED]**.
+- With Boost on when a sequence opens, the normal previews no longer start ahead of the boosted ones the user is looking at: the queue is held before it gets its frames. Tested with the fake engine **[TESTED]**; not tried with real engines **[UNTESTED]**.
 
 ### Added
 
