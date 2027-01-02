@@ -290,33 +290,38 @@ class CorpusRunCommandTest {
     }
 
     private val exposureKey = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
+    /** Keypoints for the case 4-9 on a control other than exposure, so there are no exposure keyframes. */
+    private val temperatureKeyframes = KeyframeLayer(listOf(Keyframes(
+        ControlKey("temperature", InterpolationKind.MIRED, SettingValue.Numeric(5500.0)),
+        listOf(1, 4, 9, 12).map { Keyframe(it, SettingValue.Numeric(5500.0)) },
+    )))
     private val offsets = DeflickerLayer((1..12).associateWith { offsetOf(it) })
 
     @Test
     fun recordedOffsetsAreAddedToTheKeyframesOfACaseThatStartsAfterFrameOne() {
-        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 6, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
-        addCase("seq-off-kf", 7, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes, deflicker = offsets))
-        for ((n, ev) in finalsOf("seq-off-kf")) assertEquals(n / 6.0 + offsetOf(n), ev, 1e-9, "frame $n")
+        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 4, 9, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
+        addCase("seq-12mp-02", 7, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes, deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-12mp-02")) assertEquals(n / 6.0 + offsetOf(n), ev, 1e-9, "frame $n")
     }
 
     @Test
     fun recordedOffsetsWorkWithoutExposureKeyframes() {
-        addCase("seq-off-plain", 11, EngineSettings(EngineRef("rawtherapee", "5.9"), deflicker = offsets))
-        for ((n, ev) in finalsOf("seq-off-plain")) assertEquals(offsetOf(n), ev, 1e-9, "frame $n")
+        addCase("seq-12mp-03", 11, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = temperatureKeyframes, deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-12mp-03")) assertEquals(offsetOf(n), ev, 1e-9, "frame $n")
     }
 
     @Test
     fun recordedOffsetsAreAddedToAnExposureBaseValue() {
         val base = BaseLayer(mapOf("exposure" to SettingValue.Numeric(0.5)))
-        addCase("seq-off-base", 13, EngineSettings(EngineRef("rawtherapee", "5.9"), base = base, deflicker = offsets))
-        for ((n, ev) in finalsOf("seq-off-base")) assertEquals(0.5 + offsetOf(n), ev, 1e-9, "frame $n")
+        addCase("seq-12mp-04", 13, EngineSettings(EngineRef("rawtherapee", "5.9"), base = base, keyframes = temperatureKeyframes, deflicker = offsets))
+        for ((n, ev) in finalsOf("seq-12mp-04")) assertEquals(0.5 + offsetOf(n), ev, 1e-9, "frame $n")
     }
 
     @Test
     fun withoutOffsetsTheFinalsAreTheKeyframesAndTheNoteSaysNoCorrectionIsRecorded() {
-        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
-        addCase("seq-no-off", 17, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes))
-        for ((n, ev) in finalsOf("seq-no-off")) assertEquals(n / 6.0, ev, 1e-9, "frame $n")
+        val keyframes = KeyframeLayer(listOf(Keyframes(exposureKey, listOf(1, 4, 9, 12).map { Keyframe(it, SettingValue.Numeric(it / 6.0)) })))
+        addCase("seq-12mp-05", 17, EngineSettings(EngineRef("rawtherapee", "5.9"), keyframes = keyframes))
+        for ((n, ev) in finalsOf("seq-12mp-05")) assertEquals(n / 6.0, ev, 1e-9, "frame $n")
     }
 
     @Test
