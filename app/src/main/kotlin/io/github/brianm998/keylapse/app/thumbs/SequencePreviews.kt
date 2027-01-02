@@ -243,6 +243,14 @@ internal class SequencePreviews(
     /** The queues of engine [id], whether or not it is the active one; null when it has none. */
     fun queuesOf(id: String): EngineQueues? = synchronized(queues) { queues[id] }
 
+    // Everything apply() uses is declared above the init block: its collector can run before the constructor returns.
+    private val dragLock = Any()
+    private var openDrag: Any? = null
+    private val ladderLock = Any()
+    private var ladderApplied: Pair<String, LadderPlan>? = null
+    private var ladderTimer: Job? = null
+    private var ladderTimerFor: Any? = null
+
     init {
         if (proxies != null) {
             scope.launch { playing.collect { proxies.setPaused(ProxyPause.PLAYBACK, it) } }
@@ -302,9 +310,6 @@ internal class SequencePreviews(
         return DragSession(renders, ::jobFor) { synchronized(dragLock) { if (openDrag === mine) { openDrag = null; frozen.value = false } } }
     }
 
-    private val dragLock = Any()
-    private var openDrag: Any? = null
-
     /** The pointer is over the slider of [control] (null: over none): its ladder is prepared as well. */
     fun setPointed(control: ControlSpec?) { pointed.value = control }
 
@@ -315,11 +320,6 @@ internal class SequencePreviews(
         /** What the plan renders; two plans with the same signature need no new work. */
         val signature: Any = sets.map { it.key to it.rungs }
     }
-
-    private val ladderLock = Any()
-    private var ladderApplied: Pair<String, LadderPlan>? = null
-    private var ladderTimer: Job? = null
-    private var ladderTimerFor: Any? = null
 
     /** The ladders that [project] wants on [frame] for the controls [wanted]; sets whose pictures cannot all come from a proxy are left out. */
     private fun planLadders(q: EngineQueues, project: Project, frame: Int, boost: Boolean, wanted: List<ControlSpec>): LadderPlan {

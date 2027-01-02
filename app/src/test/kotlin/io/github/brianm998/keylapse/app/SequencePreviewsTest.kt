@@ -6,7 +6,7 @@ import io.github.brianm998.keylapse.app.thumbs.removeOldPreviewFiles
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.project.*
-import io.github.brianm998.keylapse.render.preview.PreviewCache
+import io.github.brianm998.keylapse.render.preview.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
@@ -103,9 +103,9 @@ class SequencePreviewsTest {
         try {
             r.previews.setViewer(Viewport(1, null, emptyList()))
             val queues = withTimeout(10_000) { r.previews.active.filterNotNull().first() }
-            withTimeout(10_000) { queues.statuses.first { it[1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            withTimeout(10_000) { queues.statuses.first { it[1] is PreviewStatus.Ready } }
             r.previews.setViewer(Viewport(1, -1, emptyList()))
-            val result = withTimeout(10_000) { queues.statuses.first { it[-1] is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready } }
+            val result = withTimeout(10_000) { queues.statuses.first { it[-1] is PreviewStatus.Ready } }
             assertNotEquals(result[-1], result[1])
         } finally { r.previews.close() }
     }
@@ -164,7 +164,7 @@ class SequencePreviewsTest {
             val edited = r.projects.value.withKeyframes(layer(1 to 0.0, 6 to 2.0))
             val before = r.previews.active.value!!.normal.statuses.value[6]
             r.projects.value = edited
-            until("edit rendered") { r.previews.active.value!!.normal.statuses.value[6].let { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready && it != before } }
+            until("edit rendered") { r.previews.active.value!!.normal.statuses.value[6].let { it is PreviewStatus.Ready && it != before } }
             assertEquals(finishedBefore, other.finished.get(), "no background batch finished before the edit was served")
             until("background resumes and finishes") { r.ready("other") == 6 }
         } finally { r.previews.close() }
@@ -248,6 +248,27 @@ class SequencePreviewsTest {
         override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
     }
 
+    /** With [AtOnce] the collector applies the inputs inside the constructor: it must find every field already set. */
+    @Test
+    fun theFirstInputsCanBeAppliedBeforeTheConstructorReturns(@TempDir dir: Path) {
+        val errors = Collections.synchronizedList(ArrayList<Throwable>())
+        val parent = CoroutineScope(AtOnce + SupervisorJob() + CoroutineExceptionHandler { _, e -> errors.add(e) })
+        val engine = Boostable(dir.resolve("out"))
+        val full = object : PreviewInputProvider {
+            override fun inputFor(job: FrameJob, detail: PreviewDetail) = PreviewInput.Full
+            override fun open(job: FrameJob, input: PreviewInput): PreviewSource? = null
+        }
+        try {
+            val previews = SequencePreviews(
+                parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+                MutableStateFlow(project(sources(dir, 3), 3, otherSetUp = false)), MutableStateFlow(false), MutableStateFlow(false),
+                dragProxies = { full },
+            )
+            assertEquals(emptyList(), errors)
+            assertNotNull(previews.active.value)
+        } finally { parent.cancelAndWait() }
+    }
+
     @Test
     fun boostHoldsTheNormalQueueFromTheFirstFrameItIsGiven(@TempDir dir: Path) {
         val parent = CoroutineScope(AtOnce + SupervisorJob())
@@ -259,7 +280,7 @@ class SequencePreviewsTest {
         try {
             previews.setViewer(Viewport(1, null, emptyList()))
             val normal = previews.queuesOf("fake")!!.normal.statuses.value
-            assertEquals(listOf(1), normal.filterValues { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready }.keys.toList())
+            assertEquals(listOf(1), normal.filterValues { it is PreviewStatus.Ready }.keys.toList())
         } finally { parent.cancelAndWait() }
     }
 
@@ -359,7 +380,7 @@ class SequencePreviewsTest {
             try {
                 previews.setViewer(Viewport(1, null, emptyList()))
                 until("the boosted current frame") {
-                    previews.active.value?.boosted?.statuses?.value?.get(1) is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready
+                    previews.active.value?.boosted?.statuses?.value?.get(1) is PreviewStatus.Ready
                 }
                 delay(400)
                 assertTrue((previews.progress.value["fake"]?.ready ?: 0) < count, "Boost holds the normal queue")
