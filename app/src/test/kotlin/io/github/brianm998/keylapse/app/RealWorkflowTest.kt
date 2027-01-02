@@ -43,6 +43,7 @@ import io.github.brianm998.keylapse.app.ui.frame.Viewer
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.core.ControlKey
 import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.core.deflicker.FlickerSummary
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.engine.FrameJob
@@ -55,6 +56,7 @@ import io.github.brianm998.keylapse.engine.TiffReader
 import io.github.brianm998.keylapse.platform.Tool
 import io.github.brianm998.keylapse.platform.ToolResult
 import io.github.brianm998.keylapse.process.JobLog
+import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.ProjectFile
 import io.github.brianm998.keylapse.render.preview.PreviewStatus
 import io.github.brianm998.keylapse.verify.EngineKind
@@ -604,18 +606,7 @@ class RealWorkflowTest {
             noteSteps("the export", mapOf(StepKind.Export to (StepState.Done to "Exported"), StepKind.Deflicker to (StepState.Done to null), StepKind.Preview to (StepState.Done to "All $n ready")))
 
             // ---- the video ----
-            var videoLine = "no video"
-            (end as? ExportRun.Finished)?.file?.let { file ->
-                val info = JobLog(temp.resolve("probe.log")).use { assertNotNull(Prober(probe).probe(file, true, it), "ffprobe could not open the video") }
-                val tiff = firstFinal
-                val size = tiff?.let { ExportPreset.EDITING.settings(it.width, export.form.value.width).outputSize(it.width, it.height) }
-                check(size != null && info.width == size.width && info.height == size.height, "the video is ${info.width}x${info.height}, expected ${size?.width}x${size?.height}")
-                check(info.decodedFrames == n, "the video has ${info.decodedFrames} frames, expected $n")
-                check(info.frameRate == FrameRate(24), "the video rate is ${info.frameRate}")
-                check(Files.size(file) > 0, "the video is empty")
-                check(finalsDone.get() >= n, "only ${finalsDone.get()} finals were made for $n frames")
-                videoLine = "${info.codecName} ${info.pixelFormat}, ${info.width}x${info.height}, ${info.frameRate}, ${info.decodedFrames} frames decoded, ${Files.size(file)} bytes, finals ${finalsDone.get()} (8-bit TIFFs through DNG Converter; the export dialog says '$depthText')"
-            }
+            val videoLine = checkVideo((end as? ExportRun.Finished)?.file, temp, probe, firstFinal, export.form.value.width, n, finalsDone.get(), depthText, failures)
 
             // ---- the source folder ----
             val sourceAfter = snapshot(folder)
@@ -629,8 +620,52 @@ class RealWorkflowTest {
             owner.cancel()
             scene.close()
 
+            writeReport(
+                Gathered(
+                    n, limit, found, real, updated, keyframeFrames, middle, before, changedValue, times, totalSeconds, marks2,
+                    rerendered, editRenders.size, changedByEdit, rerenderedUpdate, updateRenders.size, changedByDeflicker, stale,
+                    plainRenders.map { it.frame }.toSet().size, plainStale.size, listOf(play1, play2, play3), waits, stepNotes, seenWorking,
+                    videoLine, depthText, peakHeap.get(), peakRss.get(), peakDiskFinal, freeAtStart, sourceBefore, sourceAfter,
+                ),
+                failures, missed, report,
+            )
+        } finally {
+            sampler.interrupt()
+            scope.cancel()
+        }
+    }
+
+    /** Opens the exported video with ffprobe and checks its size, frame count and rate; returns the report line. */
+    private suspend fun checkVideo(file: Path?, temp: Path, probe: String, tiff: TiffInfo?, width: WidthChoice, n: Int, finals: Int, depthText: String, failures: MutableList<String>): String {
+        if (file == null) return "no video"
+        fun check(ok: Boolean, what: String) { if (!ok) failures += what }
+        val info = JobLog(temp.resolve("probe.log")).use { assertNotNull(Prober(probe).probe(file, true, it), "ffprobe could not open the video") }
+        val size = tiff?.let { ExportPreset.EDITING.settings(it.width, width).outputSize(it.width, it.height) }
+        check(size != null && info.width == size.width && info.height == size.height, "the video is ${info.width}x${info.height}, expected ${size?.width}x${size?.height}")
+        check(info.decodedFrames == n, "the video has ${info.decodedFrames} frames, expected $n")
+        check(info.frameRate == FrameRate(24), "the video rate is ${info.frameRate}")
+        check(Files.size(file) > 0, "the video is empty")
+        check(finals >= n, "only $finals finals were made for $n frames")
+        return "${info.codecName} ${info.pixelFormat}, ${info.width}x${info.height}, ${info.frameRate}, ${info.decodedFrames} frames decoded, ${Files.size(file)} bytes, finals $finals (8-bit TIFFs through DNG Converter; the export dialog says '$depthText')"
+    }
+
+    /** Everything the report needs, gathered so the long test method stays small enough to compile. */
+    private class Gathered(
+        val n: Int, val limit: Int?, val found: Map<Tool, ToolResult.Found>, val real: Wiring, val updated: Project,
+        val keyframeFrames: List<Int>, val middle: Int, val before: Double, val changedValue: Double, val times: Map<String, Double>,
+        val totalSeconds: Double, val marks2: Map<String, Long>, val rerendered: Set<Int>, val editRenderCount: Int,
+        val changedByEdit: Set<Int>, val rerenderedUpdate: Set<Int>, val updateRenderCount: Int, val changedByDeflicker: Set<Int>,
+        val stale: List<Int>, val plainMade: Int, val plainStaleCount: Int, val plays: List<PlayResult>, val waits: List<WaitLog>,
+        val stepNotes: List<StepNote>, val seenWorking: Set<String>, val videoLine: String, val depthText: String,
+        val peakHeap: Long, val peakRss: Long, val peakDiskFinal: Long, val freeAtStart: Long, val sourceBefore: List<String>,
+        val sourceAfter: List<String>,
+    )
+
+    /** Judges the limits, writes the report and raises the failures; a missed limit is recorded with its numbers, never loosened. */
+    private fun writeReport(g: Gathered, failures: MutableList<String>, missed: MutableList<String>, report: StringBuilder): Unit = with(g) {
+        val analysis = updated.analysis
             // ---- judge the limits; a missed one is recorded with its numbers and never loosened ----
-            for (p in listOf(play1, play2, play3)) if (p.percent > 1.0) missed += "${p.label}: ${p.dropped} of ${p.frames} frames dropped (%.2f%%), the limit is 1%%".format(p.percent)
+            for (p in plays) if (p.percent > 1.0) missed += "${p.label}: ${p.dropped} of ${p.frames} frames dropped (%.2f%%), the limit is 1%%".format(p.percent)
             val judged = ArrayList<String>()
             for (w in waits) {
                 val todo = w.total - (w.firstReady ?: w.total)
@@ -668,23 +703,23 @@ class RealWorkflowTest {
             report.appendLine("- Update and preview, in parts: the deflicker run until the new previews began %.0f s, the new previews %.0f s, then the playback".format((marks2["waiting"] ?: 0) / 1e9, ((marks2["playing"] ?: 0) - (marks2["waiting"] ?: 0)) / 1e9))
             report.appendLine()
             report.appendLine("## Frames rendered again")
-            report.appendLine("- After the keyframe edit: ${rerendered.size} frames rendered again (${editRenders.size} renders), ${changedByEdit.size} frames whose settings changed; ${if (rerendered == changedByEdit) "the same frames" else "NOT the same frames"}.")
-            report.appendLine("- After the deflicker run: ${rerenderedUpdate.size} frames rendered again (${updateRenders.size} renders), ${changedByDeflicker.size} frames whose settings changed; ${if (rerenderedUpdate == changedByDeflicker) "the same frames" else "NOT the same frames"}.")
+            report.appendLine("- After the keyframe edit: ${rerendered.size} frames rendered again ($editRenderCount renders), ${changedByEdit.size} frames whose settings changed; ${if (rerendered == changedByEdit) "the same frames" else "NOT the same frames"}.")
+            report.appendLine("- After the deflicker run: ${rerenderedUpdate.size} frames rendered again ($updateRenderCount renders), ${changedByDeflicker.size} frames whose settings changed; ${if (rerenderedUpdate == changedByDeflicker) "the same frames" else "NOT the same frames"}.")
             report.appendLine("- Pictures of the playback after Update and preview not made with the final settings: ${stale.size}.")
-            report.appendLine("- With the switch off: ${plainRenders.map { it.frame }.toSet().size} uncorrected pictures made; ones made with offsets: ${plainStale.size}.")
+            report.appendLine("- With the switch off: $plainMade uncorrected pictures made; ones made with offsets: $plainStaleCount.")
             report.appendLine()
             report.appendLine("## Playback at 24 fps (offscreen, real clock, 60 Hz frame callback, real cached pictures)")
             report.appendLine("This does not prove smoothness on a real screen: the scene is drawn offscreen by the CPU and nobody watched it **[UNTESTED on a real screen]**.")
             report.appendLine()
             report.appendLine("| playback | frames | dropped | dropped %% | seconds (ideal %.1f) | mean / max draw ms | frames without a picture |".format(n / 24.0))
             report.appendLine("|---|---|---|---|---|---|---|")
-            for (p in listOf(play1, play2, play3)) {
+            for (p in plays) {
                 report.appendLine("| ${p.label} | ${p.frames} | ${p.dropped} | %.2f | %.1f | %.1f / %.1f | ${p.failedFrames.size} |".format(p.percent, p.seconds, p.presentMeanMs, p.presentMaxMs))
             }
             report.appendLine()
             report.appendLine("## Deflicker")
             if (analysis == null) report.appendLine("- no result") else {
-                val f = analysis.flicker
+                val f: FlickerSummary? = analysis.flicker
                 report.appendLine("- state ${analysis.state}, passes ${analysis.passes}, RMS ${analysis.rms?.let { "%.4f EV".format(it) } ?: "n/a"}, skipped frames ${analysis.skipped.size}${if (analysis.skipped.isNotEmpty()) " ${analysis.skipped.sorted().take(20)}" else ""}")
                 report.appendLine("- offsets set on ${updated.deflicker.offsets.size} frames")
                 if (f != null) {
@@ -712,7 +747,7 @@ class RealWorkflowTest {
             report.appendLine("- bit depth label in the export dialog: $depthText")
             report.appendLine()
             report.appendLine("## Memory and disk")
-            report.appendLine("- peak heap in use of the test JVM: ${peakHeap.get() / (1 shl 20)} MiB; peak resident memory of the JVM and its child processes (sampled every 10 s): ${peakRss.get().takeIf { it > 0 }?.let { "${it / 1024} MiB" } ?: "not measured on this system"}")
+            report.appendLine("- peak heap in use of the test JVM: ${peakHeap / (1 shl 20)} MiB; peak resident memory of the JVM and its child processes (sampled every 10 s): ${peakRss.takeIf { it > 0 }?.let { "${it / 1024} MiB" } ?: "not measured on this system"}")
             report.appendLine("- peak disk use of the working folder, project and exports (sampled every minute and at the end): ${peakDiskFinal / (1 shl 20)} MiB; free on that volume at the start: ${freeAtStart / (1 shl 20)} MiB")
             report.appendLine()
             report.appendLine("## Source folder")
@@ -732,9 +767,5 @@ class RealWorkflowTest {
             Files.writeString(target, report.toString())
             println(report)
             if (failures.isNotEmpty()) error("Failed:\n" + failures.joinToString("\n") { "- $it" })
-        } finally {
-            sampler.interrupt()
-            scope.cancel()
-        }
     }
 }

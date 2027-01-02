@@ -2,7 +2,7 @@
 
 **Not run** for the whole sequence. No result is given here and none is estimated.
 
-The check is `RealWorkflowTest` (tag `workflow-real`), run with `./scripts/real-checks.sh --workflow` (task 5034). It was written and tried out in the task, but the full run did not happen: the task's Mac allows three diagnostic runs, and two were spent on a 40-frame trial of the test itself and on its first full attempt, which ended at the report's last step because of a formatting mistake in the test (fixed afterwards, untested). The fix was not run on the whole sequence. The trial (first 40 photos, a copy) ran to the end on an Apple M5 Ultra with macOS 27.2; it proves only that the steps and the report work, and its numbers are not a result.
+The check is `RealWorkflowTest` (tag `workflow-real`), run with `./scripts/real-checks.sh --workflow` (task 5034). It was written and tried out in the task, but the full run did not happen: the pipeline allows three diagnostic script runs per task, and two were spent on a 40-frame trial of the test itself and on its first full attempt, which ended at the report's last step because of a formatting mistake in the test (fixed afterwards, untested). The fix was not run on the whole sequence. The trial (first 40 photos, a copy) ran to the end on an Apple M5 Ultra with macOS 27.2; it proves only that the steps and the report work, and its numbers are not a result.
 
 Everything below stays **[UNTESTED]** until the owner runs `./scripts/real-checks.sh --workflow` (an hour or more; set `KEYLAPSE_WORKFLOW_TEMP` to a volume with tens of GB free). The run writes this file.
 
