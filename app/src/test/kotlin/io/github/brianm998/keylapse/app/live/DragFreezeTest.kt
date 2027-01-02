@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -27,7 +28,7 @@ class DragFreezeTest {
     private class Call(val index: Int, val exposure: Double, val fromProxy: Boolean)
 
     private class Gated(private val out: Path) : RawEngine by FakeEngine(out) {
-        val calls: MutableList<Call> = Collections.synchronizedList(ArrayList())
+        val calls: MutableList<Call> = CopyOnWriteArrayList()
         val gates = ConcurrentHashMap<Double, CompletableDeferred<Unit>>()
         private val runs = AtomicInteger()
         fun gate(ev: Double) = gates.computeIfAbsent(ev) { CompletableDeferred() }

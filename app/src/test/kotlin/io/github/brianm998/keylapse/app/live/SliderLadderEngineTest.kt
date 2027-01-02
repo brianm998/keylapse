@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
@@ -27,7 +28,7 @@ class SliderLadderEngineTest {
 
     /** Counts every engine call; a call of several proxy renders (a ladder) can be held back. */
     private class Counting(private val out: Path) : RawEngine by FakeEngine(out, boostable = true) {
-        val calls: MutableList<List<FrameJob>> = Collections.synchronizedList(ArrayList())
+        val calls: MutableList<List<FrameJob>> = CopyOnWriteArrayList()
         @Volatile var gateLadder: CompletableDeferred<Unit>? = null
         val cancelled = AtomicInteger()
         private val runs = AtomicInteger()
