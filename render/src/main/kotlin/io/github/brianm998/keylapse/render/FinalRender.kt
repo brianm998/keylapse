@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.video.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -27,7 +29,7 @@ class FinalRender(
     private val engineFor: (Path) -> RawEngine,
     private val encoder: RenderEncoder,
     private val disk: DiskSpace = DiskSpace.SYSTEM,
-    /** The engine version the render started with. When set, it is checked before every chunk. */
+    /** The version of the program that makes the finals ([finalsRef]) when the render started. When set, it is checked before every chunk. */
     private val lockedVersion: String? = null,
     /** The format of the finals: 16-bit TIFF normally; an 8-bit one is labelled as such wherever it is shown. */
     private val format: PhotoFormat = PhotoFormat.TIFF16,
@@ -115,12 +117,14 @@ class FinalRender(
             emit(RenderEvent.Failed("Another render of this project is running (it holds $run). Wait for it to finish, then run this again."))
             return@flow
         }
+        var used: RawEngine? = null
         try {
             val directory = run ?: Files.createTempDirectory(parent ?: photoParent!!, ".keylapse-")
             val rawOutput = directory.resolve("engine")
             if (Files.exists(rawOutput, NOFOLLOW_LINKS)) deleteTree(rawOutput)
             Files.createDirectory(rawOutput)
             val engine = engineFor(rawOutput)
+            used = engine
 
             val fingerprint = if (run != null) fingerprint(engine, plan, rate, target, photoTarget) else null
             val masterFile = directory.resolve("master.mov")
@@ -291,6 +295,7 @@ class FinalRender(
                 if (file != null) emit(RenderEvent.SegmentReady(file, sequence.count)) else emit(RenderEvent.PhotosReady(sequence.count))
             }
 
+            finish(engine)
             if (survivors == 0) {
                 emit(RenderEvent.Incomplete(null, missing))
                 return@flow
@@ -339,6 +344,7 @@ class FinalRender(
                 emit(RenderEvent.Incomplete(movie, missing, photosDir?.resolveSibling(photoName + PARTIAL)?.takeIf { Files.isDirectory(photoPartial!!, NOFOLLOW_LINKS) }))
             }
         } finally {
+            used?.let { finish(it) }
             lock?.close()
         }
     }.catch { error ->
@@ -400,7 +406,8 @@ class FinalRender(
     }
 
     private suspend fun fingerprint(engine: RawEngine, plan: ChunkPlan, rate: FrameRate, target: Path?, photoTarget: Path?): RenderFingerprint {
-        val version = lockedVersion ?: when (val d = engine.detect()) {
+        val maker = engine.finalsMaker()
+        val version = lockedVersion ?: when (val d = maker.detection) {
             is Detection.Installed -> d.version
             Detection.NotInstalled -> "not installed"
             is Detection.Broken -> "not working"
@@ -427,9 +434,10 @@ class FinalRender(
             (if (save.video && export.hevc) "master=${VideoProfile.PRORES_4444} " else "") +
             "chunk=${plan.chunkSize}" +
             (if (save.video) " output=$target" else "") +
-            (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "")
+            (if (save != SaveMode.VIDEO) " save=${save.cliName} photos=$photoTarget" else "") +
+            (if (engine.finalsRevision != 1) " pictures=${engine.finalsRevision}" else "")
         fun h(text: CharSequence) = RenderJournal.sha256(text.toString().toByteArray(Charsets.UTF_8))
-        return RenderFingerprint(engine.id, version, h(settings), h(sources), h(exportText))
+        return RenderFingerprint(maker.id, version, h(settings), h(sources), h(exportText))
     }
 
     /**
@@ -489,13 +497,14 @@ class FinalRender(
 
     /** Stops the render when the installed engine is no longer the version it started with. */
     private suspend fun checkVersion(engine: RawEngine, locked: String) {
-        val now = when (val d = engine.detect()) {
+        val maker = engine.finalsMaker()
+        val now = when (val d = maker.detection) {
             is Detection.Installed -> d.version
             Detection.NotInstalled -> "not installed"
             is Detection.Broken -> "not working (${d.reason})"
         }
         check(now == locked) {
-            "The ${engine.id} engine changed from version $locked to $now during the render. " +
+            "The ${maker.id} engine changed from version $locked to $now during the render. " +
                 "Frames from two versions are never mixed, so the render was stopped. Render again from the start."
         }
     }
@@ -513,6 +522,15 @@ class FinalRender(
         }
     }
 
+    /** The finals are made or given up: lets the engine close its program, also when the render was cancelled. */
+    private suspend fun finish(engine: RawEngine) = withContext(NonCancellable) {
+        try {
+            engine.finishFinals()
+        } catch (_: Exception) {
+            // It should not throw; if it does, the frames are made all the same.
+        }
+    }
+
     /** Preserve results already received if the engine stops partway through a batch. */
     private suspend fun attempt(engine: RawEngine, jobs: List<FrameJob>): Map<Int, FrameResult> {
         val results = mutableMapOf<Int, FrameResult>()
@@ -522,6 +540,8 @@ class FinalRender(
             "Engine returned no result"
         } catch (e: CancellationException) {
             throw e
+        } catch (e: EngineStoppedException) {
+            throw e // it would stop again for every frame
         } catch (e: Exception) {
             e.message ?: e.javaClass.simpleName
         }

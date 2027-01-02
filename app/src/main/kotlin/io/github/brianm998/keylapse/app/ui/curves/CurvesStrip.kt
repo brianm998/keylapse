@@ -185,11 +185,13 @@ internal fun CurvesStrip(
         }) {
             val axis = shown.takeIf { it.size > 0 }
                 ?.let { FrameAxis(strip.firstVisibleItemIndex + 1, strip.firstVisibleItemScrollOffset, pitch, it) }
-            drawCurves(series.filter { it.id !in off }, series, axis, current)
+            // Read once: offscreen there is no UI thread, so the background calculation can store new curves during a draw.
+            val all = series
+            drawCurves(all, off, axis, current)
             if (axis != null) drag?.let { d ->
-                val s = series.firstOrNull { it.id == SETTING_PREFIX + d.controlId }
-                val i = series.indexOf(s)
-                if (s != null) {
+                val i = all.indexOfFirst { it.id == SETTING_PREFIX + d.controlId }
+                if (i >= 0) {
+                    val s = all[i]
                     val v = s.unit(d.from)
                     val y = 6f + (size.height - 12f) * (1f - (if (v.isNaN()) 0.5f else v.toFloat()))
                     val c = Offset(axis.center(d.to), y)
@@ -209,7 +211,8 @@ internal fun CurvesStrip(
     }
 }
 
-private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: FrameAxis?, current: Int) {
+/** Draws [all] except the ones in [off]; a curve's place in [all] gives its colour and dash, as in the legend. */
+private fun DrawScope.drawCurves(all: List<Series>, off: Set<String>, axis: FrameAxis?, current: Int) {
     val pad = 6f
     val h = size.height - 2 * pad
     for (g in 0..2) {
@@ -220,8 +223,8 @@ private fun DrawScope.drawCurves(shown: List<Series>, all: List<Series>, axis: F
     // The current frame is hidden by the filter: no line, rather than a line between thumbnails.
     val x = axis.center(current)
     if (!x.isNaN()) drawLine(KeylapseColors.Text, Offset(x, 0f), Offset(x, size.height), 1f)
-    for (s in shown) {
-        val i = all.indexOf(s)
+    for ((i, s) in all.withIndex()) {
+        if (s.id in off) continue
         val color = palette[i % palette.size]
         fun y(v: Float) = pad + h * (1f - v)
         if (s.id == DEFLICKER_AMOUNT && s.hasData) {

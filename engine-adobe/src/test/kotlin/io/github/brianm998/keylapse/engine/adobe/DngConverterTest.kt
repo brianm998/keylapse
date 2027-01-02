@@ -10,9 +10,7 @@ import kotlinx.coroutines.withContext
 import io.github.brianm998.keylapse.engine.FinalsProgress
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
-import java.awt.image.BufferedImage
 import java.util.concurrent.CopyOnWriteArrayList
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
@@ -189,8 +187,7 @@ class DngConverterTest {
         val ok = assertIs<FrameResult.Ok>(run("ok", output = DngOutput.JpegFinal)[0])
         assertEquals("8-bit final", ok.label)
         assertTrue(ok.file.toString().endsWith(".jpg"))
-        val expected = ByteArrayOutputStream().also { ImageIO.write(BufferedImage(400, 200, BufferedImage.TYPE_INT_RGB), "jpg", it) }
-        assertTrue(expected.toByteArray().contentEquals(Files.readAllBytes(ok.file)))
+        assertTrue(FakeDng.jpeg().contentEquals(Files.readAllBytes(ok.file)))
         assertFalse(Files.list(dir.resolve("scratch/jpg")).use { it.findAny().isPresent })
     }
 

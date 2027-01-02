@@ -141,4 +141,15 @@ class MosaicDngTest {
     @Test fun `an image too small to shrink is refused`() {
         assertFailsWith<MosaicRefused> { MosaicDng.parse(TestMosaic(width = 6, height = 6).bytes()).shrink(4) }
     }
+
+    /** The converter copies it on, and the Adobe engine turns the preview by it. */
+    @Test fun `a proxy keeps the camera's orientation`() {
+        for (little in listOf(true, false)) for (orientation in 1..8) {
+            val out = shrunk(TestMosaic(little = little, orientation = orientation), 4)
+            val b = ByteBuffer.wrap(out).order(if (little) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+            val at = b.getInt(4)
+            val entry = (0 until b.getShort(at)).map { at + 2 + it * 12 }.single { b.getShort(it).toInt() == 274 }
+            assertEquals(orientation, b.getShort(entry + 8).toInt())
+        }
+    }
 }

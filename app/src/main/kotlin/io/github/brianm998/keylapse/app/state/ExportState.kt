@@ -10,6 +10,7 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.engine.finalsRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.RenderEntry
 import io.github.brianm998.keylapse.project.RenderFingerprint
@@ -1116,9 +1117,11 @@ class ExportController(
         val verifyFolder = work.finals.resolve("verify")
 
         // The engine-check rule: a stored record that allows this format is enough; otherwise the check runs first.
-        val stored = VerificationStore(wiring.verificationFolder).lookup(installed.id, installed.version)
+        // It is kept for the program that makes the finals, as is the version lock below.
+        val finals = wiring.engineFor(option, verifyFolder).finalsRef(installed.version)
+        val stored = VerificationStore(wiring.verificationFolder).lookup(finals.id, finals.version)
         if (!option.isEightBitFinal && stored?.allows(format) != true) {
-            _run.value = ExportRun.Checking("Checking ${installed.id} ${installed.version} on your first photo")
+            _run.value = ExportRun.Checking("Checking ${finals.id} ${finals.version} on your first photo")
             val sample = session.sampleFile() ?: return failed("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
             val record = try {
                 wiring.verifier(VerificationStore(wiring.verificationFolder)).verify(wiring.engineFor(option, verifyFolder), installed.version, sample)
@@ -1127,7 +1130,7 @@ class ExportController(
             }
             engines.refresh()
             if (!record.allows(format)) {
-                return failed("${installed.id} ${installed.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
+                return failed("${finals.id} ${finals.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
             }
         }
 
@@ -1147,7 +1150,7 @@ class ExportController(
         if (legacyEngine(project, source) == installed.id) Files.deleteIfExists(legacyRequestFile(project))
         val render = FinalRender(
             { out -> wiring.engineFor(option, out) }, wiring.encoder, wiring.disk,
-            lockedVersion = installed.version, format = format, export = settings, proxyFolder = work.proxies, save = form.save,
+            lockedVersion = finals.version, format = format, export = settings, proxyFolder = work.proxies, save = form.save,
         )
 
         // What this render is of, for the render record: the project as read now, and the frames it covers.

@@ -63,6 +63,7 @@ data class ExifRecord(
     val offset: String? = null,
     val make: String? = null,
     val model: String? = null,
+    /** [width] and [height] are of the upright picture, as the engines render it, not of the sensor. */
     val width: Int? = null,
     val height: Int? = null,
     val iso: Int? = null,
@@ -86,7 +87,7 @@ object ExifToolArguments {
     val TAGS = listOf(
         "-DateTimeOriginal", "-CreateDate", "-SubSecTimeOriginal", "-SubSecTimeDigitized",
         "-OffsetTimeOriginal", "-Make", "-Model",
-        "-ImageWidth#", "-ImageHeight#", "-ExifImageWidth#", "-ExifImageHeight#",
+        "-ImageWidth#", "-ImageHeight#", "-ExifImageWidth#", "-ExifImageHeight#", "-Orientation#",
         "-ISO#", "-ExposureTime", "-FNumber#",
     )
 
@@ -152,6 +153,10 @@ object ExifToolJson {
     private fun toRecord(o: JsonObject): ExifRecord {
         val source = o.text("SourceFile") ?: throw ExifToolException("ExifTool entry has no SourceFile")
         val original = o.text("DateTimeOriginal")
+        val width = o.int("ImageWidth") ?: o.int("ExifImageWidth")
+        val height = o.int("ImageHeight") ?: o.int("ExifImageHeight")
+        // EXIF orientations 5 to 8 turn the sensor's picture by a quarter.
+        val turned = o.int("Orientation") in 5..8
         return ExifRecord(
             fileName = source.substringAfterLast('/').substringAfterLast('\\'),
             error = o.text("Error"),
@@ -160,8 +165,8 @@ object ExifToolJson {
             offset = o.text("OffsetTimeOriginal"),
             make = o.text("Make"),
             model = o.text("Model"),
-            width = o.int("ImageWidth") ?: o.int("ExifImageWidth"),
-            height = o.int("ImageHeight") ?: o.int("ExifImageHeight"),
+            width = if (turned) height else width,
+            height = if (turned) width else height,
             iso = o.int("ISO"),
             shutter = o.text("ExposureTime")?.let { Shutter.parse(it) },
             aperture = o.number("FNumber"),

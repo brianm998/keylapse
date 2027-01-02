@@ -23,6 +23,30 @@ class EngineChoiceTest {
         assertNull(d.label)
     }
 
+    @Test fun lightroomIsUsedOnlyWhenItIsAskedFor() {
+        val f = facts(rt = true, dng = true, ps = true, working = true).copy(lightroomInstalled = true)
+        assertEquals(EngineChoice.decide(f.copy(lightroomInstalled = false)), EngineChoice.decide(f))
+        for (engine in listOf(null, EngineKind.ADOBE)) {
+            val chosen = assertIs<EngineSelection.Chosen>(EngineChoice.select(f, engine, FinalsProgram.LIGHTROOM))
+            assertEquals(FinalsProgram.LIGHTROOM, chosen.option.finalsProgram)
+            assertEquals(EngineKind.ADOBE, chosen.option.engine)
+            assertEquals(16, chosen.option.finalBits)
+            assertTrue(chosen.overridden)
+        }
+        fun reason(f: EngineFacts, engine: EngineKind? = null) = assertIs<EngineSelection.Refused>(EngineChoice.select(f, engine, FinalsProgram.LIGHTROOM)).reason
+        assertTrue("RawTherapee makes its own" in reason(f, EngineKind.RAWTHERAPEE))
+        assertTrue("not installed" in reason(f.copy(lightroomInstalled = false)))
+        assertTrue("DNG Converter" in reason(f.copy(dngConverterInstalled = false)))
+        assertTrue("only on a Mac" in reason(f.copy(host = HostSystem.WINDOWS)))
+    }
+
+    @Test fun photoshopCanBeAskedForBeforeItsCheckHasPassed() {
+        val f = facts(rt = true, dng = true, ps = true)
+        val chosen = assertIs<EngineSelection.Chosen>(EngineChoice.select(f, null, FinalsProgram.PHOTOSHOP))
+        assertEquals("Photoshop, 16-bit", chosen.option.finals)
+        assertIs<EngineSelection.Refused>(EngineChoice.select(facts(rt = true, dng = true), null, FinalsProgram.PHOTOSHOP))
+    }
+
     @Test fun noWorkingPhotoshopGivesRawTherapee() {
         assertEquals(EngineKind.RAWTHERAPEE, default(facts(rt = true, dng = true, ps = true, working = false))!!.engine)
         assertEquals(EngineKind.RAWTHERAPEE, default(facts(rt = true))!!.engine)

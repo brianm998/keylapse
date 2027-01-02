@@ -58,6 +58,12 @@ class RenderCommand(
 
     private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
 
+    private val finals by option(
+        "--finals",
+        help = "The program that makes the Adobe engine's finals: photoshop or lightroom. Lightroom Classic is new and still being tested: quit it first, " +
+            "and leave it alone until the render has finished; your own catalog is opened again at the end. Default: chosen from what is installed and checked.",
+    )
+
     private val deflicker by option("--deflicker", help = "Measure engine previews and correct exposure before finals.").flag()
     private val window by option("--deflicker-window", help = "Smoothing: auto (default, adapts to the sequence) or a window in frames.")
     private val area by option("--deflicker-area", help = "x,y,width,height in preview pixels from the top left (640 px long edge).")
@@ -70,32 +76,35 @@ class RenderCommand(
             RenderRequest.parse(
                 folder, out, frames, fps, keyframe, workDir, engine, restart,
                 deflicker = deflicker, window = window, area = area, tolerance = tolerance,
-                format = format, width = width, photoFormat = photoFormat, save = save, photosDir = photosDir,
+                format = format, width = width, photoFormat = photoFormat, save = save, photosDir = photosDir, finals = finals,
             )
         } catch (e: InputError) {
             printError("Error: ${e.message}")
             throw ProgramResult(EXIT_USAGE)
         }
         val runner = RenderRunner(wiring, print, printError)
-        val code = runBlocking {
-            val job = async(Dispatchers.Default, start = CoroutineStart.LAZY) { runner.run(request) }
-            // Ctrl-C stops the JVM; the hook cancels the render and waits for it to clean up.
-            val hook = Thread {
-                job.cancel()
-                runBlocking { job.join() }
-            }
-            Runtime.getRuntime().addShutdownHook(hook)
-            try {
-                job.start()
-                job.awaitRenderExit()
-            } finally {
-                try {
-                    Runtime.getRuntime().removeShutdownHook(hook)
-                } catch (_: IllegalStateException) {
-                }
-            }
-        }
+        val code = runStoppable { runner.run(request) }
         if (code != EXIT_OK) throw ProgramResult(code)
+    }
+}
+
+/** Runs [work] so that Ctrl-C cancels it and waits until it has cleaned up. */
+internal fun runStoppable(work: suspend () -> Int): Int = runBlocking {
+    val job = async(Dispatchers.Default, start = CoroutineStart.LAZY) { work() }
+    // Ctrl-C stops the JVM; the hook cancels the work and waits for it to clean up.
+    val hook = Thread {
+        job.cancel()
+        runBlocking { job.join() }
+    }
+    Runtime.getRuntime().addShutdownHook(hook)
+    try {
+        job.start()
+        job.awaitRenderExit()
+    } finally {
+        try {
+            Runtime.getRuntime().removeShutdownHook(hook)
+        } catch (_: IllegalStateException) {
+        }
     }
 }
 
