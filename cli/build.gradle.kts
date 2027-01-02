@@ -46,7 +46,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion.map { generatedVersionDir })
 
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real", "deflicker-night-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -111,6 +111,18 @@ tasks.register<Test>("milestone4Real") {
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("milestone4-real") }
     outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: the whole deflicker run on a real night sequence (task 4960), previews through DNG Converter only.
+// Needs KEYLAPSE_DEFLICKER_PROJECT (a saved project file; only a copy is read). About 40 minutes. The report goes to cli/build/deflicker-night/deflicker-night-sequence.md.
+tasks.register<Test>("deflickerNightReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("deflicker-night-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("keylapse.real.deflickerNight", layout.buildDirectory.dir("deflicker-night").get().asFile.resolve("deflicker-night-sequence.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
