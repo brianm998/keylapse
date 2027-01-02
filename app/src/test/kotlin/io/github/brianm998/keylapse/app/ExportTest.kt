@@ -40,6 +40,8 @@ import kotlinx.coroutines.withTimeout
 import io.github.brianm998.keylapse.verify.VerificationStore
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -299,6 +301,68 @@ class ExportTest {
         c.open()
         assertEquals("mine.mov", c.form.value.fileName)
         assertEquals("$base-rawtherapee photos", c.form.value.photosName)
+    }
+
+    /** A list of engines that holds up [thread] the first time it looks in it, which is in the middle of a recompute. */
+    private class HoldingList(private val items: List<String>) : AbstractList<String>() {
+        @Volatile var thread: Thread? = null
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        override val size get() = items.size
+        override fun get(index: Int) = items[index]
+        override fun contains(element: String): Boolean {
+            if (Thread.currentThread() === thread && reached.count > 0) {
+                reached.countDown()
+                release.await()
+            }
+            return element in items
+        }
+    }
+
+    /**
+     * Holds one recompute after it has read the form, switches the engine to Adobe and runs [other] on another thread.
+     * The held one goes on once [other] has finished or is waiting for a lock, so the order is the same every time.
+     */
+    private suspend fun whileARecomputeIsHeld(other: (ExportController) -> Unit): Pair<String, ExportController> {
+        val (r, c) = twoEngines(3)
+        val base = r.source.fileName.toString()
+        val held = HoldingList(listOf(rt))
+        c.update { it.copy(engines = held, fileName = "") }
+        c.open()
+        until("the default names of RawTherapee") { c.form.value.let { it.fileName == "$base-rawtherapee.mov" && it.photosName == "$base-rawtherapee photos" } }
+        // With the dialog closed only the engine's status starts a recompute, after the status has its new value.
+        c.close()
+        val first = thread(start = false, isDaemon = true) { c.recompute() }
+        held.thread = first
+        try {
+            first.start()
+            until("the recompute to be held") { held.reached.count == 0L }
+            val switch = r.scope.launch(kotlinx.coroutines.Dispatchers.IO) { r.engines.choose(EngineKind.ADOBE) }
+            until("the switch to Adobe") { r.engines.status.value.installed?.id == adobe }
+            val second = thread(isDaemon = true) { other(c) }
+            until("the other thread to finish or wait") { second.state == Thread.State.TERMINATED || second.state == Thread.State.BLOCKED }
+            held.release.countDown()
+            until("both threads to finish") { !first.isAlive && !second.isAlive }
+            withTimeout(20_000) { switch.join() }
+        } finally {
+            held.release.countDown()
+        }
+        c.recompute()
+        return base to c
+    }
+
+    @Test fun recomputesOnTwoThreadsDoNotLeaveTheNamesOnTheOldEngine() = runBlocking {
+        val (base, c) = whileARecomputeIsHeld { it.recompute() }
+        assertEquals("$base-adobe.mov", c.form.value.fileName)
+        assertEquals("$base-adobe photos", c.form.value.photosName)
+    }
+
+    @Test fun anEditMadeDuringARecomputeIsKept() = runBlocking {
+        val (base, c) = whileARecomputeIsHeld { it.update { f -> f.copy(fileName = "mine.mov", first = 2) } }
+        assertEquals(2, c.form.value.first)
+        assertEquals("mine.mov", c.form.value.fileName)
+        assertEquals("$base-adobe photos", c.form.value.photosName)
+        assertEquals(2, c.summary.value.firstFrame)
     }
 
     @Test fun aStoppedExportOfOneEngineSurvivesACompleteExportOfTheOtherAndContinues() = runBlocking {
