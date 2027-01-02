@@ -365,6 +365,37 @@ class SequencePreviewsTest {
         }
     }
 
+    /** Runs everything where it is asked for. `Dispatchers.Unconfined` would put nested work off until the caller is done. */
+    private object Inline : CoroutineDispatcher() {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
+    }
+
+    /** Work starts at once here, on the thread that asks for it, so a queue given frames before its hold would start them. */
+    @Test
+    fun withBoostOnFromTheStartNoOtherNormalFrameIsStarted(@TempDir dir: Path) = runBlocking {
+        val normal = Collections.synchronizedSet(HashSet<Int>())
+        val fake = Boostable(dir.resolve("out"))
+        val boostValues = checkNotNull(fake.boostValues("1.0"))
+        val engine = object : RawEngine by fake {
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> {
+                normal += jobs.filterNot { it.settings.entries.containsAll(boostValues.entries) }.map { it.index }
+                return fake.renderPreviews(jobs, longEdge)
+            }
+        }
+        val previews = SequencePreviews(
+            CoroutineScope(scope.coroutineContext + Inline), PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+            MutableStateFlow(project(sources(dir, 12), 12, otherSetUp = false)), boost = flowOf(true), playing = flowOf(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            until("the current frame, boosted and normal") {
+                val q = previews.active.value
+                listOf(q?.boosted, q?.normal).all { it?.statuses?.value?.get(1) is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready }
+            }
+            assertEquals(setOf(1), normal.toSet())
+        } finally { previews.close() }
+    }
+
     @Test
     fun withBoostOnTheNormalQueueRendersEveryFrameOnlyWhileASequencePreviewWaits(@TempDir dir: Path) = runBlocking {
         run {
