@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.deflicker.estimateGain
+import io.github.brianm998.keylapse.core.deflicker.summarizeFlicker
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.RawEngine
@@ -119,11 +120,13 @@ class DeflickerRun(
             val frames = baseline.associateBy { it.index }
             val skipped = mutableMapOf<Int, String>()
             val clamped = mutableSetOf<Int>()
-            val first = measure.read(baseline, skipped, stage(DeflickerStage.MEASURE))
+            val firstRows = mutableMapOf<Int, DoubleArray>()
+            val first = measure.read(baseline, skipped, stage(DeflickerStage.MEASURE), firstRows)
             val curve = options.smoothing.target(DoubleArray(baseline.size) { first[baseline[it].index] ?: Double.NaN })
             val target = first.keys.associateWith { curve[it - baseline.first().index] }
             val active = first.keys.sorted().toMutableList()
             val best = first.toMutableMap()
+            val bestRows = firstRows.toMutableMap()
             val offsets = mutableMapOf<Int, Double>()
             val stalled = mutableSetOf<Int>()
             var gain = 1.0
@@ -186,7 +189,8 @@ class DeflickerRun(
                 if (jobs.isEmpty()) break
                 passes++
                 progress(DeflickerEvent.Pass(passes, rms))
-                val results = measure.read(jobs, skipped, stage(DeflickerStage.PASS, passes))
+                val rows = mutableMapOf<Int, DoubleArray>()
+                val results = measure.read(jobs, skipped, stage(DeflickerStage.PASS, passes), rows)
                 for ((index, value) in results) {
                     val before = abs(error(index))
                     val from = offsets[index] ?: 0.0
@@ -197,6 +201,7 @@ class DeflickerRun(
                     }
                     if (abs(target.getValue(index) - value) < before) {
                         best[index] = value
+                        rows[index]?.let { bestRows[index] = it }
                         offsets[index] = candidates.getValue(index)
                         fails[index] = 0
                     } else {
@@ -223,6 +228,7 @@ class DeflickerRun(
                 DeflickerAnalysis(
                     target, options.smoothing, options.area, state, options.reference,
                     first, best - skipped.keys, skipped.keys.toSet(), passes, rms,
+                    summarizeFlicker(firstRows - skipped.keys, bestRows - skipped.keys, skipped.size),
                 ),
                 passes, gain, rms, skipped, clamped, overLimit,
             )

@@ -12,6 +12,9 @@ import io.github.brianm998.keylapse.core.SettingsLayers
 import io.github.brianm998.keylapse.core.resolveAll
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.FlickerSummary
+import io.github.brianm998.keylapse.core.deflicker.FrameJump
+import io.github.brianm998.keylapse.core.deflicker.RegionFlicker
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import kotlinx.serialization.json.JsonArray
@@ -138,6 +141,18 @@ class ProjectTest {
         val edited = saved.withKeyframes(layer(1 to 0.2))
         assertEquals(analysis.copy(state = DeflickerState.STALE), edited.analysis)
         assertEquals(saved.deflicker.offsets, edited.deflicker.offsets)
+    }
+
+    @Test
+    fun flickerSummarySurvivesSaveAndAnalysisWithoutOneStillOpens() {
+        val summary = FlickerSummary(0.35, 0.008, RegionFlicker("cell row 1 column 2", 0.12), RegionFlicker("cell row 1 column 2", 0.09), 2, 0.05,
+            listOf(FrameJump(7, 0.2), FrameJump(3, 0.06)))
+        val withSummary = analysis.copy(flicker = summary)
+        val saved = ProjectFile.decode(ProjectFile.encode(sample().withAnalysis(withSummary)))
+        assertEquals(summary, saved.analysis?.flicker)
+        assertEquals(summary, saved.withKeyframes(layer(1 to 0.2)).analysis?.flicker)
+        val plain = ProjectFile.encode(sample().withAnalysis(analysis)).replace(Regex(",\\s*\"flicker\": null"), "")
+        assertNull(ProjectFile.decode(plain).analysis?.flicker)
     }
 
     @Test

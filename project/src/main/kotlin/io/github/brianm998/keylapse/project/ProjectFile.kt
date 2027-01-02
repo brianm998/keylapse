@@ -10,6 +10,9 @@ import io.github.brianm998.keylapse.core.Keyframes
 import io.github.brianm998.keylapse.core.SettingValue
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
+import io.github.brianm998.keylapse.core.deflicker.FlickerSummary
+import io.github.brianm998.keylapse.core.deflicker.FrameJump
+import io.github.brianm998.keylapse.core.deflicker.RegionFlicker
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.core.deflicker.RelativeArea
@@ -292,6 +295,25 @@ internal data class AnalysisDto(
     val skipped: Set<Int> = emptySet(),
     val passes: Int = 0,
     val rms: Double? = null,
+    /** Absent in results made before the flicker check. */
+    val flicker: FlickerDto? = null,
+)
+
+@Serializable
+internal data class RegionFlickerDto(val region: String, val rmsEv: Double)
+
+@Serializable
+internal data class FrameJumpDto(val frame: Int, val jumpEv: Double)
+
+@Serializable
+internal data class FlickerDto(
+    val rmsBeforeEv: Double? = null,
+    val rmsAfterEv: Double? = null,
+    val worstRegionBefore: RegionFlickerDto? = null,
+    val worstRegionAfter: RegionFlickerDto? = null,
+    val notChecked: Int = 0,
+    val limitEv: Double,
+    val stillJumping: List<FrameJumpDto> = emptyList(),
 )
 
 @Serializable
@@ -323,12 +345,26 @@ private fun AnalysisDto.toAnalysis() = DeflickerAnalysis(
     target, window?.let { Smoothing.Fixed(it) } ?: Smoothing.Auto, area?.let { Area(it.x, it.y, it.width, it.height) }, DeflickerState.valueOf(state),
     reference?.let { RelativeArea(it.left, it.top, it.right, it.bottom) },
     before, after, skipped, passes, rms,
+    flicker?.let { f ->
+        FlickerSummary(
+            f.rmsBeforeEv, f.rmsAfterEv, f.worstRegionBefore?.let { RegionFlicker(it.region, it.rmsEv) },
+            f.worstRegionAfter?.let { RegionFlicker(it.region, it.rmsEv) }, f.notChecked, f.limitEv,
+            f.stillJumping.map { FrameJump(it.frame, it.jumpEv) },
+        )
+    },
 )
 
 private fun DeflickerAnalysis.toDto() = AnalysisDto(
     target, (smoothing as? Smoothing.Fixed)?.frames, area?.let { AreaDto(it.x, it.y, it.width, it.height) }, state.name,
     reference?.let { ReferenceDto(it.left, it.top, it.right, it.bottom) },
     before, after, skipped, passes, rms,
+    flicker?.let { f ->
+        FlickerDto(
+            f.rmsBeforeEv, f.rmsAfterEv, f.worstRegionBefore?.let { RegionFlickerDto(it.region, it.rmsEv) },
+            f.worstRegionAfter?.let { RegionFlickerDto(it.region, it.rmsEv) }, f.notChecked, f.limitEv,
+            f.stillJumping.map { FrameJumpDto(it.frame, it.jumpEv) },
+        )
+    },
 )
 
 internal fun Project.toDto() = ProjectDto(
