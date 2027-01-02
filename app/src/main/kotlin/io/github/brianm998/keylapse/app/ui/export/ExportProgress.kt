@@ -55,6 +55,7 @@ internal fun ExportProgressView(controller: ExportController, copyDiagnostics: (
                         r.stages.forEach { StageRow(it, r.stateOf(it), if (it.stage == r.stage?.stage) r.secondsLeft else null) }
                     }
                 }
+                r.deflicker?.let { Note(it) }
                 if (r.continued) Note("Continuing an earlier export from its last finished chunk.")
                 r.note?.let { Note(it) }
                 if (r.failed.isNotEmpty()) {
