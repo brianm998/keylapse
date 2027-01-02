@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 to 4 are built; Gate A is next, and the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1 to 4 are built; Gate A has run once and must be repeated, and the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -103,7 +103,7 @@ Nothing in the app uses it yet. In `engine-adobe/.../adobe/lightroom/`:
 - `CatalogBuilder.kt` builds the empty catalog as in design 2, then checks that every definition was copied exactly and that the result is sound. Each failure has its own message for the user.
 - `RestoreRecord.kt` remembers the user's catalog. It refuses a path inside Keylapse's own folder, so a crash cannot lose the user's.
 
-Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom itself has not opened one made by this code; Gate A covers that.
+Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom opened the ones made by this code in all 8 starts of Gate A's first run **[TESTED: Lightroom Classic 16.1]**. The setting for no backups was added after that.
 
 ### Part 3: the plug-in and the session (built)
 
@@ -148,6 +148,13 @@ The run for Gate A was rehearsed on a Mac with real raws and a stand-in for Ligh
 | A damaged raw gives an error for that frame and no dialog | not tried |
 | Cancel, then continue | not tried |
 | The user's catalog is open again at the end, unchanged | not tried |
+
+**First run, 2027-01-01** (Lightroom Classic 16.1, DNG Converter 19.1, macOS 27.2, Mac17,15): not passed yet.
+
+- Passed **[TESTED, once]**: stored 16-bit, settings and preview match; 100 frames in chunks of 25 in one start (412 s), never in front; 8-bit TIFF and JPEG; portrait; a damaged raw; cancel, then continue; the photos unchanged.
+- Failed: the sliders could not be tried, because Lightroom was still open from the export before. It had asked whether to back up the catalog. Keylapse's catalog had no backup setting, and Lightroom's default is once a week. `CatalogBuilder` now writes "never" into it; that Lightroom then does not ask is **[UNTESTED]**.
+- To repeat with the owner's real catalog: this run used the small one left by the catalog test, so opening from a large catalog and leaving the owner's own unchanged are still open.
+- "Lightroom quits when asked" passed wrongly, because only the asking was counted. It now needs Lightroom to be seen closed within Keylapse's 60 s limit.
 
 If the catalog does not open reliably, stop here. The fallback is to ask the user to create an empty catalog once, by hand.
 

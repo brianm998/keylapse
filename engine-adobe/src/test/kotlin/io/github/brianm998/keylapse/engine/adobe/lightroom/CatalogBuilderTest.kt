@@ -62,7 +62,8 @@ class CatalogBuilderTest {
         end;
         insert into Adobe_variablesTable (id_global, name, value) values ('SECRET-id', 'Adobe_DBVersion', '1504001'),
             ('b', 'Adobe_identityPlate', 'SECRET'), ('c', 'Adobe_lastScannedCatalogPath', '/Users/SECRET'),
-            ('d', 'AgMetadata_autoWriteXmp', 0), ('e', 'Adobe_storeProviderID', 'SECRET-store');
+            ('d', 'AgMetadata_autoWriteXmp', 0), ('e', 'Adobe_storeProviderID', 'SECRET-store'),
+            ('f', 'AgLibrary_BackupPeriodicity', 'libraryBackupPeriodicity_oncePerWeek');
         insert into Adobe_images values (1, 'SECRET.arw');
         insert into AgLibraryKeyword values (1, null, null), (2, 'SECRET', 1), (3, 'SECRET', null);
         insert into AgLibraryCollection values (1, 'com.adobe.ag.library.collection', 'quick collection', 1.0),
@@ -106,7 +107,7 @@ class CatalogBuilderTest {
         assertEquals("quick collection", sql(target, "select name from AgLibraryCollection;"))
         assertEquals("7", sql(target, "select version from MigrationSchemaVersion;"))
         assertEquals(
-            "Adobe_DBVersion 1504001\nAgMetadata_autoWriteXmp 0",
+            "Adobe_DBVersion 1504001\nAgLibrary_BackupPeriodicity libraryBackupPeriodicity_never\nAgMetadata_autoWriteXmp 0",
             sql(target, "select name || ' ' || value from Adobe_variablesTable where name != 'Adobe_storeProviderID' order by name;"),
         )
         assertEquals("36", sql(target, "select length(value) from Adobe_variablesTable where name = 'Adobe_storeProviderID';"))
