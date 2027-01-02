@@ -641,7 +641,7 @@ class RealWorkflowTest {
                     fun verdict(name: String, e: Long?): String {
                         if (e == null) { missed += "${w.label}: no $name at ${c.percent}% ($realLeft s left)"; return "none" }
                         val off = Math.abs(e - realLeft) / realLeft
-                        if (off > 0.30) missed += "${w.label}: $name at ${c.percent}% said $e s, real time left %.0f s (%.0f%% off), the limit is 30%%".format(realLeft, off * 100)
+                        if (off > 0.30) missed += "${w.label}: $name at ${c.percent}% said $e s, real time left ${"%.0f".format(realLeft)} s (${"%.0f".format(off * 100)}% off), the limit is 30%"
                         return "$e s (%.0f%% off)".format(off * 100)
                     }
                     val steps = verdict("Steps estimate", c.stepsLeft)
