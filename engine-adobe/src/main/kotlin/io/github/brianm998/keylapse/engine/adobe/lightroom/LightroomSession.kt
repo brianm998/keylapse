@@ -188,6 +188,11 @@ class LightroomSession(
         }
     }
 
+    /** Opens the catalog [cleanUpAfterCrash] returned, unless Lightroom is open by now. */
+    suspend fun openUserCatalog(theirs: Path): Unit = withContext(Dispatchers.IO) {
+        mutex.withLock { if (running == null && !app.isRunning()) openAgain(theirs) }
+    }
+
     private val catalogFolder get() = places.work.resolve("Keylapse")
 
     private fun stop(message: String): Nothing = throw EngineStoppedException(message)
@@ -210,7 +215,7 @@ class LightroomSession(
         r.alive = SignsOfLife(exchange)
         r.installed = true
         plugin.install(exchange, catalog)
-        notifyUser("Keylapse will open Lightroom Classic to make your photos. Please leave Lightroom alone until the export has finished.")
+        notifyUser(OPENING)
         r.started = true
         app.open(catalog)
         waitUntilReady(r)
@@ -397,8 +402,10 @@ class LightroomSession(
         return held?.let { channel } // closing the channel lets go of the lock
     }
 
-    private companion object {
-        const val STATUS = "status.txt"
-        const val EXCHANGE = "session-"
+    companion object {
+        /** Told to the user each time Lightroom is started. */
+        const val OPENING = "Keylapse will open Lightroom Classic to make your photos. Please leave Lightroom alone until the export has finished."
+        private const val STATUS = "status.txt"
+        private const val EXCHANGE = "session-"
     }
 }

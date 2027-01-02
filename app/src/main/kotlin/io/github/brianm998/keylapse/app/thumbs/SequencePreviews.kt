@@ -344,7 +344,16 @@ internal class SequencePreviews(
         // A new drag over an open one: the old one ends first, so every pause has exactly one end.
         val mine = Any()
         synchronized(dragLock) { openDrag = mine; frozen.value = true }
-        return DragSession(renders, ::jobFor) { synchronized(dragLock) { if (openDrag === mine) { openDrag = null; frozen.value = false } } }
+        return DragSession(renders, ::jobFor) {
+            synchronized(dragLock) {
+                if (openDrag === mine) {
+                    openDrag = null
+                    frozen.value = false
+                    // A short drag may end before its pause was ever seen; its edits must still be handed over.
+                    released.update { it + 1 }
+                }
+            }
+        }
     }
 
     /** The live drag state: the combined [Inputs.frozen] snapshot can lag behind beginDrag. */

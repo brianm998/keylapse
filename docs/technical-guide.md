@@ -7,6 +7,7 @@ Condensed from the owner's feasibility guide of December 27, 2026. Labels: **[TE
 | Installed | Default | Previews | Finals |
 | --- | --- | --- | --- |
 | DNG Converter and a working Photoshop | Adobe | DNG Converter, 8-bit | Photoshop, 16-bit |
+| Lightroom Classic too (Mac only) | Changes no default; offered for the finals in the Export dialog and with `--finals lightroom` | DNG Converter, 8-bit | Lightroom, 16-bit |
 | No working Photoshop | RawTherapee | RawTherapee, 8-bit | RawTherapee, 16-bit |
 | DNG Converter only | Offered, never the default if RawTherapee is available | DNG Converter, 8-bit | 8-bit, clearly labelled |
 
@@ -29,7 +30,7 @@ Mac: M5 Ultra, macOS 27.2, DNG Converter 18.6, Photoshop 27.11. Cloud: 2 CPU cor
 - After a 6x contrast stretch into 10-bit, a 16-bit gradient filled 1,024 levels; the 8-bit version filled 45.
 - Four 25-frame ProRes segments joined by stream copy were frame-for-frame identical to one 100-frame encode.
 
-**Not tested:** other cameras; a sequence over 100 frames; RawTherapee or darktable on a Mac; Core Image sliders or shimmer; DNG sources through DNG Converter; Lightroom Classic automation beyond one 28-frame run ([spike](spikes/lightroom-classic.md)); anything driven from Kotlin.
+**Not tested:** other cameras; a sequence over 100 frames; RawTherapee or darktable on a Mac; Core Image sliders or shimmer; DNG sources through DNG Converter; Lightroom Classic finals beyond 100 frames, one camera and version 16.1 ([plan](plans/lightroom-finals.md)); anything driven from Kotlin.
 
 ## 2. Engine interface [DESIGN]
 
@@ -72,7 +73,7 @@ sealed interface FrameResult {
 - Each engine has its own record (D17 in `STARTUP.md`). `Project.base`, `keyframes`, `deflicker` and `analysis` read the active engine's record; `setUpEngines` lists engines with keyframes and `viewedThrough(id)` shows the project through another set-up engine without changing the active one. Edits, deflicker runs and stale marking touch the active engine only. Switching engine starts an empty record or brings back the engine's own, including its deflicker result, not marked stale.
 - A stored version that differs from the installed one after switching back shows the version notice; an unknown version (from migration) takes the installed one.
 - If the installed engine version differs from the project's, warn and offer to re-render every frame.
-- Implemented in the `project` module: `ProjectFile` (schema version 5, atomic save via temp file and rename, newer versions refused), `Migration` (versions 1 through 5; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base), `WorkingFolder` (settings, previews, proxies, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
+- Implemented in the `project` module: `ProjectFile` (schema version 9, atomic save via temp file and rename, newer versions refused), `Migration` (from version 1; version 5 moved the shared base, deflicker and analysis into the record of the engine that was active, and the other engines keep their keyframes with unknown version, no deflicker and default base; version 9 adds the optional `exportFinals`, the remembered program for the finals), `WorkingFolder` (settings, previews, proxies, finals, segments, logs; refused inside the source folder, also through symlinks) and `FrameDiff` (missing, changed, new frames).
 - Project files live in the app data folder under `projects`, apart from the cache. Opening a folder that has one opens it and never replaces it (docs/decisions/4147-import-project-location.md).
 - Working folder: app cache folder by default, configurable. Use APFS clones (`cp -c`) on the same volume **[UNTESTED with the engines]**; otherwise copy a chunk at a time and delete it afterwards. Symlinks may work **[UNTESTED]**.
 
@@ -416,6 +417,27 @@ Formats **[UNTESTED]** (the real Photoshop has not been run for them; they are c
 - Photoshop's 16-bit mode has 32,769 levels.
 - Warn if the Camera Raw versions of DNG Converter and Photoshop differ.
 
+### Lightroom Classic finals
+
+Mac only and experimental. The command line has passed 13 real checks with up to 100 frames **[TESTED: Lightroom Classic 16.1, DNG Converter 19.1, macOS 27.2, one camera]**. An export from the app has only been tested with stand-ins **[UNTESTED with Lightroom itself]**. Design and evidence: [plan](plans/lightroom-finals.md), [spike](spikes/lightroom-classic.md).
+
+- **Not a third engine.** `FinalsProgram.LIGHTROOM` changes only who makes the finals. `AdobeEngine.detect()` keeps reporting the version it reports without Lightroom, so the version lock, controls and preview cache stay. `RawEngine.finalsRef` gives `adobe-lightroom` and the Lightroom version; stored checks and export journals use that.
+- **Never picked by itself.** `EngineChoice.decide` ignores Lightroom. The app uses `EngineChoice.lightroomFinals`, whose option remembers in `versionFrom` where the engine's version comes from. The command line uses `--finals`.
+- **Session.** `LightroomSession` checks that Lightroom is closed, notes the user's catalog, builds an empty one (`CatalogBuilder`, with `/usr/bin/sqlite3`), installs the plug-in and starts Lightroom. Chunks go to the plug-in as text files in a private folder. At the end it quits Lightroom, removes all of this and opens the user's catalog again.
+- **One run.** The 16-bit check and the render each start Lightroom. Wrap them in `LightroomSession.openUserCatalogOnce` (app: `LightroomHost.asOneRun`; command line: `EngineSet.asOneRun`), or the user's catalog opens in between.
+- **Crash.** The app calls `cleanUpAfterCrash()` at start-up. If Lightroom would open Keylapse's catalog next, the app offers to open the user's.
+- **Automated runs.** Lightroom appears on screen, so the app does not offer it and the command line refuses it when `CI` or a `MASON…` variable is set (`isAutomatedRun`).
+- **Long run.** `scripts/lightroom-long.sh` is Gate B, for the owner only. `python3 scripts/test_lightroom_long.py` tests it with stand-ins on a Mac with FFmpeg; `scripts/test.sh` does not run that.
+
+Pitfalls:
+
+- Open the user's catalog with `immutable=1`, and stop if its `-wal` file is not empty. `mode=ro` fails on a closed catalog **[TESTED]**.
+- Copy only the rows that `CatalogBuilder` lists. With more settings copied, the plug-in did not start **[TESTED, once]**.
+- Write "never" for the catalog's backup setting. Without it, Lightroom asked about a backup when told to quit, and stayed open **[TESTED]**.
+- Asking Lightroom to quit does not prove that it closed. Wait until it is gone.
+- A photo is exported only after the plug-in has read back the settings that the sidecar asks for.
+- The JPEG quality is not yet matched to Photoshop's 12 **[UNTESTED]**.
+
 ### DNG source files and licence
 
 Photoshop follows settings embedded in a DNG **[TESTED]**. A sidecar beside a DNG (`frame.dng` with `frame.xmp`) **is** used by DNG Converter and wins over embedded settings **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, proxy DNGs made from a Sony ILCE-9 ARW, 2026-12-29]**, so the engine's staging needs no embedding for DNGs. Whether it rebuilds the preview after settings embedded in the DNG itself is not needed for that and stays **[UNTESTED]**.
@@ -606,7 +628,9 @@ The read-back may be served by the system's file cache, so it proves the content
 | --- | --- |
 | An Adobe update changes undocumented XMP behaviour | Settings check per version; RawTherapee as fallback |
 | DNG Converter licence forbids this use | Read it early; RawTherapee is independent |
-| Photoshop scripting is changed or removed | Same adapter boundary; investigate Lightroom Classic |
+| Photoshop scripting is changed or removed | Same adapter boundary; Lightroom Classic can make the finals instead (experimental) |
+| A Lightroom update changes its catalog or plug-in interface | The catalog is rebuilt from the user's own each time; a stored check counts for one Lightroom version only; Photoshop stays the default |
+| Adobe's developer terms limit what may be distributed | [Summary for the owner](legal/lightroom-sdk.md), to be decided before release |
 | Other cameras behave differently | Test several makers before release |
 | DNG sources fail through DNG Converter | Spike `ADOBE-1`; fall back to RawTherapee |
 | macOS permission prompts confuse users | Explain before the prompt; detect refusal |

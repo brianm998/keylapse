@@ -10,6 +10,7 @@ import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
+import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
 import io.github.brianm998.keylapse.engine.finalsRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.project.RenderEntry
@@ -27,6 +28,7 @@ import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.verify.VerificationStore
 import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.VideoSize
@@ -38,6 +40,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -75,7 +78,12 @@ data class ExportForm(
      * base names and each output gets its engine id added.
      */
     val engines: List<String>? = null,
+    /** The program for the Adobe engine's finals when it is not the engine's own: [FinalsProgram.LIGHTROOM], else null. */
+    val finals: FinalsProgram? = null,
 )
+
+/** One line of "Finals made with". [program] is what [ExportForm.finals] becomes; [detail] is its bit depth. */
+data class FinalsTick(val program: FinalsProgram?, val title: String, val detail: String?, val selected: Boolean)
 
 /** One of the photo formats in the dialog: the space one chunk needs, or why it cannot be chosen. */
 data class FormatChoice(
@@ -98,13 +106,15 @@ data class EngineSummary(
     /** "16-bit", "8-bit final" or "not checked yet", with what it means. */
     val bitDepthText: String,
     val bitDepthWarning: String?,
-    val photoshopNotice: String?,
+    /** Said when another program is opened to make the finals; [opens] is its short name. */
+    val finalsNotice: String?,
     val photoFormat: PhotoFormat,
     val estimatedBytes: Long,
     val destination: Path?,
     val photosDestination: Path?,
     /** One neutral line on whether this engine's deflicker is applied; null when the out-of-date warning already says it. */
     val deflickerText: String? = null,
+    val opens: String? = null,
 )
 
 /** One line of the engine list in the dialog: shown when two or more engines are set up. */
@@ -129,7 +139,11 @@ data class ExportSummary(
     val bitDepthText: String = "",
     /** Set when the final bit depth is not a checked 16: said before starting. */
     val bitDepthWarning: String? = null,
-    val photoshopNotice: String? = null,
+    val finalsNotice: String? = null,
+    /** The programs that can make the Adobe engine's finals; empty unless there is a choice. */
+    val finalsChoices: List<FinalsTick> = emptyList(),
+    /** Said when the remembered program is not there and the engine's own is used instead. */
+    val finalsChoiceNotice: String? = null,
     /** The photo format the export will use: the choice, or the default when none was chosen or it is not available. */
     val photoFormat: PhotoFormat = PhotoFormat.TIFF16,
     val formatChoices: List<FormatChoice> = emptyList(),
@@ -314,6 +328,7 @@ data class EngineResult(
 data class ResumeOffer(val form: ExportForm, val chunks: Int, val frames: Int, val total: Int, val engine: String = "") {
     val text: String
         get() = "An export of $total frames with ${ExportController.engineName(engine)} was stopped after $frames of them ($chunks finished chunks). " +
+            (if (form.finals == FinalsProgram.LIGHTROOM && engine == EngineKind.ADOBE.id) "Lightroom Classic made its photos and is opened again, so quit it first. " else "") +
             (form.engines?.size?.takeIf { it > 1 }?.let { "It was one of $it engines; continuing also makes the ones not started. " } ?: "") +
             "Continue from there, or leave it?"
 }
@@ -344,6 +359,8 @@ class ExportController(
     private val _offers = MutableStateFlow<List<ResumeOffer>>(emptyList())
     private val _quitAsk = MutableStateFlow(false)
     private val _records = MutableStateFlow<Map<String, RenderEntry>>(emptyMap())
+    private val _programNotes = MutableStateFlow<List<String>>(emptyList())
+    private val _catalogOffer = MutableStateFlow<Path?>(null)
     private val log = ArrayDeque<String>()
 
     /** How the last render of each engine of the open sequence ended; see [loadRecords]. */
@@ -357,6 +374,16 @@ class ExportController(
     val resumeOffer: StateFlow<ResumeOffer?> = _offer
     val resumeOffers: StateFlow<List<ResumeOffer>> = _offers
     val quitAsk: StateFlow<Boolean> = _quitAsk
+
+    /** What Lightroom left for the user to know or do, in this export. */
+    val programNotes: StateFlow<List<String>> = _programNotes
+
+    /** The user's own Lightroom catalog, when a crash left Keylapse's as the one Lightroom opens next. */
+    val catalogOffer: StateFlow<Path?> = _catalogOffer
+
+    /** Lightroom makes photos in the export that runs, so stopping takes as long as closing it. */
+    val usesLightroom: StateFlow<Boolean> get() = _usesLightroom
+    private val _usesLightroom = MutableStateFlow(false)
 
     @Volatile
     private var job: Job? = null
@@ -406,6 +433,10 @@ class ExportController(
                 if (was && !isRunning) loadRecords()
                 was = isRunning
             }
+        }
+        wiring.lightroom?.messages?.listen { text ->
+            note(text)
+            if (isRunning) _programNotes.update { it + text }
         }
         scope.launch { engines.status.collect { recompute() } }
         scope.launch { engines.all.collect { recompute() } }
@@ -479,9 +510,12 @@ class ExportController(
             f = f.copy(photosFolder = (if (Files.isDirectory(pictures)) pictures else home).toString())
         }
         if (seq != null) f = withDefaultNames(f, seq.project)
-        if (!isRunning && _run.value !is ExportRun.Idle) _run.value = ExportRun.Idle
+        if (!isRunning && _run.value !is ExportRun.Idle) {
+            _run.value = ExportRun.Idle
+            _programNotes.value = emptyList()
+        }
         // The project remembers the format; a form carried over from another project must not leak into this one.
-        if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project))
+        if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project), finals = rememberedFinals(seq.project))
         _form.value = f
     }
 
@@ -503,6 +537,34 @@ class ExportController(
 
     private fun rememberedFormat(project: Project): PhotoFormat? =
         project.exportPhotoFormat?.let { name -> PhotoFormat.entries.firstOrNull { it.name == name } }
+
+    /** Chooses the program for the Adobe engine's finals and remembers it in the project, like the photo format. */
+    fun chooseFinals(program: FinalsProgram?) {
+        synchronized(formLock) { _form.value = _form.value.copy(finals = program) }
+        app.setExportFinals(program?.id)
+        recompute()
+    }
+
+    private fun rememberedFinals(project: Project): FinalsProgram? =
+        FinalsProgram.LIGHTROOM.takeIf { it.id == project.exportFinals }
+
+    /** Once, when the app starts: removes what a crash left in Lightroom, and may offer to open the user's catalog. */
+    fun tidyLightroom(): Job? = wiring.lightroom?.let { host ->
+        scope.launch(ioContext) {
+            try {
+                _catalogOffer.value = host.cleanUpAfterCrash()
+            } catch (e: IOException) {
+                note("Could not tidy up after Lightroom: ${e.message}")
+            }
+        }
+    }
+
+    /** The answer to [catalogOffer]. */
+    fun answerCatalogOffer(open: Boolean): Job? {
+        val catalog = _catalogOffer.value ?: return null
+        _catalogOffer.value = null
+        return if (open) scope.launch(ioContext) { wiring.lightroom?.openCatalog(catalog) } else null
+    }
 
     private val _openNotes = MutableStateFlow<Map<Path, String>>(emptyMap())
 
@@ -527,6 +589,7 @@ class ExportController(
     /** Back to the choices after a result has been read. */
     fun dismissResult() {
         _openNotes.value = emptyMap()
+        if (!isRunning) _programNotes.value = emptyList()
         if (!isRunning) _run.value = ExportRun.Idle
         recompute()
     }
@@ -705,12 +768,26 @@ class ExportController(
         val engineSummaries = ArrayList<EngineSummary>()
         val unavailableBy = LinkedHashMap<String, Map<PhotoFormat, String>>()
         var formatNotice: String? = null
+        var finalsChoices = emptyList<FinalsTick>()
+        var finalsChoiceNotice: String? = null
         for (t in targets) {
-            val status = t.status
+            val status = t.status.withFinals(form.finals)
+            val lightroom = t.status.lightroom
+            if (lightroom != null) {
+                val own = if (t.status.option?.finalsProgram == FinalsProgram.PHOTOSHOP) "Photoshop" else "DNG Converter"
+                finalsChoices = listOf(
+                    FinalsTick(null, own, t.status.bitDepth?.let(::depthWord), form.finals == null),
+                    // Experimental until the long run (Gate B of docs/plans/lightroom-finals.md) has passed.
+                    FinalsTick(FinalsProgram.LIGHTROOM, "$LIGHTROOM_NAME (experimental)", depthWord(lightroom.bitDepth), form.finals != null),
+                )
+            } else if (form.finals != null && t.status.option?.engine == EngineKind.ADOBE) {
+                val own = if (t.status.option.finalsProgram == FinalsProgram.PHOTOSHOP) "Photoshop" else "DNG Converter"
+                finalsChoiceNotice = "Your earlier choice, $LIGHTROOM_NAME, cannot be used on this machine now, so $own makes the finals."
+            }
             val label = engineName(t.id)
             fun problem(text: String) { problems += if (names) "$label: $text" else text }
             val option = status.option
-            val unavailable = unavailableFormats(option)
+            val unavailable = unavailableFormats(option, lightroom != null)
             unavailableBy[t.id] = unavailable
             val default = if (unavailable[PhotoFormat.TIFF16] == null) PhotoFormat.TIFF16 else PhotoFormat.TIFF8
             val chosen = formatOf(t.id)
@@ -725,19 +802,30 @@ class ExportController(
             val sixteen = format.bitsPerSample == 16
             var depthText = ""
             var depthWarning: String? = null
-            var photoshop: String? = null
+            var finalsNotice: String? = null
+            var opens: String? = null
             if (option == null || status.installed == null) {
                 problem(status.problem ?: "No engine is ready yet.")
             } else {
-                val engine = if (option.engine == EngineKind.ADOBE) "Adobe" else "RawTherapee"
+                val byLightroom = option.finalsProgram == FinalsProgram.LIGHTROOM
+                // The program whose check counts, with its version.
+                val engine = when {
+                    byLightroom -> "$LIGHTROOM_NAME ${lightroom?.version}"
+                    option.engine == EngineKind.ADOBE -> "Adobe ${status.installed.version}"
+                    else -> "RawTherapee ${status.installed.version}"
+                }
                 when (val depth = if (sixteen) status.bitDepth else BitDepth.EightBit) {
-                    BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine ${status.installed.version} passed the check on this machine."
+                    BitDepth.Verified16 -> depthText = "Final bit depth: 16-bit. $engine passed the check on this machine."
                     BitDepth.EightBit -> {
                         depthText = "Final bit depth: 8-bit final" + if (format == PhotoFormat.JPEG) " (JPEG)." else " (TIFF)."
                         depthWarning = "This is an 8-bit final: the photos are developed to 8 bits before the video is made, " +
                             "so gradients such as skies can show banding." +
                             // Only when the engine left no other choice; someone who chose 8-bit is not told to install Photoshop.
-                            if (chosen == null && option.isEightBitFinal) " Install Photoshop for 16-bit." else ""
+                            when {
+                                chosen != null || !option.isEightBitFinal -> ""
+                                lightroom != null -> " Choose $LIGHTROOM_NAME above for 16-bit."
+                                else -> " Install Photoshop for 16-bit."
+                            }
                     }
                     BitDepth.Checking -> {
                         depthText = "Final bit depth: being checked."
@@ -745,16 +833,22 @@ class ExportController(
                     }
                     is BitDepth.CheckFailed -> {
                         depthText = "Final bit depth: not 16-bit."
-                        problems += "$engine ${status.installed.version} did not pass the 16-bit check: ${depth.message}"
+                        problems += "$engine did not pass the 16-bit check: ${depth.message}" +
+                            if (byLightroom) " You can check it again in the first-run guide, in the Help menu." else ""
                     }
                     BitDepth.NotChecked, null -> {
                         depthText = "Final bit depth: not checked yet."
-                        depthWarning = "$engine ${status.installed.version} has not been checked on this machine, so it is not called 16-bit yet. " +
+                        depthWarning = "$engine has not been checked on this machine, so it is not called 16-bit yet. " +
                             "Keylapse checks it on your first photo when the export starts, which takes a moment, and stops if it does not pass."
                     }
                 }
-                if (option.engine == EngineKind.ADOBE && !option.isEightBitFinal) {
-                    photoshop = "Keylapse will open Photoshop to render your frames and will keep it busy until the export ends." +
+                if (byLightroom) {
+                    opens = "Lightroom"
+                    finalsNotice = "Quit $LIGHTROOM_NAME before you start. Keylapse opens it on an empty catalog of its own, and opens your catalog again " +
+                        "when the export ends. Leave it alone until then." + if (mac) " macOS may ask for Automation access." else ""
+                } else if (option.engine == EngineKind.ADOBE && !option.isEightBitFinal) {
+                    opens = "Photoshop"
+                    finalsNotice = "Keylapse will open Photoshop to render your frames and will keep it busy until the export ends." +
                         if (mac) " macOS may ask for Automation access." else ""
                 }
             }
@@ -767,7 +861,7 @@ class ExportController(
                 }
             }
             engineSummaries += EngineSummary(
-                t.id, label, depthText, depthWarning, photoshop, format, estimated, null, null, deflickerLine(project, t.id),
+                t.id, label, depthText, depthWarning, finalsNotice, format, estimated, null, null, deflickerLine(project, t.id), opens,
             )
         }
 
@@ -889,7 +983,7 @@ class ExportController(
         return ExportSummary(
             frames = frames, firstFrame = first, lastFrame = last, lengthSeconds = seconds, lengthText = frameText,
             size = size, estimatedBytes = estimated * targets.size, bitDepthText = one?.bitDepthText.orEmpty(), bitDepthWarning = one?.bitDepthWarning,
-            photoshopNotice = one?.photoshopNotice, photoFormat = withOutputs.firstOrNull()?.photoFormat ?: PhotoFormat.TIFF16, formatNotice = formatNotice,
+            finalsNotice = one?.finalsNotice, finalsChoices = finalsChoices, finalsChoiceNotice = finalsChoiceNotice, photoFormat = withOutputs.firstOrNull()?.photoFormat ?: PhotoFormat.TIFF16, formatNotice = formatNotice,
             formatChoices = PhotoFormat.entries.map { FormatChoice(it, formatTitle(it), spaces[it], photoSpaces[it], reason(it)) },
             technical = form.preset.technical, destination = withOutputs.firstOrNull()?.destination,
             photosDestination = withOutputs.firstOrNull()?.photosDestination, problems = problems,
@@ -898,12 +992,12 @@ class ExportController(
     }
 
     /** Each photo format the engine cannot make, with the reason in words for the user. */
-    private fun unavailableFormats(option: EngineOption?): Map<PhotoFormat, String> {
+    private fun unavailableFormats(option: EngineOption?, lightroom: Boolean): Map<PhotoFormat, String> {
         if (option == null) return emptyMap()
         val supported = runCatching { wiring.engineFor(option, wiring.workBase.resolve("engine-probe")).supportedFormats() }
             .getOrDefault(PhotoFormat.entries.toSet())
         return PhotoFormat.entries.filter { it !in supported }.associateWith {
-            if (it.bitsPerSample == 16 && option.engine == EngineKind.ADOBE) "16-bit needs Photoshop" else "this engine cannot make it"
+            if (it.bitsPerSample == 16 && option.engine == EngineKind.ADOBE) "16-bit needs Photoshop${if (lightroom) " or $LIGHTROOM_NAME" else ""}" else "this engine cannot make it"
         }
     }
 
@@ -919,7 +1013,12 @@ class ExportController(
         if (!_summary.value.canStart) return null
         val ids = ticked(project, _form.value)
         // Remember what was ticked at the start, so a continued export makes the same ones.
-        return begin(_form.value.copy(engines = if (ids == listOf(project.engine.id)) null else ids), restart = true)
+        val form = _form.value.copy(engines = if (ids == listOf(project.engine.id)) null else ids)
+        if (form.finals == null || _summary.value.finalsChoices.any { it.selected && it.program != null }) return begin(form, restart = true)
+        // A choice that cannot be used now stays in the dialog, but this export is made without it.
+        return begin(form.copy(finals = null), restart = true).also {
+            synchronized(formLock) { _form.value = _form.value.copy(finals = form.finals) }
+        }
     }
 
     /** Continues the stopped export that [resumeOffer] describes, from its last finished chunk. */
@@ -940,6 +1039,8 @@ class ExportController(
     private fun begin(form: ExportForm, restart: Boolean, engine: String? = null, only: List<String>? = null): Job? {
         if (isRunning) return null
         val project = app.sequence.value?.project ?: return null
+        _programNotes.value = emptyList()
+        _usesLightroom.value = false
         lastForm = form
         lastEngine = engine
         activeEngine = engine
@@ -979,6 +1080,7 @@ class ExportController(
 
     /** Stops the export. Finished chunks stay, so it can be continued. */
     fun cancel() {
+        if (_usesLightroom.value && isRunning) _programNotes.update { if (STOPPING in it) it else it + STOPPING }
         job?.cancel()
     }
 
@@ -993,6 +1095,7 @@ class ExportController(
     }
 
     private fun afterCancel() {
+        _programNotes.update { it - STOPPING }
         val keep = hasFinishedChunks()
         val done = (_run.value as? ExportRun.Running)?.done ?: 0
         val project = app.sequence.value?.project
@@ -1057,6 +1160,10 @@ class ExportController(
         val stored = if (restart || !multi) emptyMap() else run.associateWith { readRequest(requestFile(project, it))?.photoFormat }
         val summary = summarizeFor(project, form, targets, names = multi) { id -> if (restart || !multi || id == wanted) form.photoFormat else stored[id] }
         if (summary.problems.isNotEmpty()) return fail(summary.problems.joinToString(" "))
+        // Checked only now that the engine has been looked at again. Another program must not go on with Lightroom's export.
+        if (summary.finalsChoiceNotice != null) {
+            return fail("This export was made with $LIGHTROOM_NAME, which cannot be used on this machine now. Nothing was changed.")
+        }
         val installed = checkNotNull(targets[0].status.installed)
         if (form.engines == null && wanted != null && installed.id != wanted) {
             return fail("This export was made with ${engineName(wanted)}, but the sequence uses ${engineName(installed.id)}. Switch the sequence to ${engineName(wanted)} to continue it.")
@@ -1068,11 +1175,11 @@ class ExportController(
             run.forEachIndexed { i, id -> writeRequest(requestFile(project, id), saved.copy(photoFormat = summary.engines[i].photoFormat), id) }
         }
 
-        for ((i, id) in run.withIndex()) {
+        suspend fun makeAll() = run.forEachIndexed { i, id ->
             val result = try {
                 activeEngine = id
                 if (multi) lastEngine = id
-                runEngine(project, id, targets[i].status, summary.engines[i], saved, restart, source, doneResults.size + 1, group.size)
+                runEngine(project, id, targets[i].status.withFinals(saved.finals), summary.engines[i], saved, restart, source, doneResults.size + 1, group.size)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1083,6 +1190,11 @@ class ExportController(
             doneResults = doneResults + result
             lastResults = doneResults
         }
+        val lightroom = wiring.lightroom.takeIf { targets.any { it.status.withFinals(saved.finals).option?.finalsProgram == FinalsProgram.LIGHTROOM } }
+        _usesLightroom.value = lightroom != null
+        if (lightroom != null) _catalogOffer.value = null // this export opens their catalog when it ends
+        // The check and the render each start Lightroom; the user's catalog is opened again once, after all of it.
+        if (lightroom != null) lightroom.asOneRun(::makeAll) else makeAll()
         val results = doneResults.sortedBy { group.indexOf(it.engine) }
         if (multi) {
             lastEngine = results.firstOrNull { it.canContinue }?.engine
@@ -1119,9 +1231,10 @@ class ExportController(
         // The engine-check rule: a stored record that allows this format is enough; otherwise the check runs first.
         // It is kept for the program that makes the finals, as is the version lock below.
         val finals = wiring.engineFor(option, verifyFolder).finalsRef(installed.version)
+        val makerName = if (option.finalsProgram == FinalsProgram.LIGHTROOM) LIGHTROOM_NAME else finals.id
         val stored = VerificationStore(wiring.verificationFolder).lookup(finals.id, finals.version)
         if (!option.isEightBitFinal && stored?.allows(format) != true) {
-            _run.value = ExportRun.Checking("Checking ${finals.id} ${finals.version} on your first photo")
+            _run.value = ExportRun.Checking("Checking $makerName ${finals.version} on your first photo")
             val sample = session.sampleFile() ?: return failed("The first photo is not in the source folder, so the 16-bit check has no photo to use.")
             val record = try {
                 wiring.verifier(VerificationStore(wiring.verificationFolder)).verify(wiring.engineFor(option, verifyFolder), installed.version, sample)
@@ -1130,7 +1243,7 @@ class ExportController(
             }
             engines.refresh()
             if (!record.allows(format)) {
-                return failed("${finals.id} ${finals.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
+                return failed("$makerName ${finals.version} did not pass its checks on this machine, so no export was started. ${record.bitDepthMessage}")
             }
         }
 
@@ -1284,7 +1397,9 @@ class ExportController(
         val offers = requests.sortedBy { it.first }.mapNotNull { (engine, file) ->
             val form = readRequest(file) ?: return@mapNotNull null
             val found = source?.let { RenderJournal.read(journalDirectory(project, it, engine)) } as? RenderJournal.Read.Found
-            if (found == null || found.journal.chunks.isEmpty() || found.journal.fingerprint.engine != engine) return@mapNotNull null
+            // The journal says which program made the photos; it is offered only with that one.
+            val maker = if (engine == EngineKind.ADOBE.id && form.finals == FinalsProgram.LIGHTROOM) LightroomFinals.MAKER_ID else engine
+            if (found == null || found.journal.chunks.isEmpty() || found.journal.fingerprint.engine != maker) return@mapNotNull null
             val chunks = found.journal.chunks
             val last = if (form.last <= 0) project.frames.size else form.last
             ResumeOffer(form, chunks.size, chunks.sumOf { it.frames + it.missing.size }, last - form.first + 1, engine)
@@ -1335,6 +1450,7 @@ class ExportController(
         p["photosFolder"] = form.photosFolder
         p["photosName"] = form.photosName
         form.engines?.let { p["engines"] = it.joinToString(",") }
+        form.finals?.let { p["finals"] = it.id }
         Files.createDirectories(file.parent)
         Files.newBufferedWriter(file).use { p.store(it, "Keylapse export request") }
     }
@@ -1361,6 +1477,7 @@ class ExportController(
             photosFolder = p.getProperty("photosFolder").orEmpty(),
             photosName = p.getProperty("photosName").orEmpty(),
             engines = p.getProperty("engines")?.split(",")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() },
+            finals = FinalsProgram.LIGHTROOM.takeIf { it.id == p.getProperty("finals") },
         )
     } catch (e: Exception) {
         null
@@ -1379,11 +1496,11 @@ class ExportController(
         _quitAsk.value = false
     }
 
-    /** Stops the export for quitting; finished chunks stay so the next start can continue. Waits a few seconds at most. */
+    /** Stops the export for quitting; finished chunks stay so the next start can continue. Waits a few seconds at most, longer while Lightroom closes. */
     fun stopForQuit() {
         val running = job ?: return
         running.cancel()
-        runBlocking { withTimeoutOrNull(QUIT_WAIT_MILLIS) { running.join() } }
+        runBlocking { withTimeoutOrNull(if (_usesLightroom.value) LIGHTROOM_QUIT_WAIT_MILLIS else QUIT_WAIT_MILLIS) { running.join() } }
     }
 
     // ---- diagnostics ----
@@ -1406,6 +1523,7 @@ class ExportController(
         _form.value.let { f ->
             out.appendLine("Choices: save ${f.save.cliName}, ${f.preset.title}, frames ${s.firstFrame} to ${s.lastFrame} at ${rateText(f.rate)} fps, ${s.size?.let { "${it.width}x${it.height}" } ?: "size unknown"}")
         }
+        if (_form.value.finals != null) out.appendLine("Finals made with: $LIGHTROOM_NAME ${status.lightroom?.version ?: "(not available)"}")
         out.appendLine("State: ${describe(_run.value)}")
         (_run.value as? ExportRun.Running)?.failed?.forEach { out.appendLine("Failed frame ${it.index} ${it.source.fileName}: ${it.reason}") }
         (_run.value as? ExportRun.Incomplete)?.missing?.forEach { out.appendLine("Missing frame ${it.index} ${it.source.fileName}: ${it.reason}") }
@@ -1482,6 +1600,15 @@ class ExportController(
         private const val LOG_FILES = 4
         private const val LOG_LINES = 200
         private const val QUIT_WAIT_MILLIS = 5_000L
+
+        /** Closing took up to 9 s [TESTED: Lightroom Classic 16.1]. What is left after this is tidied up at the next start. */
+        private const val LIGHTROOM_QUIT_WAIT_MILLIS = 45_000L
+
+        private const val LIGHTROOM_NAME = "Lightroom Classic"
+        private const val STOPPING = "Stopping: $LIGHTROOM_NAME finishes its photo and closes, and then your catalog is opened again. This can take up to a minute."
+
+        /** [depth] in a few words, without the message of a failed check. */
+        private fun depthWord(depth: BitDepth): String = if (depth is BitDepth.CheckFailed) "did not pass its check" else depth.text
 
         private fun engineLead(run: ExportRun.Running): String =
             if (run.engineCount > 1 && run.engine != null) "${engineName(run.engine)}, engine ${run.engineNumber} of ${run.engineCount}: " else ""

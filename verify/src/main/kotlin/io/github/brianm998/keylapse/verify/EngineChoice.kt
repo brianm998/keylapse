@@ -48,6 +48,11 @@ data class EngineOption(
     val label: String?,
     /** The program that makes the Adobe engine's finals; null for RawTherapee, which makes its own. */
     val finalsProgram: FinalsProgram? = null,
+    /**
+     * The program the engine's own version comes from, when that is not [finalsProgram]. It is set by
+     * [EngineChoice.lightroomFinals], so that choosing Lightroom never looks like an engine update.
+     */
+    val versionFrom: FinalsProgram? = null,
 ) {
     val isEightBitFinal: Boolean get() = finalBits == 8
 }
@@ -125,6 +130,17 @@ object EngineChoice {
         return EngineSelection.Chosen(match, overridden = match != decision.default)
     }
 
+    /**
+     * [option], the Adobe engine as it is in use, with Lightroom making its finals; null when that is not possible. Its
+     * previews and its version stay those of [option].
+     */
+    fun lightroomFinals(facts: EngineFacts, option: EngineOption?): EngineOption? {
+        if (option?.engine != EngineKind.ADOBE || select(facts, null, FinalsProgram.LIGHTROOM) !is EngineSelection.Chosen) return null
+        return option.copy(finals = LIGHTROOM_FINALS, finalBits = 16, label = null, finalsProgram = FinalsProgram.LIGHTROOM, versionFrom = option.finalsProgram)
+    }
+
+    private const val LIGHTROOM_FINALS = "Lightroom Classic, 16-bit"
+
     private fun withFinals(facts: EngineFacts, requested: EngineKind?, finals: FinalsProgram, decision: EngineDecision): EngineSelection {
         fun refused(reason: String) = EngineSelection.Refused(reason)
         if (requested == EngineKind.RAWTHERAPEE) return refused("RawTherapee makes its own finals; another program for them can only be chosen with the Adobe engine.")
@@ -136,13 +152,10 @@ object EngineChoice {
                 else -> photoshop(dng)
             }
             FinalsProgram.LIGHTROOM -> when {
-                // Not AdobeSupport.offered: until Gate A has passed, Lightroom is offered only to those who ask for it.
-                facts.host != HostSystem.MACOS -> return refused("Lightroom Classic finals work only on a Mac.")
+                !AdobeSupport.offered(AdobeProgram.LIGHTROOM, facts.host) -> return refused("Lightroom Classic finals work only on a Mac.")
                 !facts.lightroomInstalled -> return refused("Lightroom Classic is not installed.")
                 !dng -> return refused("Lightroom Classic finals also need Adobe DNG Converter, which makes the previews.")
-                else -> EngineOption(
-                    EngineKind.ADOBE, "DNG Converter, 8-bit", "Lightroom Classic, 16-bit", 16, null, FinalsProgram.LIGHTROOM,
-                )
+                else -> EngineOption(EngineKind.ADOBE, "DNG Converter, 8-bit", LIGHTROOM_FINALS, 16, null, FinalsProgram.LIGHTROOM)
             }
             FinalsProgram.DNG_CONVERTER -> decision.options.firstOrNull { it.finalsProgram == finals }
                 ?: return refused("DNG Converter makes the finals only when it is installed and Photoshop is not in use.")

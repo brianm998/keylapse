@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 to 4 are built and Gate A has passed; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: all six parts are built and Gate A has passed. Gate B is ready to run; it and the owner's decision on [Adobe's developer terms](../legal/lightroom-sdk.md) are open. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -115,7 +115,7 @@ Nothing in the app uses it yet. It ran in Lightroom itself for Gate A **[TESTED:
 - `LightroomPlugin.kt`: puts the plug-in in place and takes it away. It leaves any other plug-in alone.
 - `LightroomFinals.kt`: turns a chunk into a job and opens every file. `FinalChecks.kt` holds the file checks it shares with Photoshop.
 - `RawEngine.kt`: `finishFinals()` and `EngineStoppedException`. `FinalRender.kt` and `EngineVerifier.kt` use both.
-- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it unproven; Gate A has passed since, so part 5 changes that.
+- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it proven since Gate A passed.
 
 Tests play every row of the table in "When something goes wrong". Most use a stand-in that runs on every system. The plug-in itself is run by the `lua` program with a made-up SDK, and those tests are skipped where `lua` is missing, as `CatalogBuilder`'s are without macOS's `sqlite3`.
 
@@ -167,7 +167,9 @@ Still open **[UNTESTED]**: a catalog of several gigabytes; more than 100 frames 
 
 If the catalog does not open reliably, stop here. The fallback is to ask the user to create an empty catalog once, by hand.
 
-### Part 5: the app
+### Part 5: the app (built)
+
+Tested with the fake engine, a stand-in for Lightroom and offscreen pictures. The app itself has not yet made an export with Lightroom **[UNTESTED]**; the same session and checks ran from the command line for Gate A.
 
 - `ExportState.kt`, `ExportDialog.kt`: a "Finals made with" choice, Photoshop or Lightroom Classic, shown only when the Adobe engine exports and Lightroom is installed. `photoshopNotice` becomes `finalsNotice`. The button says "Start export (opens Lightroom)".
 - The choice is saved in the export request file, so continuing uses the same program. It is remembered in the project as an optional field with a new schema version; older files have none.
@@ -185,9 +187,9 @@ Done when:
 
 Testing: full.
 
-### Part 6: documents
+### Part 6: documents (done)
 
-Update the user guide (set up, export, common problems), the technical guide (Lightroom finals, pitfalls, its "Not tested" line), D5 and the backlog in `STARTUP.md`, and the spike notes with Gate A's results. Before release, read Adobe's SDK terms and record them in `docs/legal/`; the plug-in itself contains only our code.
+Update the user guide (set up, export, common problems), the technical guide (Lightroom finals, pitfalls, its "Not tested" line), D5 and the backlog in `STARTUP.md`, and the spike notes with Gate A's results. Adobe's developer terms are summarised in [docs/legal/lightroom-sdk.md](../legal/lightroom-sdk.md) for the owner to decide before release; the plug-in itself contains only our code.
 
 Testing: none.
 
@@ -195,9 +197,24 @@ Testing: none.
 
 One export of 1,000 frames or more with Lightroom, unattended. Record time, memory and disk use, and repeat the speed comparison with Lightroom closed while Photoshop works. Until then the app calls the option "experimental" and promises no speed gain.
 
+The run is built but has not been done **[UNTESTED]**. Only the owner starts it, because both programs open on the screen:
+
+```bash
+./scripts/lightroom-long.sh FOLDER
+```
+
+- `FOLDER` needs 1,000 raws. With fewer, `--repeat` uses copies of them more than once, and the report gives the number of different photos. Repeated photos still test time, memory, disk use and one long session, but not 1,000 different files.
+- Quit Lightroom and Photoshop first; the run stops before it starts anything if either is open. Stay until it says that you can leave: macOS may ask whether Terminal may control them.
+- First, 100 frames with Photoshop while Lightroom is closed. Then 1,000 with Lightroom while Photoshop is closed. The speed of both is compared over the same first 100 frames. At the speeds seen so far (5.8 and about 2 s per frame) this takes about an hour.
+- Once a second it notes the memory of Keylapse and of the Adobe program, the working folder, the temporary catalog and the free disk space. DNG Converter's memory is not measured.
+- It fails when a frame is missing from the video, working files stay behind, more disk is used than Keylapse asked for, Lightroom is started again between chunks, the owner's catalog or photos change, or the catalog is not open again at the end. Growing memory or falling speed is marked "LOOK", for a person to judge.
+- The report is `build/lightroom-long-*/gate-b.md`. Read it for personal paths before it goes into the repository.
+
+`scripts/test_lightroom_long.py` tests the run with stand-ins for Keylapse, Lightroom and Photoshop. With `--rehearse` the real Keylapse uses RawTherapee for both parts and nothing opens: 100 and 160 frames from 150 photos passed on 2027-01-01 **[TESTED: RawTherapee 5.13, macOS 27.2, Mac17,15]**. What only the real programs can show, such as Lightroom's memory, was not part of that.
+
 ## Order
 
-Parts 1 to 4 and Gate A are done. Then 5, 6, Gate B.
+Parts 1 to 6 and Gate A are done. Gate B is next.
 
 ## Speed, later
 

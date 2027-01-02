@@ -28,6 +28,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ResourceBundle
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import io.github.brianm998.keylapse.app.ui.start.AwtFilePanel
 import io.github.brianm998.keylapse.app.ui.start.MacFileChooser
 import io.github.brianm998.keylapse.platform.FileDialogKind
@@ -69,6 +70,9 @@ internal fun guideEntries(facts: EngineFacts) = buildList {
         add(GuideEntry("ps", facts.photoshopInstalled, guideText("ps.install"),
             if (facts.host == HostSystem.MACOS) guideText("permission") else null))
     }
+    if (AdobeSupport.offered(AdobeProgram.LIGHTROOM, facts.host)) {
+        add(GuideEntry("lr", facts.lightroomInstalled, guideText("lr.install"), guideText("lr.permission")))
+    }
 }
 
 /** Accepts exactly the names [FolderImport.isSupportedRaw] accepts. A convenience; [checkSample] validates. */
@@ -88,7 +92,7 @@ internal fun chooseSample(
     }
 }
 
-/** Probe Photoshop before it qualifies for normal selection. Only the verifier can record a pass. */
+/** Probe Photoshop or Lightroom before it qualifies for normal selection. Only the verifier can record a pass. */
 @OptIn(ExperimentalPathApi::class)
 internal suspend fun checkSample(wiring: Wiring, entry: GuideEntry, sample: Path): String = withContext(Dispatchers.IO) {
     try {
@@ -101,7 +105,10 @@ internal suspend fun checkSample(wiring: Wiring, entry: GuideEntry, sample: Path
         require(entry in guideEntries(facts) && entry.installed)
         val options = EngineChoice.decide(facts.copy(photoshopWorking = entry.key == "ps"))
         val kind = if (entry.key == "raw") EngineKind.RAWTHERAPEE else EngineKind.ADOBE
-        val option = options.options.single { it.engine == kind }
+        val base = options.options.singleOrNull { it.engine == kind }
+        val option = if (entry.key != "lr") checkNotNull(base) else EngineChoice.lightroomFinals(facts, base) ?: return@withContext guideText("lr.needs")
+        val lightroom = wiring.lightroom.takeIf { entry.key == "lr" }
+        val told = CopyOnWriteArrayList<String>()
         val work = WorkingFolder.create(wiring.workBase, "check-${UUID.randomUUID()}", raw.parent)
         try {
             val engine = wiring.engineFor(option, work.root)
@@ -114,9 +121,18 @@ internal suspend fun checkSample(wiring: Wiring, entry: GuideEntry, sample: Path
                     is OpenResult.Unsupported -> guideText("failed") + " — " + result.reason
                 }
                 else -> {
-                    val result = wiring.verifier(store).verify(engine, detection.version, raw)
-                    if (result.passed) guideText("passed") + " · " + detection.version
-                    else listOf(guideText("failed"), result.bitDepthMessage, result.settingsMessage).joinToString(" ")
+                    var text = ""
+                    suspend fun verify() {
+                        val result = wiring.verifier(store).verify(engine, detection.version, raw)
+                        text = if (result.passed) guideText("passed") + " · " + engine.finalsRef(detection.version).version
+                        else listOf(guideText("failed"), result.bitDepthMessage, result.settingsMessage).joinToString(" ")
+                    }
+                    try {
+                        lightroom?.messages?.listen { told += it }.use { if (lightroom != null) lightroom.asOneRun { verify() } else verify() }
+                    } catch (e: EngineStoppedException) {
+                        text = guideText("failed") + " — " + e.message
+                    }
+                    (listOf(text) + told).joinToString(" ")
                 }
             }
         } finally {

@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.cli
 
+import io.github.brianm998.keylapse.verify.isAutomatedRun
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult

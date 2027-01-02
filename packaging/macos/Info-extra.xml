@@ -1,2 +1,2 @@
 <key>NSAppleEventsUsageDescription</key>
-<string>Keylapse asks Photoshop to develop your raw photos when you choose the Adobe engine. It sends no other commands and never changes your source folder.</string>
+<string>Keylapse asks Photoshop to develop your raw photos when you choose the Adobe engine, and closes Lightroom Classic after it has made your photos when you choose that in the Export dialog. It never changes your source folder.</string>

@@ -60,7 +60,7 @@ class RenderCommand(
 
     private val finals by option(
         "--finals",
-        help = "The program that makes the Adobe engine's finals: photoshop or lightroom. Lightroom Classic is new and still being tested: quit it first, " +
+        help = "The program that makes the Adobe engine's finals: photoshop or lightroom. Lightroom Classic is experimental: quit it first, " +
             "and leave it alone until the render has finished; your own catalog is opened again at the end. Default: chosen from what is installed and checked.",
     )
 

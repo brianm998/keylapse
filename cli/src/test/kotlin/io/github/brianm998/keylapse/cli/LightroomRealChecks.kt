@@ -21,6 +21,7 @@ import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.verify.SettingsVerdict
 import io.github.brianm998.keylapse.verify.SliderCheck
 import io.github.brianm998.keylapse.verify.VerificationStore
+import io.github.brianm998.keylapse.verify.isAutomatedRun
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async

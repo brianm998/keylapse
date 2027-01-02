@@ -7,6 +7,7 @@ import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.verify.EngineSelection
 import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.verify.VerificationStore
+import io.github.brianm998.keylapse.verify.isAutomatedRun
 import java.nio.file.Path
 
 /** The engine a command will use. [option] is null when the wiring has a single engine and makes no choice. */

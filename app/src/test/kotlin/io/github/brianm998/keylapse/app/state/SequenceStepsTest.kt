@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.state
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.app.thumbs.EngineProgress
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
@@ -10,14 +11,13 @@ import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import java.nio.file.Files
 import kotlin.test.*
 
 class SequenceStepsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-    @AfterTest fun clean() = scope.cancel()
+    @AfterTest fun clean() = scope.cancelAndWait()
 
     private val exposure = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
     private fun frames(n: Int = 6) = (1..n).map { FrameRecord("f$it.ARW", 10L, 20L) }

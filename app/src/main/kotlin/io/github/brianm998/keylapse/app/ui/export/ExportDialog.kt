@@ -45,8 +45,9 @@ fun ExportOverlay(
     val ask by controller.quitAsk.collectAsState()
     val offer by controller.resumeOffer.collectAsState()
     val offers by controller.resumeOffers.collectAsState()
+    val catalog by controller.catalogOffer.collectAsState()
     val run by controller.run.collectAsState()
-    if (!open && !ask && offer == null) return
+    if (!open && !ask && offer == null && catalog == null) return
     Box(Modifier.fillMaxSize().background(Color(0xAA000000)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
         Column(
             Modifier.width(620.dp).heightIn(max = 760.dp).background(KeylapseColors.Panel).border(1.dp, KeylapseColors.Border)
@@ -55,6 +56,15 @@ fun ExportOverlay(
         ) {
             when {
                 ask -> QuitQuestion(controller, quit)
+                catalog != null && !controller.isRunning -> {
+                    Label("Open your Lightroom catalog?", dim = false)
+                    Note("An earlier export with Lightroom Classic was interrupted, so Lightroom would open Keylapse's temporary catalog next time instead of yours. Yours is unchanged:")
+                    Note("$catalog", bright = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Open my catalog in Lightroom") { controller.answerCatalogOffer(true) }
+                        ActionButton("Not now") { controller.answerCatalogOffer(false) }
+                    }
+                }
                 offer != null && run !is ExportRun.Running -> {
                     Label(if (offers.size > 1) "Continue an earlier export?" else "Continue the earlier export?", dim = false)
                     for (o in offers) {
@@ -74,8 +84,10 @@ fun ExportOverlay(
 
 @Composable
 private fun QuitQuestion(controller: ExportController, quit: () -> Unit) {
+    val lightroom by controller.usesLightroom.collectAsState()
     Label("An export is running", dim = false)
     Note("If you quit now it stops. The chunks it has finished are kept, and the next time you open this sequence Keylapse offers to continue from the last one.")
+    if (lightroom) Note("Lightroom Classic is closed first and your own catalog is opened again. Keylapse does not respond meanwhile, usually for about ten seconds.")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ActionButton("Keep exporting", controller::stayOpen)
         ActionButton("Stop and quit") { controller.stopForQuit(); quit() }
@@ -147,6 +159,16 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
         }
     }
 
+    if (summary.finalsChoices.isNotEmpty()) {
+        Label(if (summary.multiple) "Finals made with (Adobe)" else "Finals made with")
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            summary.finalsChoices.forEach { choice ->
+                Choice(choice.title, choice.selected, detail = choice.detail, modifier = Modifier.weight(1f)) { controller.chooseFinals(choice.program) }
+            }
+        }
+    }
+    summary.finalsChoiceNotice?.let { Note(it, bright = true) }
+
     Label("Photo format")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         summary.formatChoices.forEach { choice ->
@@ -210,13 +232,13 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
                 e.photosDestination?.let { Note("Photos: ${it.fileName}") }
                 Note(e.bitDepthText, bright = true)
                 e.bitDepthWarning?.let { Note(it, bright = true) }
-                e.photoshopNotice?.let { Note(it, bright = true) }
+                e.finalsNotice?.let { Note(it, bright = true) }
                 e.deflickerText?.let { Note(it) }
             }
         } else {
             Note(summary.bitDepthText, bright = true)
             summary.bitDepthWarning?.let { Note(it, bright = true) }
-            summary.photoshopNotice?.let { Note(it, bright = true) }
+            summary.finalsNotice?.let { Note(it, bright = true) }
             summary.engines.singleOrNull()?.deflickerText?.let { Note(it) }
         }
     }
@@ -230,8 +252,8 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
     if (video && technical) Note(summary.technical + (summary.size?.let { ", ${it.width}×${it.height}" } ?: ""))
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val photoshop = summary.engines.any { it.photoshopNotice != null }
-        if (summary.canStart) ActionButton(if (photoshop) "Start export (opens Photoshop)" else "Start export") { controller.start() }
+        val opens = summary.engines.firstNotNullOfOrNull { it.opens }
+        if (summary.canStart) ActionButton(if (opens != null) "Start export (opens $opens)" else "Start export") { controller.start() }
         ActionButton("Close", controller::close)
     }
 }

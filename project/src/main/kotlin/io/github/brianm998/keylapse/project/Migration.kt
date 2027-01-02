@@ -23,6 +23,8 @@ object Migration {
         // Version 8 lets an analysis have no window (smoothing Auto). Every older analysis has a fixed window, which
         // stays as it is, with its result; nothing is marked stale.
         7 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(8))) },
+        // Version 9 adds the remembered program for the finals, which is optional: older files simply have none.
+        8 to { JsonObject(it + ("schemaVersion" to JsonPrimitive(9))) },
     )
 
     /**

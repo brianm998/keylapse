@@ -10,9 +10,11 @@ import io.github.brianm998.keylapse.project.EngineLockStatus
 import io.github.brianm998.keylapse.project.EngineRef
 import io.github.brianm998.keylapse.project.Project
 import io.github.brianm998.keylapse.verify.EngineChoice
+import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.verify.EngineOption
 import io.github.brianm998.keylapse.verify.EngineSelection
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.verify.VerificationStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,9 @@ data class EngineRow(
     val note: String,
 )
 
+/** The Adobe engine with Lightroom Classic making its finals: how it is used, its version and its own 16-bit check. */
+data class LightroomRoute(val option: EngineOption, val version: String, val bitDepth: BitDepth)
+
 data class EngineStatus(
     val rows: List<EngineRow> = emptyList(),
     val option: EngineOption? = null,
@@ -72,7 +77,15 @@ data class EngineStatus(
     val checkError: String? = null,
     /** Why the last switch to another engine was refused, in words for the user. */
     val switchProblem: String? = null,
-)
+    /** Set when Lightroom Classic can make this engine's finals. [option] and [bitDepth] are those without it. */
+    val lightroom: LightroomRoute? = null,
+) {
+    /** The same engine at the same version, with [program] making its finals when that is possible. */
+    fun withFinals(program: FinalsProgram?): EngineStatus {
+        val route = lightroom?.takeIf { program == FinalsProgram.LIGHTROOM } ?: return this
+        return copy(option = route.option, bitDepth = route.bitDepth)
+    }
+}
 
 /** A switch that waits for the user's answer: [keyframeFrames] frames would get keyframes for [name]. */
 data class PendingSwitch(
@@ -222,9 +235,18 @@ class EngineController(
             is Detection.Broken -> EngineStatus(rows, chosen, problem = "The ${engine.id} engine does not work: ${d.reason}.")
             is Detection.Installed -> {
                 val ref = EngineRef(engine.id, d.version)
-                EngineStatus(rows, chosen, ref, bitDepth(chosen, ref, store), null, versionChange(project, ref), checkError)
+                EngineStatus(rows, chosen, ref, bitDepth(chosen, ref, store), null, versionChange(project, ref), checkError, lightroom = lightroomRoute(facts, chosen, store))
             }
         }
+    }
+
+    private suspend fun lightroomRoute(facts: EngineFacts, option: EngineOption, store: VerificationStore): LightroomRoute? {
+        val route = EngineChoice.lightroomFinals(facts, option) ?: return null
+        val maker = wiring.engineFor(route, probeFolder).separateFinalsMaker() ?: return null
+        val version = (maker.detection as? Detection.Installed)?.version ?: return null
+        val record = store.lookup(maker.id, version)
+        val depth = if (record == null) BitDepth.NotChecked else if (record.passed) BitDepth.Verified16 else BitDepth.CheckFailed(record.bitDepthMessage)
+        return LightroomRoute(route, version, depth)
     }
 
     /** The controls the engine in use publishes for the installed version; empty when no engine can be used. */

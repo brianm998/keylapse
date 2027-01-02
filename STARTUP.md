@@ -14,7 +14,7 @@ Keylapse is for photographers with a folder of raw frames who want a free, open-
 
 - Import a folder of raw frames and read its metadata.
 - Keyframe development settings, with interpolation between keyframes.
-- Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop), several per sequence, each with its own settings and its own locked version.
+- Drive existing raw engines (RawTherapee, Adobe DNG Converter, Photoshop or Lightroom Classic), several per sequence, each with its own settings and its own locked version.
 - Edit against fast 8-bit previews, then render finals again from the raws in 16-bit, unless the user chooses 8-bit or the engine offers nothing else; those finals are labelled 8-bit.
 - Remove flicker by measuring previews and correcting exposure in the raw settings.
 - Export 10-bit or better video.
@@ -48,6 +48,7 @@ Kotlin on JDK 21, Gradle multi-module build, `kotlinx.serialization`, coroutines
 | RawTherapee | Yes **[TESTED: 5.13, Apple M5 Ultra, macOS 27.2]**, needs macOS 26 or later for that build | Yes **[TESTED: 5.10 on Ubuntu 24.04]** | Yes **[UNTESTED]** |
 | DNG Converter previews | Yes **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike **[UNTESTED]** |
 | Photoshop finals | Yes, through AppleScript **[TESTED]** | No, Adobe has no Linux version | Milestone 2 spike; needs a different bridge from AppleScript **[UNTESTED]** |
+| Lightroom Classic finals (experimental) | Yes, with its own plug-in **[TESTED: 16.1, macOS 27.2, 100 frames, command line]** | No, Adobe has no Linux version | Not planned yet **[UNTESTED]** |
 
 - Kotlin and Compose carry over, but finding tools, paths, process control, file cloning and packaging differ. Keep these behind small platform interfaces; no other module checks the operating system.
 - File cloning is an optimisation. Where it is unavailable, copy a chunk at a time.
@@ -80,7 +81,7 @@ Preview pixels never reach the final video. Final TIFFs go from engine to FFmpeg
 | `metadata` | ExifTool wrapper | `core`, `process` |
 | `engine-api` | Engine interface, capability model, fake engine for tests | `core` |
 | `engine-rawtherapee` | RawTherapee adapter | `engine-api`, `process` |
-| `engine-adobe` | DNG Converter and Photoshop adapter (Milestone 2) | `engine-api`, `process` |
+| `engine-adobe` | DNG Converter, Photoshop and Lightroom Classic adapter (Milestone 2) | `engine-api`, `process` |
 | `verify` | Bit-depth and settings checks | `engine-api` |
 | `video` | FFmpeg wrapper | `process` |
 | `render` | Chunking and retry; queue, cache and resume from Milestone 3 | `engine-api`, `process`, `video` |
@@ -176,7 +177,7 @@ The files stay out of the repository. Tests find them through the `KEYLAPSE_TEST
 | D2 | Open source and licence | Open source, GPL-3.0 |
 | D3 | Oldest supported macOS | macOS 14 |
 | D4 | Intel Macs | Not supported; Macs need Apple silicon |
-| D5 | Photoshop finals in the first public release | Yes, in Milestone 2 |
+| D5 | Photoshop finals in the first public release | Yes, in Milestone 2. Lightroom Classic can make them instead when the user chooses it (Mac, experimental, never the default). Releasing that waits for the owner's decision in [docs/legal/lightroom-sdk.md](docs/legal/lightroom-sdk.md) |
 | D6 | FFmpeg and ExifTool | Installed separately for now; bundled for the public release after a licence check |
 | D7 | Video colour | Tag Rec. 709 and compare in QuickTime |
 | D8 | Working colour space for finals | sRGB |
@@ -232,6 +233,8 @@ Acceptance criteria:
 ### Milestone 2: Adobe engines
 
 Backlog: `LEGAL-1` first, then `ADOBE-1` to `ADOBE-5`, a spike on DNG Converter and Photoshop under Windows, `ENG-2`, the rest of `ENG-3`, `ENG-4`, `TEST-1`.
+
+Lightroom Classic finals ([plan](docs/plans/lightroom-finals.md)), still open: a real export from the app; Gate B, 1,000 frames or more, which also decides whether the "experimental" label goes; the owner's decision on Adobe's developer terms; catalogs of several gigabytes, other cameras and other Lightroom versions.
 
 `ADOBE-3` must not start until the owner has read the `LEGAL-1` summary of the DNG Converter licence. If the licence forbids this use, the Adobe preview path is dropped and RawTherapee remains.
 

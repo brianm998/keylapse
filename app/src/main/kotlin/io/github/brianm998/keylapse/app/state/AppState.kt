@@ -316,6 +316,15 @@ class AppState(
         true
     }
 
+    /** Remembers the program that makes the Adobe engine's finals, in the same way; null is the engine's own. */
+    fun setExportFinals(id: String?): Boolean = lock.locked {
+        val seq = _sequence.value ?: return false
+        if (seq.project.exportFinals == id) return false
+        _sequence.value = seq.copy(project = seq.project.copy(exportFinals = id))
+        saver.markChanged()
+        true
+    }
+
     private var anchor = 1
 
     fun chooseFrame(frame: Int) = selectFrame(frame, extend = false, toggle = false)
@@ -446,9 +455,12 @@ class AppState(
             h.position < old.position -> old.entries[h.position].shownOnUndo
             else -> old.entries.getOrNull(h.position - 1)?.after?.engine ?: h.project.engine
         }
-        val remembered = _sequence.value!!.project.exportPhotoFormat
+        val now = _sequence.value!!.project
         val shown = h.project.let { if (it.engine == engine) it else it.copy(engine = engine) }
-            .let { if (it.exportPhotoFormat == remembered) it else it.copy(exportPhotoFormat = remembered) }
+            .let {
+                if (it.exportPhotoFormat == now.exportPhotoFormat && it.exportFinals == now.exportFinals) it
+                else it.copy(exportPhotoFormat = now.exportPhotoFormat, exportFinals = now.exportFinals)
+            }
             .let { carryReviews(it, _sequence.value!!.project) }
         publish(h, shown, resetDeflicker = true)
     }

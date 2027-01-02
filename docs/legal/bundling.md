@@ -119,7 +119,7 @@ This is a plan, not a legal check; the owner or a lawyer should confirm that hos
 ## 6. Not bundled
 
 - **RawTherapee** is not bundled. Keylapse runs the user's own installation as an external program (D-decisions in STARTUP.md). It is GPL-3.0, so bundling would be possible later, but it is not done and not planned here.
-- **Adobe software** (DNG Converter, Lightroom, Photoshop, Camera Raw, and any Adobe icons or artwork) is not bundled and is never to be. AGENTS.md forbids it, and see [dng-converter.md](dng-converter.md) for the licence reading. Nothing in the docs or packages implies that Adobe endorses Keylapse.
+- **Adobe software** (DNG Converter, Lightroom, Photoshop, Camera Raw, and any Adobe icons or artwork) is not bundled and is never to be. AGENTS.md forbids it, and see [dng-converter.md](dng-converter.md) for the licence reading. The packages do contain Keylapse's own Lightroom plug-in (four small Lua files), which holds no Adobe code; the terms that may apply to it are in [lightroom-sdk.md](lightroom-sdk.md). Nothing in the docs or packages implies that Adobe endorses Keylapse.
 - Raw photos, tokens and personal paths are not in the packages.
 
 ## 7. The notices task and the licence check

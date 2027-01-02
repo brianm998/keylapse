@@ -34,6 +34,7 @@ import io.github.brianm998.keylapse.verify.SettingsReport
 import io.github.brianm998.keylapse.verify.SettingsVerdict
 import io.github.brianm998.keylapse.verify.VerificationStore
 import io.github.brianm998.keylapse.engine.HostSystem
+import io.github.brianm998.keylapse.verify.isAutomatedRun
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption

@@ -98,6 +98,7 @@ fun ApplicationScope.KeylapseWindow() {
     val suggest = remember { SuggestController(scope, session) }
     val imports = remember { CardImportController(scope, wiring, session = session).also { c -> session.openGuard = c::refusal } }
     LaunchedEffect(Unit) { engines.refresh() }
+    LaunchedEffect(Unit) { exports.tidyLightroom() }
     var layout by remember { mutableStateOf(saved?.arrangement ?: PanelLayout()) }
     val meta = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx == InputEvent.META_DOWN_MASK }
     val commands = remember {

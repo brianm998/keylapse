@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import io.github.brianm998.keylapse.app.state.Diagnostics
 import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.state.EngineResult
+import io.github.brianm998.keylapse.app.state.BitDepth
 import io.github.brianm998.keylapse.app.state.ExportController
 import io.github.brianm998.keylapse.app.state.ExportRun
 import io.github.brianm998.keylapse.app.state.StageCount
@@ -30,6 +31,7 @@ import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.video.FrameRate
 import io.github.brianm998.keylapse.video.VideoSize
 import kotlinx.coroutines.CompletableDeferred
@@ -142,7 +144,7 @@ class ExportTest {
         val e = controllerFor(eight)
         assertTrue(e.summary.value.bitDepthText.contains("8-bit final"))
         assertTrue(e.summary.value.bitDepthWarning!!.contains("8-bit"))
-        assertNull(e.summary.value.photoshopNotice, "the 8-bit route does not use Photoshop")
+        assertNull(e.summary.value.finalsNotice, "the 8-bit route does not use Photoshop")
     }
 
     @Test fun aSeparateFinalsProgramIsCheckedOnItsOwnAndLeavesTheProjectsEngineAlone() = runBlocking {
@@ -165,7 +167,7 @@ class ExportTest {
         }
         r.session.importFolder(r.source).join()
         val c = controllerFor(r)
-        assertTrue(c.summary.value.photoshopNotice!!.contains("open Photoshop"))
+        assertTrue(c.summary.value.finalsNotice!!.contains("open Photoshop"))
         assertTrue(c.summary.value.canStart || c.summary.value.problems.isNotEmpty())
     }
 
@@ -791,6 +793,205 @@ class ExportTest {
         val c = controllerFor(r)
         c.toggleEngine(adobe)
         return r to c
+    }
+
+    // ---- finals made with Lightroom Classic ----
+
+    private fun mac(photoshop: Boolean, lightroom: Boolean, rawTherapee: Boolean = false) = EngineFacts(
+        HostSystem.MACOS, rawTherapeeInstalled = rawTherapee, dngConverterInstalled = true,
+        photoshopInstalled = photoshop, photoshopWorking = photoshop, lightroomInstalled = lightroom,
+    )
+
+    private val lr = FinalsProgram.LIGHTROOM
+
+    @Test fun theProgramForTheFinalsIsAskedOnlyWhenLightroomIsInstalledAndTheAdobeEngineExports() = runBlocking {
+        for (photoshop in listOf(true, false)) for (lightroom in listOf(true, false)) {
+            val (_, c) = opened(3) {
+                facts = mac(photoshop, lightroom)
+                // DNG Converter alone has no 16-bit format.
+                formats = { if (it.isEightBitFinal) setOf(PhotoFormat.TIFF8, PhotoFormat.JPEG) else null }
+            }
+            val name = "export-finals-${if (photoshop) "ps" else "nops"}-${if (lightroom) "lr" else "nolr"}"
+            val s = c.summary.value
+            OffscreenRenderer.render(name, 700, 800, scrolledToEnd = true) { KeylapseTheme { ExportOverlay(c) } }
+            if (!lightroom) {
+                assertTrue(s.finalsChoices.isEmpty())
+                if (!photoshop) assertTrue(s.bitDepthWarning!!.contains("Install Photoshop"))
+                continue
+            }
+            assertEquals(listOf(if (photoshop) "Photoshop" else "DNG Converter", "Lightroom Classic (experimental)"), s.finalsChoices.map { it.title })
+            assertEquals(listOf(true, false), s.finalsChoices.map { it.selected }, "Lightroom is never the default")
+            assertEquals(if (photoshop) "Photoshop" else null, s.engines.single().opens)
+            if (!photoshop) {
+                assertTrue(s.bitDepthWarning!!.contains("Choose Lightroom Classic above"), s.bitDepthWarning)
+                assertEquals("16-bit needs Photoshop or Lightroom Classic", s.formatChoices.first { it.format == PhotoFormat.TIFF16 }.unavailable)
+            }
+            c.chooseFinals(lr)
+            val chosen = c.summary.value
+            assertEquals("Lightroom", chosen.engines.single().opens)
+            assertTrue(chosen.finalsNotice!!.contains("Quit Lightroom Classic"))
+            assertTrue(chosen.bitDepthWarning!!.contains("Lightroom Classic 16.1 has not been checked"), chosen.bitDepthWarning)
+            assertEquals(PhotoFormat.TIFF16, chosen.photoFormat)
+            assertTrue(chosen.formatChoices.all { it.unavailable == null })
+            assertTrue(chosen.canStart, chosen.problems.toString())
+            OffscreenRenderer.render("$name-chosen", 700, 800, scrolledToEnd = true) { KeylapseTheme { ExportOverlay(c) } }
+        }
+        val (_, other) = opened(3) { facts = mac(photoshop = false, lightroom = true, rawTherapee = true) }
+        assertTrue(other.summary.value.finalsChoices.isEmpty(), "RawTherapee makes its own finals")
+    }
+
+    @Test fun lightroomMakesTheFinalsInOneRunUnderItsOwnCheckAndIsNoEngineUpdate() = runBlocking {
+        val (r, c) = opened(3) { facts = mac(photoshop = true, lightroom = true) }
+        val engine = r.app.sequence.value!!.project.engine
+        c.chooseFinals(lr)
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, "${c.run.value}")
+        assertEquals(1, r.lightroom.runs.get(), "the check and the render are one run, so the catalog is reopened once")
+        assertEquals(1, r.lightroom.ended.get())
+        val store = VerificationStore(r.wiring.verificationFolder)
+        assertTrue(store.isVerified16Bit("adobe-lightroom", "16.1"))
+        assertNull(store.lookup(engine.id, engine.version), "Photoshop was not checked")
+        assertEquals(engine, r.app.sequence.value!!.project.engine)
+        for (choice in listOf(null, lr, null)) {
+            c.chooseFinals(choice)
+            val status = r.engines.refresh()
+            assertNull(status.versionChange)
+            assertEquals(BitDepth.NotChecked, status.bitDepth, "the Engine panel still shows Photoshop's own state")
+            c.recompute()
+            assertEquals(choice != null, c.summary.value.bitDepthText.startsWith("Final bit depth: 16-bit"), c.summary.value.bitDepthText)
+        }
+        // Lightroom is not used for an export with Photoshop.
+        c.update { it.copy(fileName = "second.mov") }
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value)
+        assertEquals(1, r.lightroom.runs.get())
+    }
+
+    @Test fun theProgramIsRememberedInTheProjectAndIsNotAnUndoStep() = runBlocking {
+        val (r, c) = opened(3) { facts = mac(photoshop = true, lightroom = true) }
+        assertNull(r.app.sequence.value!!.project.exportFinals)
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        c.chooseFinals(lr)
+        r.app.undo()
+        assertEquals("lightroom", r.app.sequence.value!!.project.exportFinals)
+        val again = controllerFor(r)
+        assertEquals(lr, again.form.value.finals)
+        // Without Lightroom the engine's own program is used, and the dialog says so. The choice stays.
+        r.facts = mac(photoshop = true, lightroom = false)
+        r.engines.refresh()
+        again.recompute()
+        assertTrue(again.summary.value.finalsChoiceNotice!!.contains("so Photoshop makes the finals"))
+        assertEquals("Photoshop", again.summary.value.engines.single().opens)
+        again.start()!!.join()
+        assertIs<ExportRun.Finished>(again.run.value, "${again.run.value}")
+        assertEquals(0, r.lightroom.runs.get())
+        assertEquals("lightroom", r.app.sequence.value!!.project.exportFinals)
+    }
+
+    /** An export with [finals] stopped after its first finished chunk. */
+    private suspend fun stopped(finals: FinalsProgram?): TestRig {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            facts = mac(photoshop = true, lightroom = true)
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 2) { gate.complete(Unit); awaitCancellation() } }
+        }
+        c.chooseFinals(finals)
+        val job = c.start()!!
+        gate.await()
+        c.cancel()
+        job.join()
+        // The job can have ended just before the cancel shows, and then join does not wait for it.
+        until("the cancel to show") { c.run.value is ExportRun.Cancelled }
+        assertTrue(assertIs<ExportRun.Cancelled>(c.run.value).canContinue)
+        assertTrue(c.programNotes.value.isEmpty(), "the note about stopping goes when it has stopped")
+        r.encoder.beforeEncode = {}
+        return r
+    }
+
+    @Test fun aStoppedExportGoesOnWithTheProgramItBeganWith() = runBlocking {
+        for (began in listOf(lr, null)) {
+            val r = stopped(began)
+            val runs = r.lightroom.runs.get()
+            val c = controllerFor(r)
+            // The dialog now shows the other program; the stopped export keeps its own.
+            c.chooseFinals(if (began == null) lr else null)
+            c.checkForResume()
+            val offer = assertNotNull(c.resumeOffer.value)
+            assertEquals(began, offer.form.finals)
+            assertEquals(began != null, "Lightroom Classic" in offer.text)
+            c.resume(offer)!!.join()
+            assertIs<ExportRun.Finished>(c.run.value, "${c.run.value}")
+            assertTrue(c.diagnostics().contains("Continuing: 1 chunks"), c.diagnostics())
+            assertEquals(runs + if (began != null) 1 else 0, r.lightroom.runs.get())
+        }
+    }
+
+    @Test fun anExportStoppedWithOneProgramIsNeverContinuedWithTheOther() = runBlocking {
+        for (began in listOf(lr, null)) {
+            val r = stopped(began)
+            val request = Files.walk(r.root.resolve("work")).use { s -> s.filter { it.fileName.toString() == "export-request-adobe.properties" }.toList().single() }
+            val lines = Files.readAllLines(request)
+            Files.write(request, if (began != null) lines.filter { !it.startsWith("finals=") } else lines + "finals=lightroom")
+            val c = controllerFor(r)
+            c.checkForResume()
+            assertNull(c.resumeOffer.value, "the chunks were made by the other program")
+        }
+        // Lightroom was removed since: nothing is made by Photoshop instead, and what is finished stays.
+        val r = stopped(lr)
+        r.facts = mac(photoshop = true, lightroom = false)
+        val c = controllerFor(r)
+        c.checkForResume()
+        c.resume()!!.join()
+        assertTrue(assertIs<ExportRun.Failed>(c.run.value).reason.contains("cannot be used on this machine now"))
+        r.facts = mac(photoshop = true, lightroom = true)
+        c.checkForResume()
+        // The failed result is still on screen; the export can be continued once Lightroom is back.
+        assertNotNull(c.resumeOffer.value)
+        c.resume()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, "${c.run.value}")
+    }
+
+    @Test fun afterACrashTheUsersCatalogIsOfferedOnceAndWhatLightroomLeavesIsShown() = runBlocking {
+        val theirs = Path.of("My Catalog.lrcat")
+        val (r, c) = opened(3) { facts = mac(photoshop = true, lightroom = true); lightroom.leftCatalog = theirs }
+        c.close()
+        c.tidyLightroom()!!.join()
+        assertEquals(theirs, c.catalogOffer.value)
+        OffscreenRenderer.render("export-catalog-offer", 700, 500) { KeylapseTheme { ExportOverlay(c) } }
+        c.answerCatalogOffer(true)!!.join()
+        assertEquals(listOf(theirs), r.lightroom.opened.toList())
+        assertNull(c.catalogOffer.value)
+        c.tidyLightroom()!!.join()
+        assertNull(c.answerCatalogOffer(false))
+        assertEquals(1, r.lightroom.opened.size)
+
+        c.tidyLightroom()!!.join()
+        c.open()
+        c.update { it.copy(folder = r.root.resolve("out").toString(), fileName = "clip.mov") }
+        c.chooseFinals(lr)
+        r.encoder.beforeEncode = { r.lightroom.messages.tell("Open your catalog yourself.") }
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, "${c.run.value}")
+        assertNull(c.catalogOffer.value, "the export opened it")
+        assertEquals(listOf("Open your catalog yourself."), c.programNotes.value)
+        assertTrue("Open your catalog yourself." in c.diagnostics())
+        OffscreenRenderer.render("export-finals-message", 700, 500) { KeylapseTheme { ExportOverlay(c) } }
+        c.close()
+        c.open()
+        assertTrue(c.programNotes.value.isEmpty(), "it belonged to that export")
+    }
+
+    @Test fun withTwoEnginesOnlyAdobesFinalsComeFromLightroom() = runBlocking {
+        val (r, c) = twoEngines(3) { facts = bothEngines.copy(lightroomInstalled = true) }
+        c.chooseFinals(lr)
+        assertEquals(mapOf(rt to null, adobe to "Lightroom"), c.summary.value.engines.associate { it.id to it.opens })
+        OffscreenRenderer.render("export-finals-two-engines", 700, 800, scrolledToEnd = true) { KeylapseTheme { ExportOverlay(c) } }
+        c.start()!!.join()
+        assertTrue(assertIs<ExportRun.Results>(c.run.value).allFinished, "${c.run.value}")
+        assertEquals(1, r.lightroom.runs.get())
+        val store = VerificationStore(r.wiring.verificationFolder)
+        assertTrue(store.isVerified16Bit("adobe-lightroom", "16.1") && store.isVerified16Bit(rt, r.version))
     }
 
     // ---- the deflicker warning ----
