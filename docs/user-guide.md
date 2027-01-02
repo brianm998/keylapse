@@ -147,7 +147,7 @@ Keylapse measures only the frames it needs, from small previews, so the app stay
 - **Sliders that get keyframes:** Exposure, Temperature and Tint are ticked by default; the list comes from the engine.
 - **Add to them or Replace them** appears only when the project already has keyframes. Add is the default. Replace affects only the ticked sliders and keeps the look roughly, but loses detail between the new keyframes.
 
-**Skip** closes the dialog and changes nothing, even while it is still measuring. **Add keyframes** puts the keyframes on the ticked sliders as one step you can undo. If a photo cannot be read, a neighbour is measured instead and the dialog says so. If there is no engine, it is not the version the project uses, or the source folder is missing, Keylapse suggests keyframes by length alone and says so. Closing the sequence, opening another or quitting stops the measuring.
+**Skip** closes the dialog and changes nothing, even while it is still measuring. **Add keyframes** puts the keyframes on the ticked sliders as one step you can undo. It then stops playback and shows the keypoint view: Grid with the Keyframes filter on. The current frame stays where it is, and a popped-out frame window stays out. Skip leaves the view as it was, and so does undo; if undo leaves no keyframes, the grid says "No keyframes yet" and offers **Show all frames**. [DESIGN] Use on a real screen is [UNTESTED]. If a photo cannot be read, a neighbour is measured instead and the dialog says so. If there is no engine, it is not the version the project uses, or the source folder is missing, Keylapse suggests keyframes by length alone and says so. Closing the sequence, opening another or quitting stops the measuring.
 
 ## Check for flicker
 
