@@ -55,7 +55,7 @@ class EngineBrightnessRealChecks {
         val rt = tool(Tool.RAWTHERAPEE)
         val dngApp = (AdobeApps.findAll(platform.apps).firstOrNull { it.program == AdobeProgram.DNG_CONVERTER } as? AdobeLookupResult.Found)?.selected
         val converter = dngApp?.app?.resolve("Contents/MacOS/Adobe DNG Converter")
-        if (rt == null || exif == null || converter == null || !Files.isRegularFile(converter)) return println("[brightness] SKIPPED: an engine or ExifTool is missing")
+        if (rt == null || exif == null || dngApp == null || converter == null || !Files.isRegularFile(converter)) return println("[brightness] SKIPPED: an engine or ExifTool is missing")
         val scratch = Files.createTempDirectory("keylapse-brightness-")
         val lines = ArrayList<String>()
         try {
