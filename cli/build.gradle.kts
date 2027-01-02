@@ -46,7 +46,7 @@ sourceSets["main"].kotlin.srcDir(generateVersion.map { generatedVersionDir })
 
 tasks.test {
     jvmArgumentProviders.add(ClasspathArgumentProvider(sourceSets["test"].runtimeClasspath, "keylapse.test.classpath"))
-    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real", "lightroom-real", "deflicker-night-real") }
+    useJUnitPlatform { excludeTags("photoshop-real", "milestone2-real", "milestone4-real", "sliders-real", "suggest-real", "photo-formats-real", "gain-fit-real", "white-balance-real", "lightroom-real", "deflicker-night-real") }
 }
 
 // Deliberately outside check. This task can bring Photoshop onto the user's screen.
@@ -113,6 +113,18 @@ tasks.register<Test>("gainFitReal") {
     outputs.upToDateWhen { false }
     maxHeapSize = "4g"
     systemProperty("keylapse.real.gainFit", layout.buildDirectory.dir("gainfit").get().asFile.resolve("gain-fit.md").path)
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
+
+// Deliberately outside check: the white balance conversion measured against the local corpus (scripts/real-checks.sh --white-balance).
+// Reads the corpus, never writes it; no window opens and Photoshop is never started. The report goes to cli/build/whitebalance/white-balance.md.
+tasks.register<Test>("whiteBalanceReal") {
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("white-balance-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("keylapse.real.whiteBalance", layout.buildDirectory.dir("whitebalance").get().asFile.resolve("white-balance.md").path)
     testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 

@@ -35,6 +35,12 @@
 #                                            exposure, temperature and tint values by RawTherapee and DNG Converter's 8-bit route; fits
 #                                            the gains and judges the shipped estimate on values not fitted. Nothing opens on screen.
 #                                            Writes cli/build/gainfit/gain-fit.md; paste it into docs/results/controls.md
+#   ./scripts/real-checks.sh --white-balance only the check of the white balance conversion against the local corpus (found as the `corpus`
+#                                            commands find it; KEYLAPSE_CORPUS_FOLDER overrides): for every sequence with keyframes for both
+#                                            engines, the settings error of the converted settings and of today's rule, previews through the
+#                                            real engines for about 8 frames a sequence, and the Green sweep. Needs no KEYLAPSE_TEST_SEQUENCE.
+#                                            The corpus is only read. No Photoshop, no window. Without a corpus it says skipped. Writes
+#                                            cli/build/whitebalance/white-balance.md and docs/results/white-balance.md
 #   ./scripts/real-checks.sh --drag          only the slider-drag check (task 4833): a few frames of the test sequence copied, their proxies
 #                                            built, and Exposure, Temperature, Tint and one more control dragged offscreen with each
 #                                            engine (RawTherapee, Adobe through DNG Converter). Step times, first real picture, release
@@ -59,7 +65,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 lightroom=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 lightroom=0 whitebalance=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
@@ -67,6 +73,7 @@ while [ $# -gt 0 ]; do
         --formats) formats=1 ;;
         --engines) engines=1 ;;
         --gain-fit) gainfit=1 ;;
+        --white-balance) whitebalance=1 ;;
         --drag) drag=1 ;;
         --ladder) ladder=1 ;;
         --lightroom) lightroom=1 ;;
@@ -75,10 +82,28 @@ while [ $# -gt 0 ]; do
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,54p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,61p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
+
+if [ "$whitebalance" = 1 ]; then
+    # This option uses the corpus, not the test sequence.
+    # shellcheck source=find-jdk.sh
+    . "$here/find-jdk.sh"
+    report=cli/build/whitebalance/white-balance.md
+    rm -f "$report"
+    status=0
+    ./gradlew :cli:whiteBalanceReal || status=$?
+    if [ -f "$report" ]; then
+        mkdir -p docs/results
+        cp "$report" docs/results/white-balance.md
+        echo "Report written to docs/results/white-balance.md (and $report). It holds sequence labels and frame numbers only; read it before committing."
+    else
+        echo "No report was written: the check was skipped or failed. A skipped check is not a pass." >&2
+    fi
+    exit "$status"
+fi
 
 if [ -z "${KEYLAPSE_TEST_SEQUENCE:-}" ] && [ -f "$HOME/.config/keylapse/test-sequence" ]; then
     KEYLAPSE_TEST_SEQUENCE="$(head -n 1 "$HOME/.config/keylapse/test-sequence")"
