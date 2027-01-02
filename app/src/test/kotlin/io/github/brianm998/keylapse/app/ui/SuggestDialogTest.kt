@@ -148,7 +148,7 @@ class SuggestDialogTest {
         assertEquals(7, r.app.currentFrame.value)
         assertEquals(before + 1, r.app.history.value!!.entries.size)
         r.app.undo()
-        assertEquals(before, r.app.history.value!!.entries.size)
+        assertEquals(emptyList(), keyframeFrames(r.app.sequence.value!!.project.keyframes))
         assertEquals(ViewMode.GRID, r.app.viewMode.value)
         assertEquals(FrameFilter.KEYFRAMES, r.app.frameFilter.value)
     }
