@@ -471,13 +471,6 @@ internal class SequencePreviews(
             // What may start is said before the frames are given: the queue starts rendering as soon as it has any.
             // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
             val isVersus = !isActive && id == inputs.viewer?.versus
-            val values = q.boostValues
-            val on = (isActive || isVersus) && inputs.boost && values != null
-            // Boosted visible frames must not wait behind the normal queue's other work.
-            // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
-            val hold = on && !(isActive && inputs.sequenceWaiting)
-            // A hold starts before the frames are given and ends after, for the same reason as the reach below.
-            if (hold) q.normal.setHold(true)
             q.normal.setViewport(current, visible, soon, closely)
             q.normal.setReach(
                 when {
@@ -487,6 +480,12 @@ internal class SequencePreviews(
                     else -> Reach.ALL
                 },
             )
+            val values = q.boostValues
+            val on = (isActive || isVersus) && inputs.boost && values != null
+            // Boosted visible frames must not wait behind the normal queue's other work.
+            // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
+            // The hold is set before the frames, so the first batch already respects it.
+            q.normal.setHold(on && !(isActive && inputs.sequenceWaiting))
             if (q.appliedRecord != record) {
                 val jobs = PreviewJobs(p, q.controls)
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
@@ -496,7 +495,6 @@ internal class SequencePreviews(
             val base = beforeFrame.takeIf { isActive }
             q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
-            q.normal.setHold(hold)
             if (!on || values == null) {
                 q.boosted.setFrames(emptyList())
                 q.boostedBefore.setFrames(emptyList())
