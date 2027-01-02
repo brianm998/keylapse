@@ -6,6 +6,7 @@ import io.github.brianm998.keylapse.app.ui.export.WidthChoice
 import io.github.brianm998.keylapse.app.ui.export.lengthText
 import io.github.brianm998.keylapse.app.ui.export.rateText
 import io.github.brianm998.keylapse.app.ui.export.sizeText
+import io.github.brianm998.keylapse.core.deflicker.DeflickerAnalysis
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.engine.PhotoFormat
@@ -101,6 +102,8 @@ data class EngineSummary(
     val estimatedBytes: Long,
     val destination: Path?,
     val photosDestination: Path?,
+    /** One neutral line on whether this engine's deflicker is applied; null when the out-of-date warning already says it. */
+    val deflickerText: String? = null,
 )
 
 /** One line of the engine list in the dialog: shown when two or more engines are set up. */
@@ -167,6 +170,8 @@ sealed interface ExportRun {
         val engineCount: Int = 1,
         /** The stages this render uses, in order, with their counts; empty until the render has announced them. */
         val stages: List<StageCount> = emptyList(),
+        /** Whether deflicker is applied, as read when the export started; later edits and deflicker runs do not change it. */
+        val deflicker: String? = null,
     ) : ExportRun {
         val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
 
@@ -591,7 +596,18 @@ class ExportController(
         }
         val setUp = project.setUpEngines.map { it.id }
         val choices = if (setUp.size < 2) emptyList() else setUp.map { EngineTick(it, engineName(it), it in ids) }
-        return summarizeFor(project, form, targets, names = ids.size > 1).copy(engineChoices = choices, deflickerWarnings = deflickerWarnings(project, ids, ids.size > 1))
+        val warnings = deflickerWarnings(project, ids, ids.size > 1)
+        val base = summarizeFor(project, form, targets, names = ids.size > 1)
+        // An engine whose out-of-date warning is showing does not get the line as well: the fact is said once.
+        val warned = warnings.map { it.engineId }.toSet()
+        val lines = base.engines.map { if (it.id in warned) it.copy(deflickerText = null) else it }
+        return base.copy(engineChoices = choices, deflickerWarnings = warnings, engines = lines)
+    }
+
+    /** What the export will do about deflicker for [id], from that engine's own record in [project]. Never measures anything. */
+    private fun deflickerLine(project: Project, id: String): String {
+        val view = if (id == project.engine.id) project else project.withEngine(project.engineRef(id))
+        return deflickerLineOf(view.deflicker.offsets.isNotEmpty(), view.analysis)
     }
 
     /** Ticks or unticks [id] in the engine list of the dialog. */
@@ -734,7 +750,7 @@ class ExportController(
                 }
             }
             engineSummaries += EngineSummary(
-                t.id, label, depthText, depthWarning, photoshop, format, estimated, null, null,
+                t.id, label, depthText, depthWarning, photoshop, format, estimated, null, null, deflickerLine(project, t.id),
             )
         }
 
@@ -1141,7 +1157,7 @@ class ExportController(
         fun publish() {
             // The time left is for the stage being worked on only, from its own rate in this run.
             val left = stages.firstOrNull { !it.finished }?.let { timer.secondsLeft(it.stage, it.done, it.total) }
-            _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count, stages)
+            _run.value = ExportRun.Running(done, jobs.size, failedFrames.toList(), left, shown, continued, if (count > 1) id else null, number, count, stages, summary.deflickerText)
         }
         publish()
         render.render(plan, form.rate, target, dir, restart, photosTarget).flowOn(ioContext).collect { event ->
@@ -1403,7 +1419,8 @@ class ExportController(
         is ExportRun.Running -> "running, ${run.done} of ${run.total} frames, ${run.failed.size} failed" +
             (run.stage?.let { ", stage ${it.text}" } ?: "") +
             (if (run.stages.isEmpty()) "" else " (stages: ${run.stages.joinToString(", ") { it.text }})") +
-            if (run.engineCount > 1) ", engine ${run.engineNumber} of ${run.engineCount} (${run.engine})" else ""
+            (if (run.engineCount > 1) ", engine ${run.engineNumber} of ${run.engineCount} (${run.engine})" else "") +
+            (run.deflicker?.let { ", $it" } ?: "")
         is ExportRun.Finished -> "finished, ${run.frames} frames"
         is ExportRun.Incomplete -> "incomplete, ${run.missing.size} of ${run.total} frames missing"
         is ExportRun.Failed -> "failed: ${run.reason}"
@@ -1416,6 +1433,17 @@ class ExportController(
             PhotoFormat.TIFF16 -> "16-bit TIFF"
             PhotoFormat.TIFF8 -> "8-bit TIFF"
             PhotoFormat.JPEG -> "JPEG"
+        }
+
+        /** The neutral deflicker line from what the record holds: whether it has offsets, and its analysis. */
+        internal fun deflickerLineOf(hasOffsets: Boolean, analysis: DeflickerAnalysis?): String = when {
+            hasOffsets -> when (analysis?.state) {
+                DeflickerState.BEST_EFFORT -> "Deflicker: applied. It did not fully converge, so the best correction is used."
+                DeflickerState.STALE -> "Deflicker: applied, but measured before your last edits."
+                else -> "Deflicker: applied."
+            }
+            analysis != null -> "Deflicker: it was run, and no correction was needed or possible, so none is applied."
+            else -> "Deflicker: not applied. It has not been run for this engine, or was cleared."
         }
 
         const val REQUEST_FILE = "export-request.properties"
