@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.*
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
@@ -22,11 +24,11 @@ import kotlin.test.*
 class SliderLadderEngineTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     /** Counts every engine call; a call of several proxy renders (a ladder) can be held back. */
     private class Counting(private val out: Path) : RawEngine by FakeEngine(out, boostable = true) {
-        val calls: MutableList<List<FrameJob>> = Collections.synchronizedList(ArrayList())
+        val calls: MutableList<List<FrameJob>> = CopyOnWriteArrayList()
         @Volatile var gateLadder: CompletableDeferred<Unit>? = null
         val cancelled = AtomicInteger()
         private val runs = AtomicInteger()

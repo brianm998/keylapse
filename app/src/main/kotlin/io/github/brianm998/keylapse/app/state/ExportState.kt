@@ -351,14 +351,8 @@ class ExportController(
     private val engines = session.engines
     private val wiring = session.wiring
 
-    /**
-     * Held for every change of the form, its summary and the names made for it. The engine, the sequence and the user
-     * change them from different threads, and each change starts from the form as it is. Never call [app] to change
-     * something, or set another flow, while holding it.
-     */
-    private val formLock = PublishingLock()
-    private val _form = formLock.flow(ExportForm())
-    private val _summary = formLock.flow(ExportSummary(problems = listOf("Open a sequence first.")))
+    private val _form = MutableStateFlow(ExportForm())
+    private val _summary = MutableStateFlow(ExportSummary(problems = listOf("Open a sequence first.")))
     private val _run = MutableStateFlow<ExportRun>(ExportRun.Idle)
     private val _dialog = MutableStateFlow(false)
     private val _offer = MutableStateFlow<ResumeOffer?>(null)
@@ -421,10 +415,10 @@ class ExportController(
     @Volatile
     private var lastResults: List<EngineResult> = emptyList()
 
-    /**
-     * The names the controller made itself, and what they were made from; a name equal to its own is not edited by the
-     * user. Read and written under [formLock].
-     */
+    /** Guards every read-modify-write of the form together with the default-name bookkeeping (autoKey, autoFile). */
+    private val formLock = Any()
+
+    /** The names the controller made itself, and what they were made from; a name equal to its own is not edited by the user. */
     private var autoFile: String? = null
     private var autoPhotos: String? = null
     private var autoKey: Pair<String, String>? = null
@@ -494,28 +488,30 @@ class ExportController(
     // ---- the dialog ----
 
     fun open() {
+        val seq = app.sequence.value
+        synchronized(formLock) { openLocked(seq) }
+        _dialog.value = true
+        recompute()
+    }
+
+    private fun openLocked(seq: OpenSequence?) {
+        var f = _form.value
+        if (seq != null && f.folder.isBlank()) {
+            val movies = home.resolve("Movies")
+            f = f.copy(folder = (if (Files.isDirectory(movies)) movies else home).toString())
+        }
+        if (seq != null && f.photosFolder.isBlank()) {
+            val pictures = home.resolve("Pictures")
+            f = f.copy(photosFolder = (if (Files.isDirectory(pictures)) pictures else home).toString())
+        }
+        if (seq != null) f = withDefaultNames(f, seq.project)
         if (!isRunning && _run.value !is ExportRun.Idle) {
             _run.value = ExportRun.Idle
             _programNotes.value = emptyList()
         }
-        formLock.locked {
-            val seq = app.sequence.value
-            var f = _form.value
-            if (seq != null && f.folder.isBlank()) {
-                val movies = home.resolve("Movies")
-                f = f.copy(folder = (if (Files.isDirectory(movies)) movies else home).toString())
-            }
-            if (seq != null && f.photosFolder.isBlank()) {
-                val pictures = home.resolve("Pictures")
-                f = f.copy(photosFolder = (if (Files.isDirectory(pictures)) pictures else home).toString())
-            }
-            if (seq != null) f = withDefaultNames(f, seq.project)
-            // The project remembers the format; a form carried over from another project must not leak into this one.
-            if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project), finals = rememberedFinals(seq.project))
-            _form.value = f
-        }
-        _dialog.value = true
-        recompute()
+        // The project remembers the format; a form carried over from another project must not leak into this one.
+        if (seq != null && !isRunning) f = f.copy(photoFormat = rememberedFormat(seq.project), finals = rememberedFinals(seq.project))
+        _form.value = f
     }
 
     fun close() {
@@ -523,15 +519,13 @@ class ExportController(
     }
 
     fun update(change: (ExportForm) -> ExportForm) {
-        formLock.locked {
-            _form.value = change(_form.value)
-            recompute()
-        }
+        synchronized(formLock) { _form.value = change(_form.value) }
+        recompute()
     }
 
     /** Chooses the photo format and remembers it in the project. This is not an edit and not an undo step. */
     fun choosePhotoFormat(format: PhotoFormat) {
-        formLock.locked { _form.value = _form.value.copy(photoFormat = format) }
+        synchronized(formLock) { _form.value = _form.value.copy(photoFormat = format) }
         app.setExportPhotoFormat(format.name)
         recompute()
     }
@@ -541,7 +535,7 @@ class ExportController(
 
     /** Chooses the program for the Adobe engine's finals and remembers it in the project, like the photo format. */
     fun chooseFinals(program: FinalsProgram?) {
-        formLock.locked { _form.value = _form.value.copy(finals = program) }
+        synchronized(formLock) { _form.value = _form.value.copy(finals = program) }
         app.setExportFinals(program?.id)
         recompute()
     }
@@ -602,7 +596,7 @@ class ExportController(
 
     /**
      * Default names hold the engine id (`Harbour-rawtherapee.mov`). A name the user has not edited follows a change of
-     * engine; an edited name is never changed. Call it under [formLock], and set the form to its result before letting go.
+     * engine; an edited name is never changed.
      */
     private fun withDefaultNames(form: ExportForm, project: Project, fillBlank: Boolean = true): ExportForm {
         // With several engines ticked the name is a base: each output gets its engine id added.
@@ -647,11 +641,16 @@ class ExportController(
     }
 
     fun recompute() {
-        formLock.locked {
+        // Read the project under the lock, so the names are made from the newest project and engine.
+        val (project, form) = synchronized(formLock) {
             val project = app.sequence.value?.project
-            if (project != null && _form.value.folder.isNotBlank()) _form.value = withDefaultNames(_form.value, project, fillBlank = false)
-            _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summaryOf(project, _form.value)
+            if (project != null && _form.value.folder.isNotBlank()) {
+                val named = withDefaultNames(_form.value, project, fillBlank = false)
+                if (named != _form.value) _form.value = named
+            }
+            project to _form.value
         }
+        _summary.value = if (project == null) ExportSummary(problems = listOf("Open a sequence first.")) else summaryOf(project, form)
     }
 
     /** The set-up engines the form would export with, in order; just the active one unless two or more are set up. */
@@ -689,10 +688,9 @@ class ExportController(
     /** Ticks or unticks [id] in the engine list of the dialog. */
     fun toggleEngine(id: String) {
         val project = app.sequence.value?.project ?: return
-        update { form ->
-            val now = ticked(project, form)
-            form.copy(engines = if (id in now) now - id else project.setUpEngines.map { it.id }.filter { it in now || it == id })
-        }
+        val now = ticked(project, _form.value)
+        val next = if (id in now) now - id else project.setUpEngines.map { it.id }.filter { it in now || it == id }
+        update { it.copy(engines = next) }
     }
 
     private fun workRoot(project: Project): Path = wiring.workBase.toAbsolutePath().resolve(Session.workName(Path.of(project.sourceFolder)))
@@ -1004,19 +1002,18 @@ class ExportController(
 
     /** Starts the export of the current choices from the beginning, discarding any earlier unfinished one. */
     fun start(): Job? {
-        if (isRunning) return null
         _openNotes.value = emptyMap()
-        val form = formLock.locked {
-            recompute()
-            val project = app.sequence.value?.project ?: return null
-            if (!_summary.value.canStart) return null
-            val ids = ticked(project, _form.value)
-            // Remember what was ticked at the start, so a continued export makes the same ones.
-            _form.value.copy(engines = if (ids == listOf(project.engine.id)) null else ids).also { _form.value = it }
-                // A choice that cannot be used now is left in the dialog, but this export is made without it.
-                .let { f -> if (_summary.value.finalsChoices.any { it.selected && it.program != null }) f else f.copy(finals = null) }
+        recompute()
+        val project = app.sequence.value?.project ?: return null
+        if (!_summary.value.canStart) return null
+        val ids = ticked(project, _form.value)
+        // Remember what was ticked at the start, so a continued export makes the same ones.
+        val form = _form.value.copy(engines = if (ids == listOf(project.engine.id)) null else ids)
+        if (form.finals == null || _summary.value.finalsChoices.any { it.selected && it.program != null }) return begin(form, restart = true)
+        // A choice that cannot be used now stays in the dialog, but this export is made without it.
+        return begin(form.copy(finals = null), restart = true).also {
+            synchronized(formLock) { _form.value = _form.value.copy(finals = form.finals) }
         }
-        return begin(form, restart = true, setForm = false)
     }
 
     /** Continues the stopped export that [resumeOffer] describes, from its last finished chunk. */
@@ -1033,9 +1030,8 @@ class ExportController(
     /**
      * [engine]: the engine the export must be made (or, with several engines, made first) when it is a continued
      * export; null means the one in use. [only]: with several engines and [restart], the ones to make again.
-     * [setForm] is false when [form] was taken from the dialog's form, which may have moved on since.
      */
-    private fun begin(form: ExportForm, restart: Boolean, engine: String? = null, only: List<String>? = null, setForm: Boolean = true): Job? {
+    private fun begin(form: ExportForm, restart: Boolean, engine: String? = null, only: List<String>? = null): Job? {
         if (isRunning) return null
         val project = app.sequence.value?.project ?: return null
         _programNotes.value = emptyList()
@@ -1055,7 +1051,7 @@ class ExportController(
             val going = _offers.value.firstOrNull { it.engine == (engine ?: "") && it.form == form }
             if (going != null) setOffers(_offers.value - going) else if (restart) setOffers(_offers.value.filter { it.engine != (engine ?: currentEngine()) })
         }
-        if (setForm) formLock.locked { _form.value = form }
+        synchronized(formLock) { _form.value = form }
         _dialog.value = true
         _run.value = ExportRun.Checking("Getting ready")
         val started = scope.launch(ioContext) {

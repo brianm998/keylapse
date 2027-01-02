@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.app.ui.curves
 
 import io.github.brianm998.keylapse.app.ui.strip.FrameAxis
+import io.github.brianm998.keylapse.core.DeflickerLayer
 import io.github.brianm998.keylapse.core.FrameInfo
 import io.github.brianm998.keylapse.core.ResolvedFrame
 import io.github.brianm998.keylapse.core.SettingValue
@@ -19,6 +20,7 @@ internal class Series(
     val values: DoubleArray,
     val keyframes: Set<Int> = emptySet(),
     scale: ClosedFloatingPointRange<Double>? = null,
+    private val decimals: Int = 1,
 ) {
     val min: Double = scale?.start ?: values.filter { !it.isNaN() }.minOrNull() ?: Double.NaN
     val max: Double = scale?.endInclusive ?: values.filter { !it.isNaN() }.maxOrNull() ?: Double.NaN
@@ -33,7 +35,10 @@ internal class Series(
 
     fun scaleText(): String = if (!hasData) "no data" else "${format(min)} to ${format(max)}$unit"
 
-    private fun format(v: Double) = "%.1f".format(java.util.Locale.ROOT, v)
+    /** Like [unit] for any value, for a reference line such as 0 EV. */
+    fun unitOf(v: Double): Double = if (max > min) (v - min) / (max - min) else 0.5
+
+    private fun format(v: Double) = "%.${decimals}f".format(java.util.Locale.ROOT, v)
 }
 
 /** A point of a curve: [x] in pixels from the strip's left edge, [y] from 0 (bottom) to 1 (top). */
@@ -103,20 +108,34 @@ internal fun curveSeries(
     keyframes: Map<String, Set<Int>>,
     analysis: DeflickerAnalysis? = null,
     smoothing: Smoothing = Smoothing.DEFAULT,
-    hasOffsets: Boolean = false,
+    deflicker: DeflickerLayer = DeflickerLayer(),
 ): List<Series> {
     val out = mutableListOf<Series>()
     out += Series(EXPOSURE, "Camera exposure", " EV", DoubleArray(frameCount) { cameraExposure(infos.getOrNull(it)) })
-    out += lightCurves(frameCount, luminance, analysis, smoothing, hasOffsets)
+    out += lightCurves(frameCount, luminance, analysis, smoothing, deflicker.offsets.isNotEmpty())
     for ((id, label) in labels) {
         val values = DoubleArray(frameCount) { i ->
             (resolved.getOrNull(i)?.values?.get(id) as? SettingValue.Numeric)?.value ?: Double.NaN
         }
         out += Series("setting:$id", label, "", values, keyframes[id].orEmpty())
     }
+    if (deflicker.offsets.isNotEmpty()) out += deflickerAmount(frameCount, deflicker)
     return out
 }
 
+/**
+ * The saved deflicker offsets in slider EV (what the export uses), 0 for a frame without one. It has its own scale,
+ * because it is a difference and not a brightness; the scale always includes 0. Two decimals: corrections are often under 0.1 EV.
+ */
+internal fun deflickerAmount(frameCount: Int, layer: DeflickerLayer): Series {
+    val values = DoubleArray(frameCount) { layer.exposureOffset(it + 1) }
+    var lo = minOf(0.0, values.minOrNull() ?: 0.0)
+    var hi = maxOf(0.0, values.maxOrNull() ?: 0.0)
+    if (hi == lo) { lo = -0.1; hi = 0.1 }
+    return Series(DEFLICKER_AMOUNT, "Deflicker amount", " EV", values, scale = lo..hi, decimals = 2)
+}
+
+internal const val DEFLICKER_AMOUNT = "deflicker-amount"
 internal const val EXPOSURE = "camera-exposure"
 internal const val LUMINANCE = "luminance"
 

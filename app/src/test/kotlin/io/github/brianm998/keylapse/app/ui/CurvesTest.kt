@@ -129,6 +129,81 @@ class CurvesTest {
         assertEquals("Deflicker applied, no measurements saved", deflickerNote(null, true))
     }
 
+    private fun amountOf(layer: DeflickerLayer, analysis: DeflickerAnalysis? = null, keyed: Boolean = false) =
+        curveSeries(4, emptyList(), emptyMap(), emptyList(), if (keyed) mapOf("wb" to "Temperature") else emptyMap(),
+            if (keyed) mapOf("wb" to setOf(1)) else emptyMap(), analysis, Smoothing.DEFAULT, layer)
+
+    @Test
+    fun deflickerAmountHasTheSavedValuesItsOwnScaleAndComesLast() {
+        val m = mapOf(1 to -1.0, 2 to -2.0, 3 to -1.0, 4 to -1.0)
+        val analysis = DeflickerAnalysis(m, Smoothing.DEFAULT, null, DeflickerState.CONVERGED, before = m, after = m)
+        val without = amountOf(DeflickerLayer(), analysis, keyed = true)
+        val with = amountOf(DeflickerLayer(mapOf(1 to 0.04, 3 to 0.3)), analysis, keyed = true)
+        assertTrue(without.none { it.id == DEFLICKER_AMOUNT })
+        assertEquals(without.map { it.id }, with.dropLast(1).map { it.id })
+        assertEquals(without.map { it.scaleText() }, with.dropLast(1).map { it.scaleText() })
+        val s = with.last()
+        assertEquals(DEFLICKER_AMOUNT, s.id)
+        assertContentEquals(doubleArrayOf(0.04, 0.0, 0.3, 0.0), s.values)
+        assertTrue(s.keyframes.isEmpty())
+        assertEquals(0.0, s.min); assertEquals(0.3, s.max)
+        assertEquals("0.00 to 0.30 EV", s.scaleText())
+        val negative = amountOf(DeflickerLayer(mapOf(2 to -0.05))).last()
+        assertEquals(-0.05, negative.min); assertEquals(0.0, negative.max)
+        assertTrue(negative.unitOf(0.0) in 0.0..1.0)
+    }
+
+    @Test
+    fun deflickerAmountStaysWithoutKeyframesOrAnAnalysis() {
+        val layer = DeflickerLayer(mapOf(2 to 0.1))
+        assertTrue(amountOf(layer).any { it.id == DEFLICKER_AMOUNT })
+        val stale = DeflickerAnalysis(mapOf(1 to -1.0), Smoothing.DEFAULT, null, DeflickerState.CONVERGED,
+            before = mapOf(1 to -1.0), after = mapOf(1 to -1.0))
+        assertTrue(amountOf(layer, stale).any { it.id == DEFLICKER_AMOUNT })
+        assertTrue(amountOf(DeflickerLayer()).none { it.id == DEFLICKER_AMOUNT })
+    }
+
+    @Test
+    fun deflickerAmountFollowsRunClearUndoAndRedo() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(3))
+        fun has() = app.sequence.value!!.project.let { p ->
+            curveSeries(3, emptyList(), emptyMap(), emptyList(), emptyMap(), emptyMap(), p.analysis, Smoothing.DEFAULT, p.deflicker)
+        }.any { it.id == DEFLICKER_AMOUNT }
+        assertFalse(has())
+        val m = mapOf(1 to -1.0, 2 to -2.0, 3 to -1.0)
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)),
+            DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
+        assertTrue(has())
+        app.execute(EditCommand.ClearDeflicker); assertFalse(has())
+        app.undo(); assertTrue(has())
+        app.undo(); assertFalse(has())
+        app.redo(); assertTrue(has())
+    }
+
+    @Test
+    fun deflickerAmountLegendDrawsOffscreenAndSurvivesLegendClicks() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(20))
+        val m = (1..20).associateWith { -1.0 }
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(3 to 0.25)),
+            DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
+        val scene = ImageComposeScene(1400, 200, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 120.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            // The legend entry is the first text after the others; press its left part twice (hide, show) and draw each time.
+            for (x in listOf(1300f, 1300f)) {
+                scene.sendPointerEvent(PointerEventType.Press, Offset(x, 10f))
+                scene.sendPointerEvent(PointerEventType.Release, Offset(x, 10f))
+                repeat(2) { scene.render().close() }
+            }
+        } finally {
+            scene.close()
+        }
+    }
+
     @Test
     fun runClearUndoAndRedoSwitchTheCase() = runTest {
         val app = AppState(backgroundScope)

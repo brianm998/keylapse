@@ -97,7 +97,7 @@ internal fun CurvesStrip(
             project.resolvedSettings(keyed),
             keyed.associate { it.cliName to it.label },
             keyed.associate { c -> c.cliName to project.keyframes.byControl.getValue(c.cliName).frames.map { it.frame }.toSet() },
-            project.analysis, options.smoothing, project.deflicker.offsets.isNotEmpty(),
+            project.analysis, options.smoothing, project.deflicker,
         )
     }
     var series by remember { mutableStateOf(makeSeries(project)) }
@@ -227,6 +227,10 @@ private fun DrawScope.drawCurves(all: List<Series>, off: Set<String>, axis: Fram
         if (s.id in off) continue
         val color = palette[i % palette.size]
         fun y(v: Float) = pad + h * (1f - v)
+        if (s.id == DEFLICKER_AMOUNT && s.hasData) {
+            val zero = y(s.unitOf(0.0).toFloat())
+            drawLine(color.copy(alpha = 0.3f), Offset(0f, zero), Offset(size.width, zero), 1f)
+        }
         for (run in s.runs(axis, size.width)) {
             if (run.size == 1) drawCircle(color, 1.5f, Offset(run[0].x, y(run[0].y)))
             else drawPath(Path().apply {

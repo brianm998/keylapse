@@ -29,7 +29,6 @@ import io.github.brianm998.keylapse.video.VideoOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.nio.file.Files
@@ -230,7 +229,7 @@ class TestRig(
     }
 
     fun close() {
-        scope.cancel()
+        scope.cancelAndWait()
         root.toFile().deleteRecursively()
     }
 }
