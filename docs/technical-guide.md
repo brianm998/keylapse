@@ -521,6 +521,7 @@ ffmpeg -f concat -safe 0 -i list.txt -c copy joined.mov
 | macOS arm64 | `./scripts/test.sh` (suite `gradle`) in the task's test step and the landing batch; `native-bundle` in the batch | only by hand (`workflow_dispatch` on a branch other than `mason/ci/*`) |
 | Linux x86_64, Windows x86_64 | the `test` legs of `ci.yml`, dispatched by the landing on the candidate branch `mason/ci/<batch>` (`mode = "direct-ci"` in `.mason/landing.toml`); `develop` moves only when both are green | both `test` legs and the `native` jobs run again on the push |
 
+- A test that starts background work waits for it to end before it returns (`TestWork.kt`: `cancelAndWait`, `runTestAndWait`, `SceneWork`). Cancelling is not enough: a thread still writing into a `@TempDir` makes the delete fail on Windows.
 - A red candidate run is rerun once (`rerun-failed`) before a task is blamed; then blame and bisect follow.
 - A batch that changes only `docs/**` or top-level `*.md` files skips the `test` legs (job `changes`).
 - The `native` jobs do not run on candidate branches; `native-bundle` runs on the Mac in the batch tier.

@@ -27,7 +27,6 @@ import io.github.brianm998.keylapse.engine.FakeEngine
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.project.*
 import io.github.brianm998.keylapse.render.preview.*
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +85,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun filteredFilmstripAndGridListOnlyKeyframesWithRealNumbers(@TempDir dir: Path) = runTest {
+    fun filteredFilmstripAndGridListOnlyKeyframesWithRealNumbers(@TempDir dir: Path) = runTestAndWait {
         val source = Files.createDirectory(dir.resolve("source"))
         val keys = (1..2000 step 7).toList()
         val app = AppState(backgroundScope)
@@ -139,7 +138,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun keyframeLabelReadsFrameAndPositionWithoutSolidDiamondAndMarksStackOnNarrowTiles(@TempDir dir: Path) = runTest {
+    fun keyframeLabelReadsFrameAndPositionWithoutSolidDiamondAndMarksStackOnNarrowTiles(@TempDir dir: Path) = runTestAndWait {
         assertEquals("1429 (21/30)", keyframeCaption(1429, 21, 30))
         val source = Files.createDirectory(dir.resolve("source"))
         val keys = (1409..1438).toList()
@@ -205,7 +204,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun gridCaptionsShowWhiteBalanceOnlyWithTheKeyframeFilterAtBothSizes(@TempDir dir: Path) = runTest {
+    fun gridCaptionsShowWhiteBalanceOnlyWithTheKeyframeFilterAtBothSizes(@TempDir dir: Path) = runTestAndWait {
         val source = Files.createDirectory(dir.resolve("source"))
         val temperature = io.github.brianm998.keylapse.engine.ControlSpec("Temperature", io.github.brianm998.keylapse.engine.SharedControl.TEMPERATURE,
             "Temperature", 2000.0, 12000.0, 5500.0, 50.0, InterpolationKind.LINEAR)
@@ -246,7 +245,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun fittedGridFollowsTheFilterAndKeysAndClicksWork(@TempDir dir: Path) = runTest {
+    fun fittedGridFollowsTheFilterAndKeysAndClicksWork(@TempDir dir: Path) = runTestAndWait {
         val source = Files.createDirectory(dir.resolve("source"))
         val app = AppState(backgroundScope)
         val control = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
@@ -319,7 +318,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun noKeyframesShowsTheMessageAndNothingCrashes(@TempDir dir: Path) = runTest {
+    fun noKeyframesShowsTheMessageAndNothingCrashes(@TempDir dir: Path) = runTestAndWait {
         val app = AppState(backgroundScope)
         app.open(dir.resolve("test.keylapse"), Project("src", (1..10).map { FrameRecord("$it.raw", 0, 0) }, EngineRef("fake", "1")))
         app.setFrameFilter(FrameFilter.KEYFRAMES)
@@ -346,7 +345,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun smallFilesSurviveMemoryEviction(@TempDir dir: Path) = runTest {
+    fun smallFilesSurviveMemoryEviction(@TempDir dir: Path) = runTestAndWait {
         val cache = ThumbnailCache(1)
         var first: androidx.compose.ui.graphics.ImageBitmap? = null
         val files = listOf("a.jpg", "b.jpg").map { dir.resolve(it) }
@@ -367,7 +366,7 @@ class ThumbnailTest {
     }
 
     @Test
-    fun scrollTwoThousandFrames(@TempDir dir: Path) = runTest {
+    fun scrollTwoThousandFrames(@TempDir dir: Path) = runTestAndWait {
         val disk = PreviewCache(dir.resolve("cache"), 32L * 1024 * 1024)
         val engine = FakeEngine(dir)
         val queue = PreviewQueue(backgroundScope, engine, "1", disk, 160)
@@ -395,7 +394,9 @@ class ThumbnailTest {
         lateinit var browser: FrameBrowser
         val row = LazyListState()
         val grid = LazyGridState()
-        val scene = ImageComposeScene(800, 540, Density(1f)) {
+        // The tiles write thumbnails into [dir] on their own threads; those must have left before the test ends.
+        val work = SceneWork()
+        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = Dispatchers.Unconfined + work) {
             KeylapseTheme {
                 browser = rememberBrowser(app, queue)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -428,6 +429,7 @@ class ThumbnailTest {
             awaitLease(2000, true)
         } finally {
             scene.close()
+            work.awaitNone()
         }
         awaitLease(2000, false)
     }
@@ -455,7 +457,8 @@ class ThumbnailTest {
         val boostStatus = mutableStateOf<PreviewStatus?>(solidFile(dir, "b1", yellow))
         var held = HeldTilePicture(null, false, null)
         val cache = ThumbnailCache()
-        val scene = ImageComposeScene(100, 100, Density(1f)) {
+        val work = SceneWork()
+        val scene = ImageComposeScene(100, 100, Density(1f), coroutineContext = Dispatchers.Unconfined + work) {
             held = heldTilePicture(cache, queue, frame.value, 0, boostActive.value, status.value, boostStatus.value)
         }
         suspend fun settle(until: () -> Boolean) = withTimeout(5000) {
@@ -507,6 +510,9 @@ class ThumbnailTest {
             status.value = solidFile(dir, "n6", red)
             settle { near(held.colour(), red) }
             assertFalse(held.boosted)
-        } finally { scene.close() }
+        } finally {
+            scene.close()
+            work.awaitNone()
+        }
     }
 }

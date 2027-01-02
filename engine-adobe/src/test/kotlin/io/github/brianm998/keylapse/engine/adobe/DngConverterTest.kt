@@ -35,10 +35,11 @@ class DngConverterTest {
 
     private val starts get() = dir.resolve("exiftool-starts.txt")
 
+    // Counts ExifTool starts, so nothing may be ended for being slow: a loaded machine can take over 2 s to start a JVM.
     private fun countingConverter(batch: Int) = DngConverter(
         main(FakeDngConverter::class.java),
         listOf(java, "-Dkeylapse.fake.starts=$starts", "-cp", classpath, FakeExifTool::class.java.name),
-        batchSize = batch, stallTimeout = 2.seconds,
+        batchSize = batch, stallTimeout = 30.seconds,
     )
 
     private fun exifToolStarts() = if (Files.exists(starts)) Files.readAllLines(starts).map { it.toInt() } else emptyList()
