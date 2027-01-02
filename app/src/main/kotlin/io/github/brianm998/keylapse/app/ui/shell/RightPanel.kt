@@ -96,7 +96,9 @@ internal fun RightPanel(width: Dp, layout: PanelLayout, update: (PanelLayout) ->
         }
         Section(Group.Deflicker, layout, update) {
             if (context == null) Label("Open a sequence")
-            else DeflickerPanel(context.session.app) {
+            else DeflickerPanel(context.session.app, {
+                context.session.app.sequencePreview.updateAndPreview(context.session::deflickerEngine)
+            }) {
                 context.session.app.deflicker.start(context.session::deflickerEngine)
             }
         }

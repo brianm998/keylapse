@@ -35,7 +35,7 @@ internal fun deflickerStatusLine(p: DeflickerProgress): String {
 }
 
 @Composable
-internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
+internal fun DeflickerPanel(app: AppState, updateAndPreview: () -> Unit = {}, start: () -> Unit) {
     val project = app.sequence.collectAsState().value?.project ?: return Note("Open a sequence")
     val controller = app.deflicker
     val controls by controller.controls.collectAsState()
@@ -90,6 +90,7 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
             Action(if (result == null) "Start" else "Run again", click = start)
             // Offered after a run, never started by itself: it plays the corrected pictures from frame 1.
             if (result != null && result.state != DeflickerState.STALE) Action("Preview Sequence") { app.sequencePreview.request() }
+            else if (result != null) Action("Update and preview") { updateAndPreview() }
             if (result != null || project.deflicker.offsets.isNotEmpty()) {
                 Action("Clear") { app.execute(EditCommand.ClearDeflicker) }
             }

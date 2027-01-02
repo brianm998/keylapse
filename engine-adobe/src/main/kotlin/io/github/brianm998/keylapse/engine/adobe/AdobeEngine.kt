@@ -13,6 +13,7 @@ import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
+import io.github.brianm998.keylapse.engine.WhiteBalanceScale
 import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
 import io.github.brianm998.keylapse.engine.forVersion
 import io.github.brianm998.keylapse.platform.Platform
@@ -89,6 +90,8 @@ class AdobeEngine(
         temperature = ColourResponse(LogSlopes(-0.0056, -0.0016, 0.0049), LogSlopes(-0.0067, -0.0008, 0.0049)),
         tint = ColourResponse(LogSlopes(0.0043, -0.0022, 0.0053), LogSlopes(0.0043, -0.0043, 0.0051)),
     )
+
+    override fun whiteBalanceScale(): WhiteBalanceScale = AdobeWhiteBalance()
 
     override fun candidateControls(version: String) = AdobeControls.entries.forVersion(version, includeUntested = true)
 

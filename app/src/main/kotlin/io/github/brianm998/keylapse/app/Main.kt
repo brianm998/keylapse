@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import io.github.brianm998.keylapse.app.ui.about.AboutDialog
 import io.github.brianm998.keylapse.app.state.AppState
+import io.github.brianm998.keylapse.app.state.deflickerEngine
 import io.github.brianm998.keylapse.app.state.CardImportController
 import io.github.brianm998.keylapse.app.state.EngineController
 import io.github.brianm998.keylapse.app.state.ExportController
@@ -61,7 +62,9 @@ fun ApplicationScope.KeylapseWindow() {
     val scope = rememberCoroutineScope()
     val app = remember { AppState(scope).apply { saved?.let { setViewMode(it.view) } } }
     val wiring = remember { realWiring() }
-    val engines = remember { EngineController(scope, wiring, app) }
+    val engines = remember { EngineController(scope, wiring, app, cameraColour = {
+        app.sequence.value?.project?.let { io.github.brianm998.keylapse.app.whitebalance.openSequenceCameraColour(wiring, it) }
+    }) }
     val guide = remember { GuidePreference(Platform.current().appDirs.dataDir) }
     var showAbout by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -100,7 +103,7 @@ fun ApplicationScope.KeylapseWindow() {
     val commands = remember {
         shortcuts(meta, app, nextEngine = {
             nextSetUpEngine(app.sequence.value?.project)?.let { id -> EngineKind.parse(id)?.let { engines.chooseInBackground(it) } }
-        }) { layout = layout.toggle(it) }
+        }, updateAndPreview = { app.sequencePreview.updateAndPreview(session::deflickerEngine) }) { layout = layout.toggle(it) }
     }
     var normal by remember {
         val width = state.size.width.value.toInt()

@@ -178,7 +178,7 @@ class DeflickerPanelTest {
         }
     }
 
-    /** A project of six frames, frames 1 and 2 not yet reviewed, and an engine that waits at frame 2 until [gate] opens. */
+    /** A project of six frames, frames 1 and 2 not yet reviewed, and an engine that waits at frame 2 until [gate] opens (it delegates to the fake for every other member). */
     private class Gated(val root: java.nio.file.Path, val scope: CoroutineScope) {
         val gate = CompletableDeferred<Unit>()
         val reached = CompletableDeferred<Unit>()
@@ -260,6 +260,55 @@ class DeflickerPanelTest {
                 withTimeout(10000) { it.join() }
             }
             assertNull(t.app.sequence.value)
+        } finally {
+            t.app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun updateAndPreviewRunsTheStaleDeflickerAsOneUndoStepThenWaitsForTheNewPictures() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val t = Gated(root, this)
+        t.gate.complete(Unit)
+        val scene = ImageComposeScene(240, 600, Density(1f)) { KeylapseTheme { DeflickerPanel(t.app) {} } }
+        try {
+            withTimeout(20000) { t.app.deflicker.start { t.engine to t.cache }!!.join() }
+            t.app.execute(EditCommand.ChangeKeyframe("exposure", 1, SettingValue.Numeric(.4)))
+            val stale = t.app.sequence.value!!.project
+            assertEquals(DeflickerState.STALE, stale.analysis!!.state)
+            scene.render().close()
+            val position = t.app.history.value!!.position
+            t.app.sequencePreview.updateAndPreview { t.engine to t.cache }
+            withTimeout(20000) { while (t.app.sequencePreview.state.value !is SequencePreviewState.Waiting) delay(5) }
+            val done = t.app.sequence.value!!.project
+            assertNotEquals(DeflickerState.STALE, done.analysis!!.state)
+            assertSame(stale.keyframes, done.keyframes)
+            assertEquals(position + 1, t.app.history.value!!.position)
+            assertNull(deflickerNotice(done))
+            t.app.sequencePreview.observe(PreviewReadiness(done, 6, 0, emptyList()))
+            assertEquals(SequencePreviewState.Playing(emptyList()), t.app.sequencePreview.state.value)
+            scene.render().close()
+        } finally {
+            scene.close()
+            t.app.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRunStoppedByAnEditEndsIdleWithTheMessageAndNothingPlays() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val t = Gated(root, this)
+        try {
+            t.app.sequencePreview.updateAndPreview { t.engine to t.cache }
+            withTimeout(10000) { t.reached.await() }
+            t.app.execute(EditCommand.ChangeKeyframe("exposure", 1, SettingValue.Numeric(.4)))
+            withTimeout(10000) { while (t.app.sequencePreview.state.value is SequencePreviewState.UpdatingDeflicker) delay(5) }
+            assertEquals(SequencePreviewState.Idle(STOPPED_BY_EDIT), t.app.sequencePreview.state.value)
+            t.gate.complete(Unit)
+            t.app.sequencePreview.observe(PreviewReadiness(t.app.sequence.value!!.project, 6, 0, emptyList()))
+            assertIs<SequencePreviewState.Idle>(t.app.sequencePreview.state.value)
         } finally {
             t.app.close()
             root.toFile().deleteRecursively()
