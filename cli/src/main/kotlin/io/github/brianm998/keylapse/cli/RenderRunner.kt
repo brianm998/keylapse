@@ -110,6 +110,13 @@ class RenderRunner(
         val wiring = wiring()
         (wiring.encoder as? MissingEncoder)?.takeIf { save.video }?.let { throw WiringException(it.reason) }
         if (save.video && request.export.hevc) wiring.encoder.hevcUnavailableReason()?.let { throw WiringException(it) }
+        val render: suspend () -> Int = { execute(request, wiring, source, target, photosTarget, onRunDirectory) }
+        // The first-time check and the render may each start and close another program.
+        return wiring.engines?.asOneRun?.invoke(render) ?: render()
+    }
+
+    private suspend fun execute(request: RenderRequest, wiring: Wiring, source: Path, target: Path?, photosTarget: Path?, onRunDirectory: (Path) -> Unit): Int {
+        val save = request.save
         val work = try {
             WorkingFolder.create(request.workBase ?: wiring.defaultWorkBase, "render", source)
         } catch (e: WorkingFolderException) {
@@ -133,7 +140,7 @@ class RenderRunner(
 
         val verifyDirectory = work.finals.resolve("verify")
         val store = VerificationStore(wiring.verificationFolder)
-        val selected = selectEngine(wiring, store, request.engine)
+        val selected = selectEngine(wiring, store, request.engine, request.finals)
         val probe = selected.engineFor(verifyDirectory)
         val supported = probe.supportedFormats()
         val format = request.photoFormat?.also {
