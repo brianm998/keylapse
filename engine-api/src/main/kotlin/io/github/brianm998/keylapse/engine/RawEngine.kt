@@ -1,6 +1,9 @@
 package io.github.brianm998.keylapse.engine
 
 import io.github.brianm998.keylapse.core.SettingValue
+import io.github.brianm998.keylapse.core.whitebalance.CameraColour
+import io.github.brianm998.keylapse.core.whitebalance.CameraNeutral
+import io.github.brianm998.keylapse.core.whitebalance.WhiteBalanceSetting
 import kotlinx.coroutines.flow.Flow
 import java.nio.file.Path
 
@@ -125,6 +128,20 @@ class LinearGainApproximation(
     }
 }
 
+/**
+ * An engine's white balance in raw terms: its temperature and tint to the camera neutral (raw R/G and B/G) and back,
+ * so that one engine's settings can be expressed in another's without either knowing about the other.
+ */
+interface WhiteBalanceScale {
+    fun toNeutral(temperature: Double, tint: Double, camera: CameraColour): CameraNeutral
+
+    /**
+     * The setting, within the engine's control ranges, whose neutral is [neutral]. When none reaches it, the setting
+     * nearest it (by the larger of the R and B log errors). Always finite.
+     */
+    fun fromNeutral(neutral: CameraNeutral, camera: CameraColour): WhiteBalanceSetting
+}
+
 /** The engine keys of the two controls that Boost pushes to their maximum: vibrance and saturation. */
 data class BoostControls(val vibrance: String, val saturation: String)
 
@@ -156,6 +173,9 @@ interface RawEngine {
 
     /** For live sliders; null when the engine has none. */
     fun approximatePreview(): ApproximatePreview? = null
+
+    /** Temperature and tint as raw channel gains; null when the engine has no such model. */
+    fun whiteBalanceScale(): WhiteBalanceScale? = null
 }
 
 /**
