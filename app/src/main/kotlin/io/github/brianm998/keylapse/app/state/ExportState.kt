@@ -419,11 +419,15 @@ class ExportController(
         return app.deflicker.start(session::deflickerEngine)
     }
 
-    private fun deflickerWarnings(project: Project, ids: List<String>, multi: Boolean): List<DeflickerWarning> {
+    private fun deflickerWarnings(project: Project, ids: List<String>, multi: Boolean, form: ExportForm): List<DeflickerWarning> {
+        val last = if (form.last <= 0) project.frames.size else form.last
+        val oneFrame = last - form.first < 1
         val running = app.deflicker.controls.value.progress != null
         return ids.mapNotNull { id ->
             val active = id == project.engine.id
-            val stale = (if (active) project.analysis else project.withEngine(project.engineRef(id)).analysis)?.state == DeflickerState.STALE
+            val view = if (active) project else project.withEngine(project.engineRef(id))
+            val stale = view.analysis?.state == DeflickerState.STALE
+            val neverRun = view.analysis == null && view.deflicker.offsets.isEmpty() && !oneFrame
             val name = engineName(id)
             val prefix = if (multi) "$name: " else ""
             when {
@@ -434,6 +438,7 @@ class ExportController(
                         if (active) "" else " To run it again, switch to $name first.",
                     canRun = active,
                 )
+                neverRun -> DeflickerWarning(id, name, prefix + NEVER_RUN_TEXT, canRun = active)
                 else -> null
             }
         }
@@ -607,9 +612,9 @@ class ExportController(
         }
         val setUp = project.setUpEngines.map { it.id }
         val choices = if (setUp.size < 2) emptyList() else setUp.map { EngineTick(it, engineName(it), it in ids) }
-        val warnings = deflickerWarnings(project, ids, ids.size > 1)
+        val warnings = deflickerWarnings(project, ids, ids.size > 1, form)
         val base = summarizeFor(project, form, targets, names = ids.size > 1)
-        // An engine whose out-of-date warning is showing does not get the line as well: the fact is said once.
+        // An engine whose deflicker notice is showing does not get the line as well: the fact is said once.
         val warned = warnings.map { it.engineId }.toSet()
         val lines = base.engines.map { if (it.id in warned) it.copy(deflickerText = null) else it }
         return base.copy(engineChoices = choices, deflickerWarnings = warnings, engines = lines)
@@ -1456,6 +1461,9 @@ class ExportController(
             analysis != null -> "Deflicker: it was run, and no correction was needed or possible, so none is applied."
             else -> "Deflicker: not applied. It has not been run for this engine, or was cleared."
         }
+
+        /** Said in the choices for an engine with no analysis and no offsets. After Clear the record looks the same, so it claims no more than this. */
+        const val NEVER_RUN_TEXT = "Deflicker has not been run, so flicker in the photos stays in the video."
 
         const val REQUEST_FILE = "export-request.properties"
 
