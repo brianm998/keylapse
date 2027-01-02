@@ -84,6 +84,36 @@ class PlaybackBarTest {
         }
     }
 
+    @Test
+    fun waitingForASequencePreviewKeepsTheSelectorVisibleAtTheMinimumWidth() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"), twoEngines())
+        val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
+        val scene = ImageComposeScene(640, 34, Density(1f)) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(viewer, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            val idle = filled(scene, 640)
+            app.sequencePreview.request()
+            assertTrue(app.sequencePreview.state.value is io.github.brianm998.keylapse.app.state.SequencePreviewState.Waiting)
+            settle()
+            val waiting = filled(scene, 640)
+            assertEquals(idle.size, waiting.size, "the choices are still drawn: $idle then $waiting")
+            assertEquals(idle.map { it.first }, waiting.map { it.first }, "the waiting text does not push the selector")
+            assertTrue(waiting.last().last <= 640 - 14)
+        } finally {
+            scene.close()
+        }
+    }
+
     private fun twoEngines(count: Int = 30, second: Boolean = true): Project {
         val key = ControlKey("exposure", InterpolationKind.LINEAR, SettingValue.Numeric(0.0))
         val record = EngineRecord(version = "1", keyframes = KeyframeLayer(listOf(Keyframes(key, listOf(Keyframe(1, SettingValue.Numeric(1.0)))))))

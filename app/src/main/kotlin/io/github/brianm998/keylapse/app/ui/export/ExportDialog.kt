@@ -211,11 +211,13 @@ private fun ExportChoices(controller: ExportController, chooseFolder: (startFold
                 Note(e.bitDepthText, bright = true)
                 e.bitDepthWarning?.let { Note(it, bright = true) }
                 e.photoshopNotice?.let { Note(it, bright = true) }
+                e.deflickerText?.let { Note(it) }
             }
         } else {
             Note(summary.bitDepthText, bright = true)
             summary.bitDepthWarning?.let { Note(it, bright = true) }
             summary.photoshopNotice?.let { Note(it, bright = true) }
+            summary.engines.singleOrNull()?.deflickerText?.let { Note(it) }
         }
     }
     summary.problems.forEach { Note("Cannot start: $it", bright = true) }

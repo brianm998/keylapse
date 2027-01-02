@@ -871,6 +871,105 @@ class ExportTest {
         assertEquals(listOf(rt), c.warnings().map { it.engineId })
     }
 
+    // ---- the deflicker line ----
+
+    private fun ExportController.line() = summary.value.engines.single().deflickerText
+
+    private fun ExportController.warnedAboutDeflicker() = summary.value.deflickerWarnings
+
+    @Test fun theDeflickerLineSaysWhatTheExportWillDoInEveryCase() = runBlocking {
+        val (r, c) = opened(5) { }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        c.recompute()
+        assertEquals("Deflicker: not applied. It has not been run for this engine, or was cleared.", c.line())
+        assertTrue(c.summary.value.canStart)
+        OffscreenRenderer.render("export-deflicker-not-applied", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
+
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals("Deflicker: applied.", c.line())
+        r.app.execute(measured(DeflickerState.BEST_EFFORT))
+        c.recompute()
+        assertEquals("Deflicker: applied. It did not fully converge, so the best correction is used.", c.line())
+
+        assertEquals("Deflicker: applied.", ExportController.deflickerLineOf(true, null), "offsets without an analysis")
+        assertEquals("Deflicker: applied, but measured before your last edits.", ExportController.deflickerLineOf(true, DeflickerAnalysis(mapOf(1 to 0.1), Smoothing.Fixed(5), null, DeflickerState.STALE)))
+
+        r.app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(), DeflickerAnalysis(mapOf(1 to 0.0), Smoothing.Fixed(5), null, DeflickerState.CONVERGED)))
+        c.recompute()
+        val none = c.line()!!
+        assertTrue(none.contains("was run") && none.contains("no correction"), none)
+        assertFalse(none.contains("not applied") || none.contains("not been run"), none)
+        assertTrue(c.summary.value.canStart)
+    }
+
+    @Test fun anOutOfDateResultIsSaidOnceInTheChoicesAndTheLineKeepsTheFactInTheRunningView() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 1) gate.complete(Unit) }
+        }
+        r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(2.0)))
+        c.recompute()
+        assertEquals(1, c.warnedAboutDeflicker().size)
+        assertNull(c.line(), "the warning already says it")
+        assertTrue(c.summary.value.canStart)
+        val job = c.start()!!
+        gate.await()
+        val line = (c.run.value as ExportRun.Running).deflicker
+        assertEquals("Deflicker: applied, but measured before your last edits.", line)
+        assertTrue(c.diagnostics().contains(line!!))
+        // Clearing deflicker and running it again meanwhile change nothing in the running view.
+        r.app.execute(EditCommand.ClearDeflicker)
+        assertEquals(line, (c.run.value as? ExportRun.Running)?.deflicker ?: line)
+        job.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun clearingDeflickerDuringAnExportDoesNotChangeTheRunningLine() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val (r, c) = opened(30) {
+            var calls = 0
+            encoder.beforeEncode = { if (++calls == 1) { gate.complete(Unit); runBlocking { release.await() } } }
+        }
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals("Deflicker: applied.", c.line())
+        val job = c.start()!!
+        gate.await()
+        r.app.execute(EditCommand.ClearDeflicker)
+        val running = c.run.value as ExportRun.Running
+        assertEquals("Deflicker: applied.", running.deflicker)
+        OffscreenRenderer.render("export-deflicker-running", 700, 900) { KeylapseTheme { ExportOverlay(c) } }
+        release.complete(Unit)
+        job.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+    }
+
+    @Test fun withTwoTickedEnginesEachShowsItsOwnDeflickerState() = runBlocking {
+        val (r, c) = twoEngines(5)
+        r.engines.choose(EngineKind.ADOBE)
+        r.engines.confirmSwitch()
+        r.app.execute(measured())
+        r.engines.choose(EngineKind.RAWTHERAPEE)
+        r.engines.confirmSwitch()
+        c.recompute()
+        assertEquals(
+            listOf(rt to "Deflicker: not applied. It has not been run for this engine, or was cleared.", adobe to "Deflicker: applied."),
+            c.summary.value.engines.map { it.id to it.deflickerText },
+        )
+        assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
+        OffscreenRenderer.render("export-deflicker-two-engines-lines", 700, 1500) { KeylapseTheme { ExportOverlay(c) } }
+        // The active engine goes out of date: its line gives way to the warning, Adobe's stays.
+        r.app.execute(measured())
+        r.app.execute(EditCommand.ChangeKeyframe("exposure", 2, SettingValue.Numeric(1.5)))
+        c.recompute()
+        assertEquals(listOf(rt to null, adobe to "Deflicker: applied."), c.summary.value.engines.map { it.id to it.deflickerText })
+    }
+
     private fun ExportRun.results(): List<EngineResult> = assertIs<ExportRun.Results>(this).results
 
     private fun out(r: TestRig, name: String): Path = r.root.resolve("out").toRealPath().resolve(name)

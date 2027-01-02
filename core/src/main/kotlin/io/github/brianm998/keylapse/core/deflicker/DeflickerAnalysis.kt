@@ -14,6 +14,8 @@ data class DeflickerAnalysis(
     val skipped: Set<Int> = emptySet(),
     val passes: Int = 0,
     val rms: Double? = null,
+    /** What the run left behind; null in results made before it existed. */
+    val flicker: FlickerSummary? = null,
 ) {
     init {
         require(area == null || reference == null)

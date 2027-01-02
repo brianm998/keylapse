@@ -17,6 +17,8 @@ import kotlinx.coroutines.yield
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -65,6 +67,44 @@ class DeflickerRunTest {
         val counts = jobs.map { fake.attemptsFor(it.index) }
         assertEquals(result.analysis, runner.run(jobs).analysis)
         assertEquals(counts, jobs.map { fake.attemptsFor(it.index) })
+    }
+
+    @Test fun flickerSummaryHasBeforeAndAfterWithoutExtraRenders() = runBlocking {
+        // A nearly constant target, so that what is left is only what the correction missed.
+        val result = runner.run(jobs, options = DeflickerOptions(Smoothing.Fixed(101)))
+        val f = result.analysis.flicker!!
+        // The input alternates randomly by +-0.2 EV between 0.0 and 0.4 apart; measured from the same decodes.
+        fun rmsStep(values: Map<Int, Double>) =
+            sqrt(values.keys.filter { it + 1 in values }.map { (values.getValue(it + 1) - values.getValue(it)).pow(2) }.average())
+        assertEquals(rmsStep(result.analysis.before), f.rmsBeforeEv!!, 0.003)
+        assertEquals(rmsStep(result.analysis.after), f.rmsAfterEv!!, 0.003)
+        assertTrue(f.rmsBeforeEv!! > 0.2 && f.rmsAfterEv!! < 0.02, f.toString())
+        assertTrue(f.stillJumping.isEmpty())
+        assertEquals(0, f.notChecked)
+        assertTrue(f.worstRegionBefore != null && f.worstRegionAfter != null)
+        // One probe and one measurement per frame, plus one render per correcting pass: the check adds none.
+        assertTrue(jobs.all { fake.attemptsFor(it.index) <= 2 + result.passes })
+    }
+
+    @Test fun aFrameTheEngineCannotCorrectIsListedAndSkippedFramesAreNotChecked() = runBlocking {
+        fake.inject(1, FakeEngine.Fault.UNRESPONSIVE)
+        val limited = object : RawEngine by fake {
+            override fun controls(version: String) = fake.controls(version).map {
+                if (it.shared == SharedControl.EXPOSURE) it.copy(min = -0.2, max = -0.1, default = -0.1) else it
+            }
+        }
+        // Frame 10 starts 0.3 EV below the others; the exposure range (-0.2 to -0.1) can only give back 0.1 EV of that, and the others cannot move into it without getting worse.
+        val uneven = jobs.map { job ->
+            job.copy(settings = mapOf("exposure" to SettingValue.Numeric(if (job.index == 10) -0.3 else 0.0)))
+        }
+        val result = DeflickerRun(limited, "1.0", cache, 96).run(uneven, options = DeflickerOptions(Smoothing.Fixed(101)))
+        val f = result.analysis.flicker!!
+        assertEquals(1, f.notChecked)
+        // A jump is between two frames, so frame 10 is listed with both its neighbours.
+        assertEquals(listOf(9, 10, 11), f.stillJumping.map { it.frame }, f.toString())
+        assertTrue(f.stillJumping.first().jumpEv > 0.05)
+        assertTrue(f.stillJumping.none { it.frame == 1 })
+        assertEquals(f.stillJumping.sortedByDescending { it.jumpEv }, f.stillJumping)
     }
 
     @Test fun reportsFramesDonePerStage() = runBlocking {

@@ -12,6 +12,8 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.ui.export.durationText
 import io.github.brianm998.keylapse.app.ui.frame.Action
 import io.github.brianm998.keylapse.core.deflicker.DeflickerState
+import io.github.brianm998.keylapse.core.deflicker.FrameJump
+import io.github.brianm998.keylapse.core.deflicker.lines
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
 import io.github.brianm998.keylapse.render.deflicker.DeflickerStage
 import kotlin.math.roundToInt
@@ -80,14 +82,31 @@ internal fun DeflickerPanel(app: AppState, start: () -> Unit) {
                 })
                 result.rms?.let { Note("Pass ${result.passes} · ${format(it)} EV RMS remaining") }
                 if (result.skipped.isNotEmpty()) Note("Frames skipped · ${result.skipped.size} (× on graph)")
+                result.flicker?.let { f ->
+                    f.lines().forEach { Note(it) }
+                    StillJumping(f.stillJumping) { app.chooseFrame(it) }
+                }
             }
             Action(if (result == null) "Start" else "Run again", click = start)
+            // Offered after a run, never started by itself: it plays the corrected pictures from frame 1.
+            if (result != null && result.state != DeflickerState.STALE) Action("Preview Sequence") { app.sequencePreview.request() }
             if (result != null || project.deflicker.offsets.isNotEmpty()) {
                 Action("Clear") { app.execute(EditCommand.ClearDeflicker) }
             }
         }
     }
 }
+
+/** The frames that still jump, worst first (at most [SHOWN]); clicking one goes to it. */
+@Composable
+internal fun StillJumping(jumps: List<FrameJump>, go: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (j in jumps.take(SHOWN)) Action("Frame ${j.frame} · ${"%.3f".format(java.util.Locale.ROOT, j.jumpEv)} EV") { go(j.frame) }
+        if (jumps.size > SHOWN) Note("and ${jumps.size - SHOWN} more")
+    }
+}
+
+private const val SHOWN = 10
 
 /** Where the slider rests while smoothing is Auto; touching it then chooses a fixed window from here. */
 private const val AUTO_SLIDER_START = 15
