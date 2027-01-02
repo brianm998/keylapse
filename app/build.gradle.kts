@@ -156,7 +156,7 @@ tasks.withType<Test>().configureEach {
 
 // The real-engine check of several engines per sequence (task 4685) runs only through scripts/real-checks.sh --engines.
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("engines-real", "drag-real", "ladder-real") }
+    useJUnitPlatform { excludeTags("engines-real", "drag-real", "ladder-real", "workflow-real") }
 }
 
 // Deliberately outside check: RawTherapee and DNG Converter (Photoshop only with KEYLAPSE_ENGINES_PHOTOSHOP=1, which opens it on
@@ -249,4 +249,20 @@ tasks.configureEach {
             }
         }
     }
+}
+
+// Deliberately outside check: edit, preview, deflicker, preview and export on every frame of KEYLAPSE_TEST_SEQUENCE
+// (task 5034). Adobe through DNG Converter's 8-bit route; no Photoshop, no window. A long run (an hour or more). The report
+// goes to app/build/workflow/whole-workflow.md.
+tasks.register<Test>("workflowReal") {
+    val testTask = tasks.named<Test>("test").get()
+    testClassesDirs = testTask.testClassesDirs
+    classpath = testTask.classpath
+    useJUnitPlatform { includeTags("workflow-real") }
+    outputs.upToDateWhen { false }
+    maxHeapSize = "4g"
+    systemProperty("java.awt.headless", "true")
+    systemProperty("keylapse.real.workflow", layout.buildDirectory.dir("workflow").get().asFile.resolve("whole-workflow.md").path)
+    for (name in listOf("KEYLAPSE_WORKFLOW_FRAMES", "KEYLAPSE_WORKFLOW_TEMP")) System.getenv(name)?.let { environment(name, it) }
+    testLogging { showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
