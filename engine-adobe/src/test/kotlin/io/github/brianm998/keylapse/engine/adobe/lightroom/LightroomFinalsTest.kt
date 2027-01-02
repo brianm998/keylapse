@@ -303,6 +303,19 @@ class LightroomFinalsTest {
         assertTidy()
     }
 
+    /** The sign of life is written from another thread, and must not land in the folder while it is deleted. */
+    @Test fun nothingIsWrittenWhileTheWorkingFilesAreDeleted() = runBlocking {
+        val busy = LightroomSession.Waits(ready = 5.seconds, stall = 5.seconds, stop = 3.seconds, quit = 3.seconds, poll = 2.milliseconds, look = 5.milliseconds, alive = 1.milliseconds)
+        repeat(60) {
+            val engine = engine(session(busy))
+            assertIs<FrameResult.Ok>(engine.renderFinals(jobs("ok")).toList().single())
+            engine.finishFinals()
+            assertTidy()
+            app.end()
+        }
+        assertTrue(notices.none { "could not" in it }, notices.toString())
+    }
+
     @Test fun twoKeylapsesCannotUseLightroomAtOnce() = runBlocking {
         val first = engine()
         assertIs<FrameResult.Ok>(first.renderFinals(jobs("ok")).toList().single())

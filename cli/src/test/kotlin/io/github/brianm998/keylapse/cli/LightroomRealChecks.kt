@@ -8,7 +8,6 @@ import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.ProbeResult
 import io.github.brianm998.keylapse.engine.adobe.AdobeApps
 import io.github.brianm998.keylapse.engine.adobe.AdobeLookupResult
-import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomApp
 import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomPrefs
 import io.github.brianm998.keylapse.engine.adobe.lightroom.MacLightroom
 import io.github.brianm998.keylapse.engine.adobe.lightroom.QuitAnswer
@@ -33,7 +32,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.time.LocalDate
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.concurrent.thread
@@ -60,19 +58,6 @@ class LightroomRealChecks {
     private var usable = true
 
     private class Row(val check: String, val status: String, val detail: String)
-
-    /** Passes everything on to the real Lightroom and writes down what was asked of it. */
-    private class Watched(private val app: LightroomApp, private val beforeOpening: (Path) -> Unit) : LightroomApp {
-        val opened = CopyOnWriteArrayList<Path>()
-        val answers = CopyOnWriteArrayList<QuitAnswer>()
-        override fun isRunning() = app.isRunning()
-        override suspend fun open(catalog: Path) {
-            beforeOpening(catalog)
-            opened.add(catalog)
-            app.open(catalog)
-        }
-        override suspend fun quit() = app.quit().also { answers += it }
-    }
 
     @Test fun gateA() {
         try {
@@ -107,9 +92,9 @@ class LightroomRealChecks {
         val catalogBefore = sha256(catalog)
         val catalogMegabytes = catalog.fileSize() / 1_000_000
         var catalogAtTheEnd: String? = null
-        lateinit var watched: Watched
+        lateinit var watched: WatchedLightroom
         val wiring = realWiring { app ->
-            Watched(app) { if (it == catalog) catalogAtTheEnd = sha256(it) }.also { watched = it }
+            WatchedLightroom(app) { if (it == catalog) catalogAtTheEnd = sha256(it) }.also { watched = it }
         }
         fun starts() = watched.opened.count { it != catalog }
 
@@ -177,8 +162,12 @@ class LightroomRealChecks {
         val limit = TimeSource.Monotonic.markNow() + 1.minutes
         while (!Files.exists(lock) && !limit.hasPassedNow()) Thread.sleep(500)
         val again = watched.opened.count { it == catalog }
-        // The next start refuses to go on while Lightroom is open, and so does opening the user's catalog.
-        row("Lightroom quits when asked", again == 1 && watched.answers.size == starts() && watched.answers.all { it == QuitAnswer.ASKED }, "asked ${watched.answers.size} time(s) for ${starts()} starts, refused by macOS ${watched.answers.count { it == QuitAnswer.REFUSED }} time(s)")
+        val quits = watched.quits
+        row(
+            "Lightroom quits when asked", quits.size == starts() && quits.all { it.closedInTime },
+            "asked ${quits.size} time(s) for ${starts()} starts; closed in time ${quits.count { it.closedInTime }} time(s), " +
+                "the slowest after ${quits.mapNotNull { it.closedAfter }.maxOrNull()?.inWholeSeconds} s; refused by macOS ${quits.count { it.answer == QuitAnswer.REFUSED }} time(s)",
+        )
         row("Your catalog is open again at the end", again == 1 && Files.exists(lock) && watched.isRunning(), "opened $again time(s) in all, after ${starts()} starts with Keylapse's catalog")
         row("Your catalog did not change until then", catalogAtTheEnd == catalogBefore, "the whole file compared, before the first start and just before it was opened again")
         row("The photos did not change", snapshot(folder) == photosBefore, "names, sizes and times of every entry")

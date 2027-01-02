@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 to 4 are built; Gate A is next, and the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: parts 1 to 4 are built and Gate A has passed; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -103,11 +103,11 @@ Nothing in the app uses it yet. In `engine-adobe/.../adobe/lightroom/`:
 - `CatalogBuilder.kt` builds the empty catalog as in design 2, then checks that every definition was copied exactly and that the result is sound. Each failure has its own message for the user.
 - `RestoreRecord.kt` remembers the user's catalog. It refuses a path inside Keylapse's own folder, so a crash cannot lose the user's.
 
-Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom itself has not opened one made by this code; Gate A covers that.
+Built from a copy of a Lightroom 16.1 catalog, the result has the same structure, rows and file settings as the spike's, apart from the random IDs **[TESTED: sqlite3 3.54.0, macOS 27.2]**. Lightroom opened the ones made by this code in all 8 starts of Gate A's first run **[TESTED: Lightroom Classic 16.1]**. With the setting for no backups, added after that, they opened in all 9 starts of the second run.
 
 ### Part 3: the plug-in and the session (built)
 
-Nothing in the app uses it yet, and it has not run in Lightroom itself **[UNTESTED]**.
+Nothing in the app uses it yet. It ran in Lightroom itself for Gate A **[TESTED: Lightroom Classic 16.1, macOS 27.2]**.
 
 - `engine-adobe/src/main/resources/lightroom/`: the plug-in. `Job.lua` describes the files it exchanges with Keylapse.
 - `LightroomSession.kt`: steps 1 to 7 of design 3, and `cleanUpAfterCrash()` for part 5.
@@ -115,13 +115,13 @@ Nothing in the app uses it yet, and it has not run in Lightroom itself **[UNTEST
 - `LightroomPlugin.kt`: puts the plug-in in place and takes it away. It leaves any other plug-in alone.
 - `LightroomFinals.kt`: turns a chunk into a job and opens every file. `FinalChecks.kt` holds the file checks it shares with Photoshop.
 - `RawEngine.kt`: `finishFinals()` and `EngineStoppedException`. `FinalRender.kt` and `EngineVerifier.kt` use both.
-- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it unproven until Gate A.
+- `AdobeEngine.kt` accepts `LightroomFinals`. `AdobeApps` finds Lightroom, and `AdobeSupport` marks it unproven; Gate A has passed since, so part 5 changes that.
 
 Tests play every row of the table in "When something goes wrong". Most use a stand-in that runs on every system. The plug-in itself is run by the `lua` program with a made-up SDK, and those tests are skipped where `lua` is missing, as `CatalogBuilder`'s are without macOS's `sqlite3`.
 
 ### Part 4: the command line (built)
 
-Lightroom is used only with `--finals lightroom`; the table of defaults has not changed. It has not run in Lightroom itself **[UNTESTED]**.
+Lightroom is used only with `--finals lightroom`; the table of defaults has not changed. Gate A ran through these commands **[TESTED: Lightroom Classic 16.1, macOS 27.2]**.
 
 - `verify/.../EngineChoice.kt`: `FinalsProgram`, and the program in `EngineOption`. Asking for a program does not need a check that has passed: the check runs before the first render.
 - `keylapse render` and `keylapse verify` take `--finals photoshop|lightroom`. It is refused with RawTherapee, and Lightroom is refused when `CI` or a `MASON` variable is set (`EngineSelector.kt`).
@@ -148,6 +148,22 @@ The run for Gate A was rehearsed on a Mac with real raws and a stand-in for Ligh
 | A damaged raw gives an error for that frame and no dialog | not tried |
 | Cancel, then continue | not tried |
 | The user's catalog is open again at the end, unchanged | not tried |
+
+**First run, 2027-01-01** (Lightroom Classic 16.1, DNG Converter 19.1, macOS 27.2, Mac17,15): not passed yet.
+
+- Passed **[TESTED, once]**: stored 16-bit, settings and preview match; 100 frames in chunks of 25 in one start (412 s), never in front; 8-bit TIFF and JPEG; portrait; a damaged raw; cancel, then continue; the photos unchanged.
+- Failed: the sliders could not be tried, because Lightroom was still open from the export before. It had asked whether to back up the catalog. Keylapse's catalog had no backup setting, and Lightroom's default is once a week. `CatalogBuilder` now writes "never" into it; in the second run Lightroom did not ask.
+- To repeat with the owner's real catalog: this run used the small one left by the catalog test, so opening from a real catalog and leaving the owner's own unchanged were still open.
+- "Lightroom quits when asked" passed wrongly, because only the asking was counted. It now needs Lightroom to be seen closed within Keylapse's 60 s limit.
+
+**Second run, 2027-01-01: passed**, all 13 checks, same versions and machine, no dialogs **[TESTED, once]**.
+
+- The owner's real catalog (43 MB) was the source. It was byte for byte the same until it was opened again, once, at the end.
+- Lightroom started 9 times and closed each time when asked, the slowest after 9 s. It was never in front.
+- 100 frames took 203 s, including starting, closing and joining the video. All nine remaining sliders changed the picture.
+- A damaged raw failed alone, with "unexpected end of file" and no dialog.
+
+Still open **[UNTESTED]**: a catalog of several gigabytes; more than 100 frames in one start; other cameras; whether the JPEG quality equals Photoshop's 12 (its first quantisation table adds up to 109; Photoshop's has not been measured beside it); other Lightroom versions.
 
 If the catalog does not open reliably, stop here. The fallback is to ask the user to create an empty catalog once, by hand.
 
@@ -181,7 +197,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Parts 1 to 4 are done. Then Gate A, 5, 6, Gate B.
+Parts 1 to 4 and Gate A are done. Then 5, 6, Gate B.
 
 ## Speed, later
 

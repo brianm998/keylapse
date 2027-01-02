@@ -121,6 +121,7 @@ class CatalogBuilder(private val sqlite: List<String> = listOf("/usr/bin/sqlite3
                 where creationId = 'com.adobe.ag.library.collection' and systemOnly = 1;
             %SETTINGS%
             $INSERT_SETTING '${uuid()}', 'Adobe_storeProviderID', '${uuid()}';
+            $INSERT_SETTING '${uuid()}', '$BACKUPS', '$NO_BACKUPS';
             .read rest.sql
             commit;
             select writefile('$COMPARED',
@@ -141,6 +142,13 @@ class CatalogBuilder(private val sqlite: List<String> = listOf("/usr/bin/sqlite3
         const val CHECKED = "checked.txt"
         const val INSERT_SETTING =
             "insert into main.Adobe_variablesTable (id_local, id_global, name, value) select (select coalesce(max(id_local), 0) + 1 from main.Adobe_variablesTable),"
+
+        /**
+         * Without it Lightroom takes its default, once a week, and may ask on quitting whether to back up. It then
+         * stays open until someone answers. This is only for Keylapse's own catalog, which is deleted after the export.
+         */
+        const val BACKUPS = "AgLibrary_BackupPeriodicity"
+        const val NO_BACKUPS = "libraryBackupPeriodicity_never"
 
         /**
          * The only settings copied. The others hold the owner's name, a sync account, folder paths and a hardware
