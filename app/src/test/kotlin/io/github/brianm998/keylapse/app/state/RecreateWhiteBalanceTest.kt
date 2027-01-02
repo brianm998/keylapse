@@ -59,11 +59,11 @@ class RecreateWhiteBalanceTest {
         p = p.put(adobeSpecs[1], 30, 2000.0).put(adobeSpecs[2], 30, -45.0)
         val out = EditCommand.RecreateKeyframes(EngineRef("rawtherapee", "1"), adobeSpecs, rtSpecs, adobeToRt).apply(p)
         assertEquals(1e6 / 5565.0, 1e6 / out.at("temperature", 10), 2.0)
-        assertEquals(1.081, out.at("tint", 10), 0.02)
+        assertEquals(1.124, out.at("tint", 10), 0.02)
         assertEquals(1e6 / 7057.0, 1e6 / out.at("temperature", 20), 2.0)
-        assertEquals(1.844, out.at("tint", 20), 0.02)
+        assertEquals(1.918, out.at("tint", 20), 0.02)
         assertEquals(1e6 / 2750.0, 1e6 / out.at("temperature", 30), 2.0)
-        assertEquals(2.156, out.at("tint", 30), 0.03)
+        assertEquals(2.242, out.at("tint", 30), 0.03)
         assertEquals(0.5, out.at("exposure", 10))
         assertEquals("rawtherapee", out.engine.id)
     }
@@ -71,7 +71,7 @@ class RecreateWhiteBalanceTest {
     @Test
     fun `rawtherapee to adobe comes back to whole kelvin and whole tint`() {
         var p = project("rawtherapee", rtSpecs)
-        p = p.put(rtSpecs[1], 20, 5565.0).put(rtSpecs[2], 20, 1.081)
+        p = p.put(rtSpecs[1], 20, 5565.0).put(rtSpecs[2], 20, 1.124)
         val out = EditCommand.RecreateKeyframes(EngineRef("adobe", "1"), rtSpecs, adobeSpecs, rtToAdobe).apply(p)
         assertEquals(1e6 / 5500.0, 1e6 / out.at("temperature", 20), 2.0)
         assertEquals(0.0, out.at("tint", 20), 2.0)

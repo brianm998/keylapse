@@ -20,7 +20,7 @@ class RawTherapeeWhiteBalance : WhiteBalanceScale {
     private val green = RawTherapeeControls.entries.first { it.spec.key == "Green" }.spec
 
     override fun toNeutral(temperature: Double, tint: Double, camera: CameraColour): CameraNeutral {
-        val n = ratios(temperature, tint, camera)
+        val n = ratios(temperature, tint / GREEN_CORRECTION, camera)
         return CameraNeutral(n[0], n[1])
     }
 
@@ -34,10 +34,22 @@ class RawTherapeeWhiteBalance : WhiteBalanceScale {
         val (mired, lnGreen) = NeutralSolver.solve(
             neutral, 1e6 / temperature.max, 1e6 / temperature.min, ln(green.min), ln(green.max),
         ) { u, v -> ratios(1e6 / u, exp(v), camera) }
-        return WhiteBalanceSetting((1e6 / mired).coerceIn(temperature.min, temperature.max), exp(lnGreen).coerceIn(green.min, green.max))
+        return WhiteBalanceSetting(
+            (1e6 / mired).coerceIn(temperature.min, temperature.max),
+            (exp(lnGreen) * GREEN_CORRECTION).coerceIn(green.min, green.max),
+        )
     }
 
     companion object {
+        /**
+         * Small correction to Green in the conversion: [fromNeutral] multiplies the calculated Green by it and [toNeutral]
+         * divides the Green it is given by it, so that there and back changes nothing. It belongs to RawTherapee's scale only.
+         * Fitted on previews against the Adobe preview (11 to 16 frames from a Sony ILCE-9 and a Sony ILCE-7SM2 sequence,
+         * RawTherapee 5.13): the Green sweep of docs/results/white-balance.md, smallest median worst-channel error at 1.04
+         * (1.00 gives 0.07 and 0.09 on the two sequences, 1.04 gives 0.05 and 0.05, 1.087 gives 0.12 and 0.08).
+         */
+        const val GREEN_CORRECTION = 1.04
+
         private val SRGB = Matrix3(listOf(3.2404542, -1.5371385, -.4985314, -.9692660, 1.8760108, .0415560, .0556434, -.2040259, 1.0572252))
         private val SRGB_INV = SRGB.inverse()
 
