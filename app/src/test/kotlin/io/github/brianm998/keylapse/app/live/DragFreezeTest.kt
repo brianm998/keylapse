@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.thumbs.EngineQueues
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
@@ -21,7 +22,7 @@ import kotlin.test.*
 class DragFreezeTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     private class Call(val index: Int, val exposure: Double, val fromProxy: Boolean)
 

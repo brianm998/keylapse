@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.*
 import io.github.brianm998.keylapse.project.*
@@ -18,7 +19,7 @@ import kotlin.test.*
 class DragRendersTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     private fun n(v: Double) = SettingValue.Numeric(v)
 

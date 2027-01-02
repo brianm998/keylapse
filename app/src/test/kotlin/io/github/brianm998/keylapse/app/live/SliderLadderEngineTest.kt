@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.cancelAndWait
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -22,7 +23,7 @@ import kotlin.test.*
 class SliderLadderEngineTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    @AfterTest fun stop() = scope.cancelAndWait()
 
     /** Counts every engine call; a call of several proxy renders (a ladder) can be held back. */
     private class Counting(private val out: Path) : RawEngine by FakeEngine(out, boostable = true) {
