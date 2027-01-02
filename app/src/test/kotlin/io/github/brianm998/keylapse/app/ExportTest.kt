@@ -31,6 +31,7 @@ import io.github.brianm998.keylapse.render.SaveMode
 import io.github.brianm998.keylapse.verify.EngineFacts
 import io.github.brianm998.keylapse.verify.EngineKind
 import io.github.brianm998.keylapse.video.FrameRate
+import io.github.brianm998.keylapse.video.VideoSize
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -81,6 +82,15 @@ class ExportTest {
         } catch (e: Exception) {
             error("Timed out waiting for $what")
         }
+    }
+
+    @Test fun aPortraitPhotoKeepsItsShapeAndIsNeverEnlarged() = runBlocking {
+        val (_, c) = opened { records = { f, i -> invented(f.fileName.toString(), i, width = 1600, height = 2400) } }
+        c.update { it.copy(preset = ExportPreset.EDITING, width = WidthChoice.Original) }
+        assertEquals(VideoSize(1600, 2400), c.summary.value.size)
+        // 1920 is less than the long side but more than the width, so it would enlarge the photo.
+        c.update { it.copy(preset = ExportPreset.SHARING, width = WidthChoice.PresetDefault) }
+        assertEquals(VideoSize(1600, 2400), c.summary.value.size)
     }
 
     @Test fun choicesAreByPurposeWithAnEstimatedSizeAndTheLengthOfTheVideo() = runBlocking {
