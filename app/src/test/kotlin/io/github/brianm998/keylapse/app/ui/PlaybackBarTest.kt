@@ -40,7 +40,7 @@ class PlaybackBarTest {
         app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
             Project("/photos/seq", (1..30).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(null, browser) }
@@ -95,7 +95,7 @@ class PlaybackBarTest {
         val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
         val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
@@ -155,7 +155,7 @@ class PlaybackBarTest {
         )
         val history = app.history.value?.entries?.size
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
@@ -221,7 +221,7 @@ class PlaybackBarTest {
         )
         fun controls(width: Int): List<IntRange> {
             val sceneWork = SceneWork()
-            val scene = ImageComposeScene(width, 34, Density(1f), coroutineContext = sceneWork) {
+            val scene = ImageComposeScene(width, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     rememberBrowser(app)?.let { browser ->
                         val model = remember { EngineSwitchModel(app, progress) {} }
@@ -267,7 +267,7 @@ class PlaybackBarTest {
                 engines = mapOf("adobe" to record, "rawtherapee" to record)))
         val progress = kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, EngineProgress>())
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     val model = remember { EngineSwitchModel(app, progress) {} }
@@ -313,7 +313,7 @@ class PlaybackBarTest {
             Project("/photos/seq", (1..300).map { FrameRecord("f$it.ARW", 0, 0) }, EngineRef("fake", "1")))
         val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 300, backgroundScope)
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(900, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 rememberBrowser(app)?.let { browser ->
                     Box(Modifier.onKeyEvent(browser::navigate).focusRequester(browser.focus).focusable()) { Playback(viewer, browser) }

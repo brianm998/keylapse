@@ -99,7 +99,7 @@ class ThumbnailTest {
         val row = LazyListState()
         val grid = LazyGridState()
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
@@ -153,7 +153,7 @@ class ThumbnailTest {
         // Renders one tile of the given width and returns its pixels.
         fun render(frame: Int, widthDp: Int, label: Boolean, marks: Boolean, unreviewed: Set<Int> = emptySet()): IntArray {
             val sceneWork = SceneWork()
-            val scene = ImageComposeScene(400, tileHeight, Density(1f), coroutineContext = sceneWork) {
+            val scene = ImageComposeScene(400, tileHeight, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
                     val tile = androidx.compose.runtime.remember { FrameBrowser(browser.app, app.sequence.value!!, null, null, mutableStateOf(false), { _, _ -> }, emptyMap(),
@@ -221,7 +221,7 @@ class ThumbnailTest {
         app.execute(EditCommand.AddKeyframe(io.github.brianm998.keylapse.app.ui.right.ControlsModel.key(tint), 3, SettingValue.Numeric(12.0)))
         fun render(size: Float, controls: List<io.github.brianm998.keylapse.engine.ControlSpec>): List<Int> {
             val sceneWork = SceneWork()
-            val scene = ImageComposeScene(900, 500, Density(1f), coroutineContext = sceneWork) {
+            val scene = ImageComposeScene(900, 500, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
                 KeylapseTheme {
                     val browser = rememberBrowser(app)!!
                     browser.size = size
@@ -261,7 +261,7 @@ class ThumbnailTest {
         app.setFrameFilter(FrameFilter.KEYFRAMES)
         lateinit var browser: FrameBrowser
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(900, 400, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Box(Modifier.focusRequester(browser.focus).onKeyEvent(browser::navigate).focusable()) {
@@ -332,7 +332,7 @@ class ThumbnailTest {
         app.setFrameFilter(FrameFilter.KEYFRAMES)
         lateinit var browser: FrameBrowser
         val sceneWork = SceneWork()
-        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = sceneWork) {
+        val scene = ImageComposeScene(800, 540, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
             KeylapseTheme {
                 browser = rememberBrowser(app)!!
                 Column(Modifier.focusRequester(browser.focus).focusable()) {
