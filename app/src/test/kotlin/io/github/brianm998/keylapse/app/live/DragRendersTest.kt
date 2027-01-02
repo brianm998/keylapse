@@ -18,7 +18,8 @@ import kotlin.test.*
 class DragRendersTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    /** Waits for the work to end: JUnit deletes the temporary folder next, and a render could still be writing there. */
+    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
 
     private fun n(v: Double) = SettingValue.Numeric(v)
 

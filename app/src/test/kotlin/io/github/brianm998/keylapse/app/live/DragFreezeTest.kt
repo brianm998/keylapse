@@ -1,5 +1,6 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.Parking
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.thumbs.EngineQueues
 import io.github.brianm998.keylapse.app.thumbs.SequencePreviews
@@ -21,7 +22,8 @@ import kotlin.test.*
 class DragFreezeTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    /** Waits for the work to end: JUnit deletes the temporary folder next, and a render could still be writing there. */
+    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
 
     private class Call(val index: Int, val exposure: Double, val fromProxy: Boolean)
 
@@ -170,5 +172,42 @@ class DragFreezeTest {
             projects.value = edited(start, 0.5)
             until("the edit is rendered") { engine.calls.any { it.exposure == 0.5 && !it.fromProxy } }
         } finally { previews.close() }
+    }
+
+    /** The pause of a drag reaches the previews after the first edit, and its end before they have seen the pause at all. */
+    @Test
+    fun anEditSeenBeforeThePauseOfItsDragRendersNothingUntilRelease(@TempDir dir: Path) = runBlocking {
+        val src = Files.createDirectory(dir.resolve("src"))
+        for (i in 1..3) Files.write(src.resolve("$i.raw"), byteArrayOf(i.toByte()))
+        val start = Project(src.toString(), (1..3).map { FrameRecord("$it.raw", 1, 1) }, EngineRef("fake", "1.0"), preview = PreviewSettings(64, 48))
+        val projects = MutableStateFlow(start)
+        val engine = Gated(dir.resolve("out"))
+        val parking = Parking()
+        val previews = SequencePreviews(
+            CoroutineScope(scope.coroutineContext + parking), PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine }, projects,
+            MutableStateFlow(false), MutableStateFlow(false), dragProxies = { Proxies }, ladderRestMs = Long.MAX_VALUE,
+        )
+        try {
+            previews.setViewer(Viewport(2, null, emptyList()))
+            val queues = withTimeout(10_000) { previews.active.filterNotNull().first() }
+            until("every frame ready") { queues.normal.statuses.value.values.count { it is PreviewStatus.Ready } == 3 }
+            settled(queues, engine)
+            val before = engine.calls.size
+            parking.parkFrom = Thread.currentThread()
+            val session = assertNotNull(previews.beginDrag(scope, start, 2, false) { _, _ -> })
+            parking.parkFrom = null
+            projects.value = edited(start, 0.4)
+            delay(300)
+            settled(queues, engine)
+            assertEquals(before, engine.calls.size, "the edit of an open drag renders nothing by itself")
+            session.close()
+            parking.release()
+            until("all frames are rendered with the final value") {
+                engine.calls.drop(before).filter { it.exposure == 0.4 }.map { it.index }.toSet() == setOf(1, 2, 3)
+            }
+        } finally {
+            parking.release()
+            previews.close()
+        }
     }
 }

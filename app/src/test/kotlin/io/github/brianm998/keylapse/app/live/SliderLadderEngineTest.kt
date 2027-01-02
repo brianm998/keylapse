@@ -22,7 +22,8 @@ import kotlin.test.*
 class SliderLadderEngineTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-    @AfterTest fun stop() { scope.cancel() }
+    /** Waits for the work to end: JUnit deletes the temporary folder next, and a render could still be writing there. */
+    @AfterTest fun stop() = runBlocking { withTimeout(20_000) { scope.coroutineContext.job.cancelAndJoin() } }
 
     /** Counts every engine call; a call of several proxy renders (a ladder) can be held back. */
     private class Counting(private val out: Path) : RawEngine by FakeEngine(out, boostable = true) {

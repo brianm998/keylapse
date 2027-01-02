@@ -175,6 +175,10 @@ internal class SequencePreviews(
     private val viewer = MutableStateFlow<Viewport?>(null)
     private val view = MutableStateFlow(View(null, emptySet()))
     private val busy = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Raised to apply the inputs once more although none of them may be seen to change: a hold ended. */
+    private val applyAgain = MutableStateFlow(0)
+    private var idleWait: Job? = null
     private val frozen = MutableStateFlow(false)
     private val exportingNow = exporting.let { flow ->
         MutableStateFlow(false).also { state -> scope.launch { flow.collect { state.value = it } } }
@@ -247,7 +251,7 @@ internal class SequencePreviews(
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
-                combine(frozen, exportingNow, pointed, sequenceWaitingNow) { f, e, c, sw -> listOf(f, e, c, sw) },
+                combine(frozen, exportingNow, pointed, sequenceWaitingNow, applyAgain) { f, e, c, sw, _ -> listOf(f, e, c, sw) },
             ) { (p, b, pl), (v, w, bs), (f, e, c, sw) ->
                 Inputs(p, b, pl, v, w, bs, f as Boolean, e as Boolean, sw as Boolean, c as ControlSpec?)
             }
@@ -292,7 +296,16 @@ internal class SequencePreviews(
         // A new drag over an open one: the old one ends first, so every pause has exactly one end.
         val mine = Any()
         synchronized(dragLock) { openDrag = mine; frozen.value = true }
-        return DragSession(renders, ::jobFor) { synchronized(dragLock) { if (openDrag === mine) { openDrag = null; frozen.value = false } } }
+        return DragSession(renders, ::jobFor) {
+            synchronized(dragLock) {
+                if (openDrag === mine) {
+                    openDrag = null
+                    frozen.value = false
+                    // A short drag may end before its pause was ever seen; its edits must still be handed over.
+                    applyAgain.update { it + 1 }
+                }
+            }
+        }
     }
 
     private val dragLock = Any()
@@ -425,7 +438,8 @@ internal class SequencePreviews(
             for ((id, ref) in wanted) if (id !in queues && id !in cannotOpen) open(ref)
             _failures.value = cannotOpen.mapValues { it.value.second }
         }
-        if (inputs.frozen) {
+        // The flag itself as well: the first edit of a drag can get here before the pause that was set ahead of it.
+        if (inputs.frozen || frozen.value) {
             // A drag: the active engine's queues keep their jobs and render only what already runs and the current frame;
             // nothing else changes (no keys, no other engine, no proxies) until release.
             synchronized(queues) { queues[activeId] }?.all()?.forEach { it.setHold(true) }
@@ -450,6 +464,8 @@ internal class SequencePreviews(
         val beforeFrame = inputs.viewer?.reference?.takeIf { it < 0 }?.let { -it }
         // The active engine goes first, so that its new work is known before the others are let loose.
         val ordered = synchronized(queues) { queues.toMap() }.entries.sortedBy { it.key != activeId }
+        val activeQueues = ordered.firstOrNull { it.key == activeId }?.value
+        var othersWait = false
         for ((id, q) in ordered) {
             val isActive = id == activeId
             val p = if (isActive) project else project.viewedThrough(id) ?: continue
@@ -458,11 +474,13 @@ internal class SequencePreviews(
             // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
             val isVersus = !isActive && id == inputs.viewer?.versus
             q.normal.setViewport(current, visible, soon, closely)
+            val activeBusy = !isActive && activeQueues?.isBusy() == true
+            if (activeBusy) othersWait = true
             q.normal.setReach(
                 when {
                     isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
-                    isVersus && !inputs.playing -> if (ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true) Reach.NEEDED else Reach.ALL
-                    inputs.playing || ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true -> Reach.NONE
+                    isVersus && !inputs.playing -> if (activeBusy) Reach.NEEDED else Reach.ALL
+                    inputs.playing || activeBusy -> Reach.NONE
                     else -> Reach.ALL
                 },
             )
@@ -495,9 +513,26 @@ internal class SequencePreviews(
             q.boostedBefore.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
         }
+        releaseOthersWhenIdle(activeQueues.takeIf { othersWait })
         applyLadders(inputs, activeId, current)
         _applied.value = project
         _active.value = synchronized(queues) { queues[activeId] }
+    }
+
+    /**
+     * The other engines were held back because [active] has work (null: they were not). Applies everything again once it
+     * has none. [busy] is not enough for that: it is kept by a watcher that sees only some of the states, so an engine
+     * that finishes quickly may never be seen working, and the others would wait for a change that never comes.
+     */
+    private fun releaseOthersWhenIdle(active: EngineQueues?) {
+        idleWait?.cancel()
+        idleWait = active?.let { q ->
+            scope.launch {
+                // Looks at the state as it is now first, so finishing before this starts is not missed either.
+                combine(q.all().map { it.statuses }) { q.isBusy() }.first { !it }
+                applyAgain.update { it + 1 }
+            }
+        }
     }
 
     private fun dropProgress(id: String) {
