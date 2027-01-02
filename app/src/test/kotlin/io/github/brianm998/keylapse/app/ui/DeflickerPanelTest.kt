@@ -184,6 +184,7 @@ class DeflickerPanelTest {
         val reached = CompletableDeferred<Unit>()
         private val fake = FakeEngine(root.resolve("engine"))
         val engine = object : io.github.brianm998.keylapse.engine.RawEngine by fake {
+            override val previewRevision get() = fake.previewRevision
             override suspend fun renderPreviews(jobs: List<io.github.brianm998.keylapse.engine.FrameJob>, longEdge: Int) =
                 if (jobs.none { it.index == 2 }) fake.renderPreviews(jobs, longEdge)
                 else { reached.complete(Unit); gate.await(); fake.renderPreviews(jobs, longEdge) }

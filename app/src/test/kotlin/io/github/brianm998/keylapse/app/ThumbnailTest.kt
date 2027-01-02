@@ -276,6 +276,17 @@ class ThumbnailTest {
             }
         }
         fun draw() = repeat(4) { scene.render().close() }
+        // Effects publish grid, columns and the view on the scene's own coroutines: render until the state holds (real time, bounded).
+        fun settle(until: () -> Boolean) {
+            val end = System.nanoTime() + 10_000_000_000L
+            while (true) {
+                scene.render().close()
+                if (until()) break
+                check(System.nanoTime() < end) { "state did not settle" }
+                Thread.sleep(10)
+            }
+            draw()
+        }
         fun press(key: androidx.compose.ui.input.key.Key) {
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyDown))
             scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(key, androidx.compose.ui.input.key.KeyEventType.KeyUp))
@@ -290,35 +301,36 @@ class ThumbnailTest {
         }
         try {
             app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.GRID)
-            draw()
+            settle { browser.grid == setOf(2, 5, 9, 14) && browser.columns == 2 }
             val keys = androidx.compose.ui.input.key.Key
             // Fit is on for Keyframes and off for All frames; all four keyframes are visible in two columns.
             assertTrue(browser.fit(FrameFilter.KEYFRAMES))
             assertFalse(browser.fit(FrameFilter.ALL))
             assertEquals(setOf(2, 5, 9, 14), browser.grid)
             assertEquals(2, browser.columns)
-            app.chooseFrame(2); draw()
-            press(keys.DirectionRight); assertEquals(5, app.currentFrame.value)
-            press(keys.DirectionDown); assertEquals(14, app.currentFrame.value)
-            press(keys.DirectionUp); assertEquals(5, app.currentFrame.value)
-            press(keys.MoveEnd); assertEquals(14, app.currentFrame.value)
-            press(keys.MoveHome); assertEquals(2, app.currentFrame.value)
-            click(460f, 20f); assertEquals(5, app.currentFrame.value)
+            app.chooseFrame(2); settle { app.currentFrame.value == 2 }
+            press(keys.DirectionRight); settle { app.currentFrame.value == 5 }; assertEquals(5, app.currentFrame.value)
+            press(keys.DirectionDown); settle { app.currentFrame.value == 14 }; assertEquals(14, app.currentFrame.value)
+            press(keys.DirectionUp); settle { app.currentFrame.value == 5 }; assertEquals(5, app.currentFrame.value)
+            press(keys.MoveEnd); settle { app.currentFrame.value == 14 }; assertEquals(14, app.currentFrame.value)
+            press(keys.MoveHome); settle { app.currentFrame.value == 2 }; assertEquals(2, app.currentFrame.value)
+            click(460f, 20f); settle { app.currentFrame.value == 5 }; assertEquals(5, app.currentFrame.value)
             click(440f, 20f, times = 2)
+            settle { app.viewMode.value == io.github.brianm998.keylapse.app.state.ViewMode.FRAME && browser.columns == 0 }
             assertEquals(2, app.currentFrame.value)
             assertEquals(io.github.brianm998.keylapse.app.state.ViewMode.FRAME, app.viewMode.value)
             // Without a grid on screen Up and Down do nothing, and Left and Right still move.
             assertEquals(0, browser.columns)
             for (key in listOf(keys.DirectionUp, keys.DirectionDown)) {
-                press(key); assertEquals(2, app.currentFrame.value)
+                press(key); draw(); assertEquals(2, app.currentFrame.value)
                 assertEquals(setOf(2), app.selection.value.frames)
             }
-            press(keys.DirectionRight); assertEquals(5, app.currentFrame.value)
-            app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.GRID); draw()
-            app.chooseFrame(2); draw()
+            press(keys.DirectionRight); settle { app.currentFrame.value == 5 }; assertEquals(5, app.currentFrame.value)
+            app.setViewMode(io.github.brianm998.keylapse.app.state.ViewMode.GRID); settle { browser.columns == 2 }
+            app.chooseFrame(2); settle { app.currentFrame.value == 2 }
             // Adding a keyframe updates the fitted layout.
             app.execute(EditCommand.AddKeyframe(control, 20, SettingValue.Numeric(1.0)))
-            draw()
+            settle { browser.grid == setOf(2, 5, 9, 14, 20) }
             assertEquals(setOf(2, 5, 9, 14, 20), browser.grid)
             // The slider's size takes over, and Fit turns it back on.
             browser.setFit(FrameFilter.KEYFRAMES, false)
