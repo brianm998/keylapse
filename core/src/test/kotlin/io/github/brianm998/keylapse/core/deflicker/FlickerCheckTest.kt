@@ -77,4 +77,40 @@ class FlickerCheckTest {
         val m = run { (r.nextDouble() - 0.5) * 0.8 to 0.0 }
         assertTrue(judgeFlicker(m, FlickerBaseline(0.5, 1.0)) is FlickerVerdict.Fail)
     }
+
+    private fun rows(n: Int, ev: (Int) -> Double, corner: (Int) -> Double = { 0.0 }, skip: Set<Int> = emptySet()): Map<Int, DoubleArray> =
+        (1..n).filter { it !in skip }.associateWith { measureRegions(frame(ev(it), corner(it)), w, h, null) }
+
+    @Test fun summaryAgreesWithTheValuesPutIn() {
+        // Alternating +-0.1 EV: neighbours differ by 0.2 EV; after correction only a ramp of 0.01 EV per frame is left.
+        val before = rows(20, { -1.0 + if (it % 2 == 0) 0.1 else -0.1 })
+        val after = rows(20, { -1.0 - it * 0.01 })
+        val s = summarizeFlicker(before, after, 0)
+        assertEquals(0.2, s.rmsBeforeEv!!, 0.01)
+        assertEquals(0.01, s.rmsAfterEv!!, 0.002)
+        assertTrue(s.stillJumping.isEmpty())
+        assertEquals(0, s.notChecked)
+    }
+
+    @Test fun aFrameThatStillJumpsIsListedWorstFirstAndSkippedFramesAreNotChecked() {
+        val before = rows(20, { -1.0 })
+        val after = rows(20, { -1.0 + if (it == 5) 0.3 else if (it == 12) 0.1 else 0.0 }, skip = setOf(8))
+        val s = summarizeFlicker(before, after, 1)
+        // A jump is between two frames, so the neighbours of an odd frame are listed with it.
+        assertEquals(listOf(4, 5, 6, 11, 12, 13), s.stillJumping.map { it.frame })
+        assertEquals(1, s.notChecked)
+        assertTrue(s.lines().any { "1 frame could not be checked" in it })
+        assertTrue(s.lines().any { "6 frames still jump" in it })
+        // Frame 7 has a missing neighbour at 8 and a smooth one at 6: nothing to compare with the gap.
+        assertTrue(s.stillJumping.none { it.frame == 7 || it.frame == 9 })
+    }
+
+    @Test fun flickerInOneCornerShowsInTheRegionNumbers() {
+        val before = rows(20, { -1.0 }, { if (it % 2 == 0) 0.5 else 0.0 })
+        val after = rows(20, { -1.0 })
+        val s = summarizeFlicker(before, after, 0)
+        assertEquals("cell row 1 column 1", s.worstRegionBefore!!.region)
+        assertTrue(s.worstRegionBefore!!.rmsEv > 0.2)
+        assertEquals(0.0, s.worstRegionAfter!!.rmsEv, 1e-6)
+    }
 }
