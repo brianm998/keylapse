@@ -275,7 +275,8 @@ class WhiteBalanceCheck(
         fun pointsOf(seq: CorpusSequence, sides: List<WhiteBalanceSide>): List<WhiteBalancePoint> {
             fun series(side: WhiteBalanceSide, control: ControlSpec): Map<Int, Double>? {
                 val settings = seq.engines.firstOrNull { it.engine.id == side.id } ?: return null
-                val k = settings.keyframes.byControl[control.key] ?: return null
+                // The corpus names a control by its command-line name (`temperature`, `tint`), not by the engine's own key.
+                val k = settings.keyframes.byControl[control.cliName] ?: settings.keyframes.byControl[control.key] ?: return null
                 return k.frames.mapNotNull { f -> (f.value as? SettingValue.Numeric)?.let { f.frame to it.value } }.toMap()
             }
             val all = sides.map { s -> s.id to (series(s, s.temperature) to series(s, s.tint)) }
