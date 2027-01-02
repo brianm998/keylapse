@@ -37,9 +37,9 @@ class PlaybackTest {
         .withDeflicker(DeflickerLayer(mapOf(1 to 1.0)), null)
 
     @Test
-    fun clockSkipsLateAndMissingFramesWithoutMovingSelection() = runBlocking {
+    fun clockSkipsLateAndMissingFramesWithoutMovingSelection(@TempDir dir: Path) = runBlocking {
         val app = AppState(this)
-        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.open(dir.resolve("test"), project(Path.of("src"), 10))
         app.chooseFrame(2)
         val player = Player(app, 10)
         player.play()
@@ -66,9 +66,9 @@ class PlaybackTest {
     }
 
     @Test
-    fun playWhileDetachedAdvancesAndLeavesTheMainView() = runBlocking {
+    fun playWhileDetachedAdvancesAndLeavesTheMainView(@TempDir dir: Path) = runBlocking {
         val app = AppState(this)
-        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.open(dir.resolve("test"), project(Path.of("src"), 10))
         app.setViewMode(ViewMode.COMPARE)
         app.openFrameWindow()
         app.setViewMode(ViewMode.COMPARE)
@@ -97,9 +97,9 @@ class PlaybackTest {
     }
 
     @Test
-    fun dockedPlayGoesToFrameAndLeavingFramePauses() = runBlocking {
+    fun dockedPlayGoesToFrameAndLeavingFramePauses(@TempDir dir: Path) = runBlocking {
         val app = AppState(this)
-        app.open(Path.of("test"), project(Path.of("src"), 10))
+        app.open(dir.resolve("test"), project(Path.of("src"), 10))
         app.setViewMode(ViewMode.GRID)
         Player(app, 10).play()
         assertEquals(ViewMode.FRAME, app.viewMode.value)
@@ -433,7 +433,7 @@ class PlaybackTest {
 
     /** Offscreen only; the real menu bar and window are [UNTESTED]. */
     @Test
-    fun theFrameWindowCommandFollowsTheStateAndDoesWhatTheButtonDoes() = runBlocking {
+    fun theFrameWindowCommandFollowsTheStateAndDoesWhatTheButtonDoes(@TempDir dir: Path) = runBlocking {
         val app = AppState(this)
         for (meta in listOf(true, false)) {
             val commands = shortcuts(meta, app) {}
@@ -445,7 +445,7 @@ class PlaybackTest {
             assertEquals("Open Frame in New Window", c.title())
             c.invoke()
             assertFalse(app.frameDetached.value)
-            app.open(Path.of("test"), project(Path.of("src"), 10))
+            app.open(dir.resolve("test"), project(Path.of("src"), 10))
             assertTrue(c.enabled())
             c.invoke()
             assertTrue(app.frameDetached.value)
