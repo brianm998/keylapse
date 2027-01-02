@@ -70,6 +70,14 @@ class CameraColour(matrices: List<IlluminantMatrix>) {
                 d65?.let { IlluminantMatrix(D65, Matrix3(it)) },
             ),
         )
+
+        /**
+         * A typical camera, for when the real colour data cannot be read: one D65 matrix taken from the Sony ILCE-9
+         * entry of RawTherapee's `camconst.json` (RawTherapee is GPL v3, as Keylapse is). Approximate: against the
+         * cameras' own matrices it costs a median of 0.10 stop (at most 0.16) on the ILCE-9 and 0.00 (0.08) on the
+         * ILCE-7SM2. There is deliberately no illuminant A matrix: the one known was read from Adobe's files.
+         */
+        val TYPICAL: CameraColour = of(null, listOf(0.6389, -0.1703, -0.0378, -0.4562, 1.2265, 0.2587, -0.0670, 0.1489, 0.6550))
     }
 }
 

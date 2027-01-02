@@ -520,6 +520,10 @@ A 16-bit TIFF takes `width x height x 6` bytes: about 72 MB at 12 MP. Render 25 
 ffmpeg -f concat -safe 0 -i list.txt -c copy joined.mov
 ```
 
+### Typical camera for white balance conversion
+
+When the camera's colour data cannot be read (no proxy, no ExifTool, or an unreadable DNG), the conversion uses `CameraColour.TYPICAL`: one D65 matrix from the Sony ILCE-9 entry of RawTherapee's `camconst.json` (GPL v3, as Keylapse is). `SequenceCameraColour.get()` returns the camera's own colour or `TYPICAL` and marks which, so the interface and the log can tell. It is approximate. **[TESTED]** calculated, not rendered: against each camera's own matrices it costs a median of 0.10 stop and at most 0.16 on the ILCE-9, and 0.00 and 0.08 on the ILCE-7SM2. Other brands are **[UNTESTED]**. No illuminant A matrix is included.
+
 ## Where each system is tested
 
 | System | Before a task lands | After the push to `develop` |
