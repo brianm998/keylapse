@@ -72,7 +72,8 @@ class SwitchEngineDialogTest {
         val plural = switchEngineExplanation(pending(12))
         val singular = switchEngineExplanation(pending(1))
         for (text in listOf(plural, singular)) {
-            assertTrue("look different in another engine" in text, text)
+            assertTrue("temperature and tint converted to look similar" in text, text)
+            assertTrue("starting point" in text, text)
             assertTrue("go through the keyframes again and adjust them" in text, text)
         }
         assertTrue("on the same frames" in plural, plural)

@@ -8,6 +8,7 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 ### Changed
 
+- Re-create converts temperature and tint between Adobe and RawTherapee so the new engine's keyframes look similar to the old engine's, instead of copying the temperature and resetting tint. The result is a starting point and should still be reviewed. Engines that already have keyframes are not changed. Previews of 16 keyframes on two Sony cameras, Adobe to RawTherapee: median colour distance 2.5 (was 13.6) **[TESTED]**; Photoshop and Lightroom finals and other camera brands **[UNTESTED]**.
 - Accepting Suggest Keyframes (Add to them or Replace them) stops playback and shows the keypoint view, Grid with the Keyframes filter on. Skip and a refused suggestion change nothing. **[DESIGN]**; real-screen use **[UNTESTED]**.
 
 ### Fixed
