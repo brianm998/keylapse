@@ -13,11 +13,8 @@ import io.github.brianm998.keylapse.engine.FrameResult
 import io.github.brianm998.keylapse.engine.OpenResult
 import io.github.brianm998.keylapse.engine.PhotoFormat
 import io.github.brianm998.keylapse.engine.RawEngine
-<<<<<<< HEAD
 import io.github.brianm998.keylapse.engine.WhiteBalanceScale
-=======
 import io.github.brianm998.keylapse.engine.adobe.lightroom.LightroomFinals
->>>>>>> origin/develop
 import io.github.brianm998.keylapse.engine.forVersion
 import io.github.brianm998.keylapse.platform.Platform
 import io.github.brianm998.keylapse.platform.SourceFolderGuard
