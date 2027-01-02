@@ -110,7 +110,7 @@ internal fun FrameView(viewer: Viewer, detached: Boolean = false) {
     val controller = viewer.app.deflicker
     val controls by controller.controls.collectAsState()
     Column {
-        Preview(viewer.shown(current), viewer.zoom, Modifier.weight(1f).fillMaxWidth(),
+        Preview(viewer.shown(current, viewer.deflickerOff), viewer.zoom, Modifier.weight(1f).fillMaxWidth(),
             windowButton = { if (detached) viewer.app.closeFrameWindow() else viewer.app.openFrameWindow() }.let { click ->
                 { WindowButton(detached, click) }
             },

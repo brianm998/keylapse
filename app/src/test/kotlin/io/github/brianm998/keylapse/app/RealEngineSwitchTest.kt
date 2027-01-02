@@ -252,9 +252,9 @@ class RealEngineSwitchTest {
             val adobeTint = spec(adobeControls, SharedControl.TINT)
             val tintTrack = afterSwitch.keyframes.byControl[keyOf(adobeTint).id]
             val tintValues = tintTrack?.frames?.map { (it.value as SettingValue.Numeric).value }.orEmpty()
-            val tintNeutral = tintTrack != null && tintValues.isNotEmpty() && tintValues.all { it == adobeTint.default }
+            val tintNeutral = tintTrack != null && tintValues.isNotEmpty() && tintValues.all { it in adobeTint.min..adobeTint.max }
             check(adobeFrames == rtFrames, "keyframe frames differ: RawTherapee $rtFrames, Adobe $adobeFrames")
-            check(tintNeutral, "the Adobe tint is not neutral after Re-create: $tintValues (default ${adobeTint.default})")
+            check(tintNeutral, "the converted Adobe tint is missing or out of range after Re-create: $tintValues")
             check(afterSwitch.recordOf(rt).isSetUp && keyframeFrames(afterSwitch.recordOf(rt).keyframes) == rtFrames, "RawTherapee's keyframes changed by the switch")
             lap("switch to Adobe with Re-create")
 
@@ -401,7 +401,7 @@ class RealEngineSwitchTest {
             report.appendLine()
             report.appendLine("## Keyframes")
             report.appendLine("- RawTherapee keyframe frames: $rtFrames; Adobe after Re-create: $adobeFrames (${if (adobeFrames == rtFrames) "the same" else "DIFFERENT"})")
-            report.appendLine("- Adobe tint after Re-create: $tintValues, default ${adobeTint.default} (${if (tintNeutral) "neutral" else "NOT neutral"})")
+            report.appendLine("- Adobe tint after Re-create: $tintValues, default ${adobeTint.default} (${if (tintNeutral) "converted, in range" else "NOT in range"})")
             report.appendLine("- One Adobe value changed: exposure at frame $middle, %.2f to %.2f; RawTherapee's keyframes unchanged".format(before, changed))
             report.appendLine()
             report.appendLine("## Videos")

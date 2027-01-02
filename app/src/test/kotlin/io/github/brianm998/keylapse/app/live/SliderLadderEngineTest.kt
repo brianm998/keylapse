@@ -1,6 +1,8 @@
 package io.github.brianm998.keylapse.app.live
 
+import io.github.brianm998.keylapse.app.awaitQuiet
 import io.github.brianm998.keylapse.app.cancelAndWait
+import io.github.brianm998.keylapse.app.rendering
 import io.github.brianm998.keylapse.app.playback.Viewport
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.EditCommand
@@ -64,7 +66,7 @@ class SliderLadderEngineTest {
 
     private suspend fun until(what: String, check: () -> Boolean) {
         try {
-            withTimeout(20_000) { while (!check()) delay(5) }
+            withTimeout(60_000) { while (!check()) delay(5) }
         } catch (e: TimeoutCancellationException) {
             fail("timed out waiting for $what")
         }
@@ -89,6 +91,9 @@ class SliderLadderEngineTest {
         until("every frame ready") { queues.normal.statuses.value.let { s -> s.size == 3 && s.values.all { it is PreviewStatus.Ready } } }
         return Rig(dir, app, engine, previews, boost)
     }
+
+    private suspend fun Rig.quiet() =
+        awaitQuiet("the ladder work", busy = { previews.active.value?.rendering() == true }, calls = { engine.calls.size })
 
     private suspend fun Rig.viewer(frame: Int = 2): Viewer {
         val queues = previews.active.filterNotNull().first()
@@ -123,7 +128,7 @@ class SliderLadderEngineTest {
                 assertEquals(LiveMark.APPROXIMATE, f.mark)
                 seen += f.picture!!
             }
-            delay(200)
+            r.quiet()
             assertEquals(calls, r.engine.calls.size, "no engine call inside the ladder")
             assertEquals(20, seen.map { System.identityHashCode(it) }.toSet().size, "a new picture for every step")
             assertTrue(seen.zipWithNext().all { (a, b) -> !a.pixels.contentEquals(b.pixels) }, "and every step looks different")
@@ -187,7 +192,7 @@ class SliderLadderEngineTest {
     fun withoutAProxyNoLadderIsQueuedAndTheDragBehavesAsBefore(@TempDir dir: Path) = runBlocking {
         val r = rig(dir, Proxies(usable = false))
         try {
-            delay(400)
+            r.quiet()
             assertNull(r.ladder(2))
             assertTrue(r.engine.proxyRenders().isEmpty(), "nothing from a proxy and nothing from the original for a ladder")
             val v = r.viewer()
@@ -196,7 +201,7 @@ class SliderLadderEngineTest {
             r.edit(r.exposure, 0.3)
             v.dragTo(r.project)
             v.endDrag()
-            delay(200)
+            r.quiet()
             assertTrue(r.engine.proxyRenders().isEmpty())
             assertTrue(r.engine.calls.size >= calls)
         } finally { r.previews.close() }

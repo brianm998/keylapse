@@ -12,9 +12,11 @@ internal class PreviewJobs(private val project: Project, controls: List<ControlS
     private val ranges = specs.mapValues { (_, c) -> c.min..c.max }
     private val base = SettingsLayers(project.base)
     private val edits = SettingsLayers(project.base, project.keyframes, deflicker = project.deflicker)
+    private val uncorrected = SettingsLayers(project.base, project.keyframes, deflicker = DeflickerLayer())
 
-    fun job(frame: Int, before: Boolean = false): FrameJob {
-        val values = resolveFrame(if (before) base else edits, frame, keys, ranges).values
+    /** [before]: the base layer alone. [deflicker] false: base and keyframes with an empty deflicker layer; every other setting is the same. */
+    fun job(frame: Int, before: Boolean = false, deflicker: Boolean = true): FrameJob {
+        val values = resolveFrame(if (before) base else if (deflicker) edits else uncorrected, frame, keys, ranges).values
         val source = Path.of(project.sourceFolder).resolve(project.frames[frame - 1].name)
         return FrameJob(source, frame, values.mapKeys { specs.getValue(it.key).key })
     }
@@ -34,6 +36,17 @@ internal fun engineLabel(id: String): String = when (EngineKind.parse(id)) {
 
 /** Pictures of different engines share one image ring, in slots this far apart. */
 private const val ENGINE_SLOT = 4_000_000
+
+/**
+ * Pictures made without the deflicker correction sit in the image ring beside the corrected ones, in slots this far
+ * away. Below the boost distance (a million) and above any frame number.
+ */
+private const val PLAIN_SLOT = 500_000
+
+internal fun plainSlot(slot: Int) = if (slot > 0) slot + PLAIN_SLOT else slot - PLAIN_SLOT
+
+/** The label on a picture shown without the deflicker correction. */
+internal const val WITHOUT_DEFLICKER_LABEL = "Without deflicker"
 
 /** The ring slot of [slot] (frame or boosted slot) for the engine with ring index [index]; index 0 leaves it unchanged. */
 internal fun engineSlot(index: Int, slot: Int) = slot + index * ENGINE_SLOT

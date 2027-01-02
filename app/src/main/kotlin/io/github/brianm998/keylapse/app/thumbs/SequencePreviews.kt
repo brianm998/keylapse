@@ -71,8 +71,10 @@ internal data class EngineProgress(val ready: Int, val waiting: Int, val failed:
 
 /**
  * The queues of one engine at one locked version: [normal] holds the whole sequence; [boosted] shares its cache and
- * renders only what Boost shows; [before] and [boostedBefore] hold the single "Before" frame of compare mode.
- * Edits replace jobs in these same queues.
+ * renders only what Boost shows; [before] and [boostedBefore] hold the single "Before" frame of compare mode;
+ * [uncorrected] shares the cache and holds the whole sequence without the deflicker correction, but only while the
+ * Deflicker switch is off (then it takes [normal]'s place for what is shown, and [normal] stops). Edits replace jobs in
+ * these same queues.
  */
 internal class EngineQueues(
     val ref: EngineRef,
@@ -80,6 +82,7 @@ internal class EngineQueues(
     val before: PreviewQueue,
     val boosted: PreviewQueue,
     val boostedBefore: PreviewQueue,
+    val uncorrected: PreviewQueue,
     val controls: List<ControlSpec>,
     val boostValues: Map<String, SettingValue>?,
     val approximation: ApproximatePreview?,
@@ -94,6 +97,27 @@ internal class EngineQueues(
 ) {
     internal var appliedRecord: EngineRecord? = null
 
+    /** The record [uncorrected]'s jobs were made from; null while it has none. */
+    internal var appliedPlain: EngineRecord? = null
+
+    /** True while [uncorrected] takes [normal]'s place (the Deflicker switch is off for this, the active, engine). */
+    internal val plain = MutableStateFlow(false)
+
+    /** The statuses of the pictures without the deflicker correction; empty while the switch is on. */
+    val uncorrectedStatuses: Flow<Map<Int, PreviewStatus>> get() = uncorrected.statuses
+
+    /** The queue whose pictures are the ones shown and waited for now. */
+    fun shownNormal() = if (plain.value) uncorrected else normal
+
+    /** Whether [queue]'s work counts as this engine's: [normal] does not while [uncorrected] takes its place. */
+    internal fun counted(queue: PreviewQueue) = queue !== normal || !plain.value
+
+    /** Emits whenever a queue or the [plain] setting changes; collect it to watch [isBusy]. */
+    internal fun busyChanges(): Flow<Unit> {
+        val flows: List<Flow<Any?>> = all().map { it.statuses } + plain
+        return combine(flows) { }
+    }
+
     /** The statuses of the normal pictures; negative slots are the "Before" versions. */
     val statuses: Flow<Map<Int, PreviewStatus>> = combine(normal.statuses, before.statuses) { a, b ->
         if (b.isEmpty()) a else a + b.mapKeys { -it.key }
@@ -105,9 +129,9 @@ internal class EngineQueues(
     }
 
     /** Something of this engine is waiting or rendering now (read from the queues, not from a copy that may lag). */
-    fun isBusy() = all().any { q -> q.statuses.value.values.any { it.pending() } }
+    fun isBusy() = all().any { q -> counted(q) && q.statuses.value.values.any { it.pending() } }
 
-    internal fun all() = listOf(normal, before, boosted, boostedBefore)
+    internal fun all() = listOf(normal, before, boosted, boostedBefore, uncorrected)
 
     /** Stops every render of this engine and lets go of its files. */
     fun close() {
@@ -156,6 +180,8 @@ internal class SequencePreviews(
     private val ladderRestMs: Long = LADDER_REST_MS,
     /** True while Preview Sequence waits for every picture: the normal queue then works even with Boost on, since playback shows its pictures. */
     sequenceWaiting: Flow<Boolean> = flowOf(false),
+    /** True while the Deflicker switch is on. While it is off, the active engine's pictures are made without the offsets. */
+    deflickerShown: Flow<Boolean> = flowOf(true),
 ) {
     private class View(val current: Int?, val visible: Set<Int>)
 
@@ -166,6 +192,8 @@ internal class SequencePreviews(
         val frozen: Boolean,
         val exporting: Boolean,
         val sequenceWaiting: Boolean,
+        /** The Deflicker switch is off and the active engine has offsets. */
+        val plain: Boolean,
         /** The control the pointer is over: its ladder is prepared too. */
         val pointed: ControlSpec?,
     )
@@ -181,6 +209,7 @@ internal class SequencePreviews(
     }
     private val playingNow = MutableStateFlow(false).also { state -> scope.launch { playing.collect { state.value = it } } }
     private val sequenceWaitingNow = MutableStateFlow(false).also { state -> scope.launch { sequenceWaiting.collect { state.value = it } } }
+    private val shownNow = MutableStateFlow(true).also { state -> scope.launch { deflickerShown.collect { state.value = it } } }
     private val pointed = MutableStateFlow<ControlSpec?>(null)
     /**
      * Bumped when the active engine has nothing left, after [apply] held another engine back for it. [busy] alone can
@@ -200,7 +229,13 @@ internal class SequencePreviews(
     private val _progress = MutableStateFlow<Map<String, EngineProgress>>(emptyMap())
     private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
     /** The project the queues were last given; what [readiness] reports is valid for it. */
-    private val _applied = MutableStateFlow<Project?>(null)
+    private val _applied = MutableStateFlow<Applied?>(null)
+
+    /** What the queues were last given: the project and whether the pictures are the uncorrected ones. */
+    private data class Applied(val project: Project, val plain: Boolean)
+
+    /** Whether the switch is off and [project]'s active engine has offsets to leave out. */
+    private fun plainFor(project: Project) = !shownNow.value && project.deflicker.offsets.isNotEmpty()
 
     /** The queues of the active engine; null until they exist, or when that engine cannot be opened (see [failures]). */
     val active: StateFlow<EngineQueues?> get() = _active
@@ -216,19 +251,21 @@ internal class SequencePreviews(
      * from the queue, so that nothing older than the last edit is reported for the new project.
      */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val readiness: Flow<PreviewReadiness> = _applied.filterNotNull().flatMapLatest { p ->
+    val readiness: Flow<PreviewReadiness> = _applied.filterNotNull().flatMapLatest { applied ->
+        val p = applied.project
         val id = p.engine.id
         val q = queuesOf(id)
         if (q == null) {
-            combine(_failures, _progress) { f, pr -> PreviewReadiness(p, 0, 1, emptyList(), f[id] ?: pr[id]?.unavailable) }
+            combine(_failures, _progress) { f, pr -> PreviewReadiness(p, 0, 1, emptyList(), f[id] ?: pr[id]?.unavailable, applied.plain) }
         } else {
-            combine(q.normal.statuses, q.unavailable) { s, why ->
+            combine((if (applied.plain) q.uncorrected else q.normal).statuses, q.unavailable) { s, why ->
                 PreviewReadiness(
                     p,
                     s.values.count { it is PreviewStatus.Ready },
                     s.values.count { it == PreviewStatus.Waiting || it == PreviewStatus.Rendering },
                     s.filterValues { it is PreviewStatus.Failed }.keys.sorted(),
                     why,
+                    applied.plain,
                 )
             }
         }
@@ -261,10 +298,10 @@ internal class SequencePreviews(
             val inputs = combine(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
-                combine(frozen, exportingNow, pointed, sequenceWaitingNow) { f, e, c, sw -> listOf(f, e, c, sw) },
+                combine(frozen, exportingNow, pointed, sequenceWaitingNow, shownNow) { f, e, c, sw, sh -> listOf(f, e, c, sw, sh) },
                 released,
-            ) { (p, b, pl), (v, w, bs), (f, e, c, sw), _ ->
-                Inputs(p, b, pl, v, w, bs, f as Boolean, e as Boolean, sw as Boolean, c as ControlSpec?)
+            ) { (p, b, pl), (v, w, bs), (f, e, c, sw, sh), _ ->
+                Inputs(p, b, pl, v, w, bs, f as Boolean, e as Boolean, sw as Boolean, !(sh as Boolean) && p.deflicker.offsets.isNotEmpty(), c as ControlSpec?)
             }
             inputs.conflate().collect { apply(it) }
         }
@@ -296,7 +333,7 @@ internal class SequencePreviews(
         val provider = q.dragInputs
         val boostValues = if (boost) q.boostValues else null
         fun jobFor(p: Project): FrameJob {
-            val job = PreviewJobs(p, q.controls).job(frame)
+            val job = PreviewJobs(p, q.controls).job(frame, deflicker = !plainFor(p))
             return if (boostValues != null) job.boosted(boostValues) else job
         }
         var renders: DragRenders? = null
@@ -336,7 +373,7 @@ internal class SequencePreviews(
     /** The ladders that [project] wants on [frame] for the controls [wanted]; sets whose pictures cannot all come from a proxy are left out. */
     private fun planLadders(q: EngineQueues, project: Project, frame: Int, boost: Boolean, wanted: List<ControlSpec>): LadderPlan {
         val provider = q.dragInputs
-        val base = PreviewJobs(project, q.controls).job(frame)
+        val base = PreviewJobs(project, q.controls).job(frame, deflicker = !plainFor(project))
         val boostValues = if (boost) q.boostValues else null
         val jobs = ArrayList<FrameJob>()
         val slots = HashMap<Map<String, SettingValue>, Int>()
@@ -454,7 +491,7 @@ internal class SequencePreviews(
             return
         }
         // The pause of a drag ends for every engine (the active one may have changed during it).
-        synchronized(queues) { queues.values.toList() }.forEach { it.before.setHold(false); it.boosted.setHold(false); it.boostedBefore.setHold(false) }
+        synchronized(queues) { queues.values.toList() }.forEach { it.before.setHold(false); it.boosted.setHold(false); it.boostedBefore.setHold(false); it.uncorrected.setHold(false) }
         val current = inputs.viewer?.current ?: inputs.view.current
         val soon = inputs.viewer?.let { it.ahead.toSet() + listOfNotNull(it.reference?.takeIf { r -> r > 0 }) }.orEmpty()
         val visible = inputs.view.visible
@@ -483,15 +520,20 @@ internal class SequencePreviews(
             // What may start is said before the frames are given: the queue starts rendering as soon as it has any.
             // The engine beside the active one in Compare shows the current frame: it works on what is needed, first.
             val isVersus = !isActive && id == inputs.viewer?.versus
-            q.normal.setViewport(current, visible, soon, closely)
-            q.normal.setReach(
-                when {
-                    isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
-                    isVersus && !inputs.playing -> if (activeBusy()) Reach.NEEDED else Reach.ALL
-                    inputs.playing || activeBusy() -> Reach.NONE
-                    else -> Reach.ALL
-                },
-            )
+            // With the Deflicker switch off, the active engine's uncorrected queue takes the normal queue's place here.
+            val plain = isActive && inputs.plain
+            val shownQueue = if (plain) q.uncorrected else q.normal
+            q.plain.value = plain
+            shownQueue.setViewport(current, visible, soon, closely)
+            val reach = when {
+                isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
+                isVersus && !inputs.playing -> if (activeBusy()) Reach.NEEDED else Reach.ALL
+                inputs.playing || activeBusy() -> Reach.NONE
+                else -> Reach.ALL
+            }
+            shownQueue.setReach(reach)
+            // The queue that is not shown does not compete: it keeps its jobs (and so its progress) and starts nothing.
+            if (plain) q.normal.setReach(Reach.NONE) else q.uncorrected.setReach(Reach.NONE)
             // Boosted visible frames must not wait behind the normal queue's other work.
             // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
             val values = q.boostValues
@@ -499,17 +541,29 @@ internal class SequencePreviews(
             val hold = on && !(isActive && inputs.sequenceWaiting)
             // A hold starts before the frames are given and ends after, so that neither a frame Boost holds back nor
             // one with the settings from before a drag can start in between.
-            if (hold) q.normal.setHold(true)
+            if (hold) shownQueue.setHold(true)
             if (q.appliedRecord != record) {
                 val jobs = PreviewJobs(p, q.controls)
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
                 q.appliedRecord = record
             }
+            if (plain) {
+                // Recomputed when the keyframes, base values or frames change, not on every viewport change.
+                if (q.appliedPlain != record) {
+                    val jobs = PreviewJobs(p, q.controls)
+                    q.uncorrected.setFrames((1..p.frames.size).map { jobs.job(it, deflicker = false) })
+                    q.appliedPlain = record
+                }
+            } else if (q.appliedPlain != null) {
+                q.uncorrected.setFrames(emptyList())
+                q.appliedPlain = null
+            }
             val jobs = PreviewJobs(p, q.controls)
             val base = beforeFrame.takeIf { isActive }
             q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
-            if (!hold) q.normal.setHold(false)
+            if (!hold) shownQueue.setHold(false)
+            if (plain) q.normal.setHold(false)
             if (!on || values == null) {
                 q.boosted.setFrames(emptyList())
                 q.boostedBefore.setFrames(emptyList())
@@ -525,12 +579,12 @@ internal class SequencePreviews(
         releaseWatch = heldBackFor?.let { active ->
             // Reads the queues as they are when it starts, so an end that has already happened is seen too.
             scope.launch {
-                combine(active.all().map { it.statuses }) { active.isBusy() }.first { !it }
+                active.busyChanges().map { active.isBusy() }.first { !it }
                 released.update { it + 1 }
             }
         }
         applyLadders(inputs, activeId, current)
-        _applied.value = project
+        _applied.value = Applied(project, inputs.plain)
         _active.value = synchronized(queues) { queues[activeId] }
     }
 
@@ -587,6 +641,7 @@ internal class SequencePreviews(
         val before = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
         val boosted = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
         val boostedBefore = PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = gate?.provider)
+        val uncorrected = PreviewQueue(cs, locked, ref.version, cache, edge, inputs = gate?.provider)
         // Renders of the dragged frame: always the 4x proxy, never the original, one at a time; no accuracy gate (decision 4607).
         val dragProvider = dragProxies?.invoke(ref)
         val drag = dragProvider?.let { PreviewQueue(cs, locked, ref.version, cache, edge, maxParallel = 1, inputs = it, detail = PreviewDetail.QUARTER, fallbackToOriginal = false) }
@@ -598,7 +653,7 @@ internal class SequencePreviews(
             )
         }
         val q = EngineQueues(
-            ref, normal, before, boosted, boostedBefore, controls, engine.boostValues(ref.version),
+            ref, normal, before, boosted, boostedBefore, uncorrected, controls, engine.boostValues(ref.version),
             engine.approximatePreview(), drag, dragProvider, ladder, unavailable, child,
         )
         queues[ref.id] = q
@@ -615,16 +670,20 @@ internal class SequencePreviews(
         }
         cs.launch {
             // What the user needs: the current frame, the visible ones and the read-ahead; the rest of the sequence may wait.
-            combine(combine(q.all().map { it.statuses }) { it.toList() }, viewer, view) { all, v, w ->
+            combine(combine((q.all().map { it.statuses } + q.plain).map { it as Flow<Any?> }) { it.toList() }, viewer, view) { all, v, w ->
                 val needed = HashSet<Int>()
                 (v?.current ?: w.current)?.let { needed += it }
                 needed += w.visible
                 if (v != null) { needed += v.ahead; v.reference?.let { r -> needed += kotlin.math.abs(r) } }
-                all.any { m -> m.any { (k, st) -> kotlin.math.abs(k) in needed && st.pending() } }
+                val queues = q.all()
+                queues.indices.any { i ->
+                    @Suppress("UNCHECKED_CAST")
+                    q.counted(queues[i]) && (all[i] as Map<Int, PreviewStatus>).any { (k, st) -> kotlin.math.abs(k) in needed && st.pending() }
+                }
             }.distinctUntilChanged().collect { on -> whileCurrent(q) { userBusy.update { if (on) it + ref.id else it - ref.id } } }
         }
         cs.launch {
-            combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> whileCurrent(q) { busy.update { if (on) it + ref.id else it - ref.id } } }
+            q.busyChanges().map { q.isBusy() }.distinctUntilChanged().collect { on -> whileCurrent(q) { busy.update { if (on) it + ref.id else it - ref.id } } }
         }
     }
 }
@@ -706,6 +765,7 @@ internal suspend fun Session.runPreviews(sequence: OpenSequence, publish: (Seque
             proxies = proxies,
             exporting = app.exporting,
             sequenceWaiting = app.sequencePreview.waiting,
+            deflickerShown = app.deflickerShown,
             dragProxies = if (proxyStore == null || wiring.proxyConverter == null) null else { _ -> ProxyInputProvider(proxyStore, wiring.proxyConverter.version) { _, _ -> true } },
             accuracyFor = if (proxies == null || proxyStore == null || wiring.proxyConverter == null) null else fun(idle: Flow<Boolean>): ProxyAccuracy? {
                 val machine = try {

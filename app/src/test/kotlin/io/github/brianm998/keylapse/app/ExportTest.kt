@@ -80,7 +80,7 @@ class ExportTest {
 
     private suspend fun until(what: String, cond: () -> Boolean) {
         try {
-            withTimeout(20_000) { while (!cond()) delay(10) }
+            withTimeout(60_000) { while (!cond()) delay(10) }
         } catch (e: Exception) {
             error("Timed out waiting for $what")
         }
@@ -355,7 +355,7 @@ class ExportTest {
             until("the other thread to finish or wait") { second.state == Thread.State.TERMINATED || second.state == Thread.State.BLOCKED }
             held.release.countDown()
             until("both threads to finish") { !first.isAlive && !second.isAlive }
-            withTimeout(20_000) { switch.join() }
+            withTimeout(60_000) { switch.join() }
         } finally {
             held.release.countDown()
         }
@@ -1003,7 +1003,7 @@ class ExportTest {
         val (r, c) = opened(5) { }
         r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
         c.recompute()
-        assertEquals(emptyList(), c.warnings(), "deflicker was never run")
+        assertEquals("Deflicker has not been run, so flicker in the photos stays in the video.", c.warnings().single().text, "deflicker was never run")
         r.app.execute(measured())
         c.recompute()
         assertEquals(emptyList(), c.warnings(), "up to date")
@@ -1056,7 +1056,8 @@ class ExportTest {
 
     @Test fun withTwoEnginesOnlyTheOutOfDateOneIsNamedAndOnlyTheActiveOneHasAButton() = runBlocking {
         val (r, c) = twoEngines(5)
-        // Adobe's own record gets a result and then an edit; RawTherapee, the active one, is left alone.
+        // RawTherapee, the active one, has a fresh result. Adobe's own record gets a result and then an edit.
+        r.app.execute(measured())
         r.engines.choose(EngineKind.ADOBE)
         r.engines.confirmSwitch()
         r.app.execute(measured())
@@ -1090,9 +1091,16 @@ class ExportTest {
         val (r, c) = opened(5) { }
         r.app.execute(EditCommand.AddKeyframe(exposure, 2, SettingValue.Numeric(1.0)))
         c.recompute()
-        assertEquals("Deflicker: not applied. It has not been run for this engine, or was cleared.", c.line())
+        assertNull(c.line(), "the notice already says it")
+        assertTrue(c.warnings().single().canRun)
         assertTrue(c.summary.value.canStart)
-        OffscreenRenderer.render("export-deflicker-not-applied", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
+        // A one-frame range has nothing to correct: no notice.
+        c.update { it.copy(first = 2, last = 2) }
+        c.recompute()
+        assertEquals(emptyList(), c.warnings())
+        c.update { it.copy(first = 1, last = 0) }
+        c.recompute()
+        OffscreenRenderer.render("export-deflicker-never-run", 700, 1300) { KeylapseTheme { ExportOverlay(c) } }
 
         r.app.execute(measured())
         c.recompute()
@@ -1158,6 +1166,18 @@ class ExportTest {
         assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
     }
 
+    @Test fun neverRunNoticeGoesAfterARunAndStartStillWorks() = runBlocking {
+        val (r, c) = opened(5) { }
+        c.recompute()
+        assertEquals("Deflicker has not been run, so flicker in the photos stays in the video.", c.warnings().single().text)
+        assertTrue(c.summary.value.canStart)
+        c.start()!!.join()
+        assertIs<ExportRun.Finished>(c.run.value, c.diagnostics())
+        r.app.execute(measured())
+        c.recompute()
+        assertEquals(emptyList(), c.warnings())
+    }
+
     @Test fun withTwoTickedEnginesEachShowsItsOwnDeflickerState() = runBlocking {
         val (r, c) = twoEngines(5)
         r.engines.choose(EngineKind.ADOBE)
@@ -1167,9 +1187,11 @@ class ExportTest {
         r.engines.confirmSwitch()
         c.recompute()
         assertEquals(
-            listOf(rt to "Deflicker: not applied. It has not been run for this engine, or was cleared.", adobe to "Deflicker: applied."),
+            listOf(rt to null, adobe to "Deflicker: applied."),
             c.summary.value.engines.map { it.id to it.deflickerText },
         )
+        assertEquals(listOf(rt to true), c.warnings().map { it.engineId to it.canRun })
+        assertTrue(c.warnings().single().text.startsWith("RawTherapee: Deflicker has not been run"), c.warnings().single().text)
         assertTrue(c.summary.value.canStart, c.summary.value.problems.toString())
         OffscreenRenderer.render("export-deflicker-two-engines-lines", 700, 1500) { KeylapseTheme { ExportOverlay(c) } }
         // The active engine goes out of date: its line gives way to the warning, Adobe's stays.

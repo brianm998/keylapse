@@ -52,6 +52,7 @@ import io.github.brianm998.keylapse.app.theme.KeylapseColors
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.FrameView
 import io.github.brianm998.keylapse.app.ui.frame.Viewer
+import io.github.brianm998.keylapse.app.state.deflickerEngine
 import io.github.brianm998.keylapse.app.ui.frame.rememberViewer
 import io.github.brianm998.keylapse.verify.EngineKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,7 +194,7 @@ fun Workspace(
                         EngineKind.parse(id)?.let(shell.session.engines::chooseInBackground)
                     }
                 }
-                Playback(viewer, browser, engineSwitch)
+                Playback(viewer, browser, engineSwitch, updateAndPreview = shell?.let { sh -> { sh.session.app.sequencePreview.updateAndPreview(sh.session::deflickerEngine) } } ?: {})
                 if (curves > 0) {
                     Handle(Area.CURVES, curves, vertical - strip, layout, update)
                     if (browser != null && app != null) {
