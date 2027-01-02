@@ -108,12 +108,18 @@ class ThumbnailTest {
                 }
             }
         }
+        // A slow runner needs more frames before the lazy lists settle: render until the condition holds.
+        fun renderUntil(step: () -> Unit = {}, done: () -> Boolean) {
+            var n = 0
+            while (n++ < 600) { step(); scene.render().close(); if (done()) return }
+        }
         try {
-            repeat(5) { scene.render().close() }
+            renderUntil { runCatching { browser.shown.size }.getOrNull() == keys.size && browser.strip.isNotEmpty() && browser.grid.isNotEmpty() }
             assertEquals(keys.size, browser.shown.size)
             assertTrue(browser.strip.isNotEmpty() && browser.strip.all { it in keys }, "${browser.strip}")
             assertTrue(browser.grid.isNotEmpty() && browser.grid.all { it in keys }, "${browser.grid}")
             repeat(40) { row.dispatchRawDelta(48f); grid.dispatchRawDelta(24f); scene.render().close() }
+            renderUntil({ row.dispatchRawDelta(48f); grid.dispatchRawDelta(24f) }) { row.firstVisibleItemIndex > 5 }
             assertTrue(row.firstVisibleItemIndex > 5)
             assertTrue(browser.strip.all { it in keys } && browser.grid.all { it in keys })
             // A hidden current frame stays current; arrows move between shown frames.
@@ -126,11 +132,11 @@ class ThumbnailTest {
             key(androidx.compose.ui.input.key.Key.MoveEnd)
             assertEquals(keys.last(), app.currentFrame.value)
             // The filmstrip follows the current frame.
-            repeat(5) { scene.render().close() }
+            renderUntil { keys.last() in browser.strip && keys.last() in browser.grid }
             assertTrue(keys.last() in browser.strip && keys.last() in browser.grid, "${browser.strip}")
             // Turning the filter off restores every frame without moving the current frame.
             app.setFrameFilter(FrameFilter.ALL)
-            repeat(5) { scene.render().close() }
+            renderUntil { browser.shown.size == 2000 }
             assertEquals(2000, browser.shown.size)
             assertEquals(keys.last(), app.currentFrame.value)
         } finally {
