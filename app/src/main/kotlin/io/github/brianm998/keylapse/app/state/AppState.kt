@@ -111,7 +111,13 @@ class AppState(
     val saveStatus: StateFlow<SaveStatus> get() = saver.status
 
     /** Opens [project], saved at [file]. Anything unsaved in the previous sequence is saved first. */
-    fun open(file: Path, project: Project) = lock.locked {
+    fun open(file: Path, project: Project) {
+        lock.locked { openLocked(file, project) }
+        // After the release, so the filter and the view are never seen apart. Nothing else reads them in between.
+        if (shownKeyframes().isNotEmpty()) _viewMode.value = ViewMode.GRID
+    }
+
+    private fun openLocked(file: Path, project: Project) {
         saver.flush()
         saver.reset()
         deflicker.reset(project.analysis)
@@ -125,6 +131,28 @@ class AppState(
         _playback.value = PlaybackState.STOPPED
         sequencePreview.reset()
         restartDwell()
+        val keyed = shownKeyframes()
+        if (keyed.isNotEmpty()) {
+            // The keypoint view: the Keyframes filter, with a current frame the filter shows.
+            _frameFilter.value = FrameFilter.KEYFRAMES
+            if (1 !in keyed) {
+                anchor = keyed.first()
+                _currentFrame.value = keyed.first()
+            }
+            pruneSelection()
+        }
+    }
+
+    /** The keypoint view: Grid with the Keyframes filter. The selection keeps only the frames it shows. */
+    fun showKeyframes() {
+        setFrameFilter(FrameFilter.KEYFRAMES)
+        _viewMode.value = ViewMode.GRID
+    }
+
+    /** The keyframe frames of the active engine that lie within the open sequence. */
+    private fun shownKeyframes(): List<Int> {
+        val seq = _sequence.value ?: return emptyList()
+        return keyframeFrames(seq.project.keyframes).filter { it in 1..seq.frameCount }
     }
 
     /** Saves unsaved edits and leaves no sequence open. */
