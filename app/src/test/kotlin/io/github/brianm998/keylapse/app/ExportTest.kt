@@ -1191,4 +1191,74 @@ class ExportTest {
         c.cancel()
         job.join()
     }
+
+    // ---- opening the finished files ----
+
+    @Test fun theEndViewOpensExactlyTheClickedPathsAndRevealsTheVideo() = runBlocking {
+        val (r, c) = opened(10)
+        c.saving(r, SaveMode.BOTH, "shots")
+        c.start()!!.join()
+        val done = assertIs<ExportRun.Finished>(c.run.value)
+        assertNotNull(done.file)
+        assertNotNull(done.photos)
+        assertEquals("Show in Finder", c.revealLabel)
+        c.openFile(done.file!!).join()
+        c.openFile(done.photos!!).join()
+        c.revealFile(done.file!!).join()
+        assertEquals(listOf(done.file, done.photos), r.opener.opened.toList())
+        assertEquals(listOf(done.file), r.opener.revealed.toList())
+        assertTrue(c.openNotes.value.isEmpty())
+        OffscreenRenderer.render("export-done-links", 700, 500) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun videoOnlyAndPhotosOnlyShowOnlyWhatWasMade() = runBlocking {
+        val (r, c) = opened(5)
+        c.start()!!.join()
+        val video = assertIs<ExportRun.Finished>(c.run.value)
+        assertNotNull(video.file)
+        assertNull(video.photos)
+        OffscreenRenderer.render("export-done-links-video", 700, 400) { KeylapseTheme { ExportOverlay(c) } }
+        c.dismissResult()
+        c.update { it.copy(folder = "", fileName = "") }
+        c.saving(r, SaveMode.PHOTOS, "only")
+        c.start()!!.join()
+        val photos = assertIs<ExportRun.Finished>(c.run.value)
+        assertNull(photos.file)
+        assertNotNull(photos.photos)
+        OffscreenRenderer.render("export-done-links-photos", 700, 400) { KeylapseTheme { ExportOverlay(c) } }
+    }
+
+    @Test fun twoEnginesEachFinishedOneHasItsOwnLinksAndOthersHaveNone() = runBlocking {
+        val (r, c) = twoEngines(30) { onEngine = { if (it.id == rt) it.inject(7, FakeEngine.Fault.FAIL_ALWAYS) } }
+        c.start()!!.join()
+        val end = assertIs<ExportRun.Results>(c.run.value)
+        assertEquals(listOf(false, true), end.results.map { it.hasLinks })
+        val good = end.results.first { it.hasLinks }
+        c.openFile(good.file!!).join()
+        c.revealFile(good.file!!).join()
+        assertEquals(listOf(out(r, "clip-adobe.mov")), r.opener.opened.toList())
+        assertEquals(listOf(out(r, "clip-adobe.mov")), r.opener.revealed.toList())
+        OffscreenRenderer.render("export-two-engines-links", 700, 700) { KeylapseTheme { ExportOverlay(c) } }
+        val cancelled = EngineResult(rt, EngineResult.State.CANCELLED)
+        val failed = EngineResult(rt, EngineResult.State.FAILED, reason = "x")
+        assertFalse(cancelled.hasLinks || failed.hasLinks || EngineResult(rt, EngineResult.State.INCOMPLETE, file = Path.of("p")).hasLinks)
+    }
+
+    @Test fun aMissingFileAndAFailingOpenerEachSayWhyAndTheDialogStaysOpen() = runBlocking {
+        val (r, c) = opened(5)
+        c.start()!!.join()
+        val file = assertIs<ExportRun.Finished>(c.run.value).file!!
+        r.opener.problem = "This file is no longer there."
+        c.openFile(file).join()
+        assertEquals("This file is no longer there.", c.openNotes.value[file])
+        r.opener.problem = "No program could open this file."
+        c.revealFile(file).join()
+        assertEquals("No program could open this file.", c.openNotes.value[file])
+        assertTrue(c.dialogOpen.value)
+        assertIs<ExportRun.Finished>(c.run.value)
+        OffscreenRenderer.render("export-done-link-problem", 700, 400) { KeylapseTheme { ExportOverlay(c) } }
+        r.opener.problem = null
+        c.openFile(file).join()
+        assertTrue(c.openNotes.value.isEmpty())
+    }
 }

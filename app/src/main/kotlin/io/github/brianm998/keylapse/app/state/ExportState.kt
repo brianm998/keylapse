@@ -287,6 +287,9 @@ data class EngineResult(
 ) {
     enum class State { FINISHED, INCOMPLETE, FAILED, CANCELLED, NOT_STARTED }
 
+    /** Only a finished result shows its paths as links, so an incomplete one is never taken for a finished video. */
+    val hasLinks: Boolean get() = state == State.FINISHED
+
     /** A line for the end view: the engine and what became of it. */
     val text: String
         get() {
@@ -484,8 +487,29 @@ class ExportController(
     private fun rememberedFormat(project: Project): PhotoFormat? =
         project.exportPhotoFormat?.let { name -> PhotoFormat.entries.firstOrNull { it.name == name } }
 
+    private val _openNotes = MutableStateFlow<Map<Path, String>>(emptyMap())
+
+    /** Why opening a path of the end view failed, by path; shown under that path. */
+    val openNotes: StateFlow<Map<Path, String>> = _openNotes
+
+    /** The words on the button that shows the video in the file manager. */
+    val revealLabel: String get() = wiring.opener.revealLabel
+
+    /** Plays [path] in the default program. Runs on the IO dispatcher and does not wait for the viewer to close. */
+    fun openFile(path: Path): Job = handOver(path) { wiring.opener.open(path) }
+
+    /** Shows [path] in the file manager. */
+    fun revealFile(path: Path): Job = handOver(path) { wiring.opener.reveal(path) }
+
+    private fun handOver(path: Path, ask: () -> String?): Job = scope.launch(ioContext) {
+        val problem = try { ask() } catch (e: CancellationException) { throw e } catch (e: Exception) { "No program could open this file." }
+        // A Path is itself an Iterable, so it is removed by filtering, never with minus.
+        _openNotes.value = _openNotes.value.filterKeys { it != path } + listOfNotNull(problem?.let { path to it })
+    }
+
     /** Back to the choices after a result has been read. */
     fun dismissResult() {
+        _openNotes.value = emptyMap()
         if (!isRunning) _run.value = ExportRun.Idle
         recompute()
     }
@@ -857,6 +881,7 @@ class ExportController(
 
     /** Starts the export of the current choices from the beginning, discarding any earlier unfinished one. */
     fun start(): Job? {
+        _openNotes.value = emptyMap()
         recompute()
         val project = app.sequence.value?.project ?: return null
         if (!_summary.value.canStart) return null

@@ -32,6 +32,7 @@ class Platform(
     val apps: AppLookup = UnavailableAppLookup,
     val fileDialog: FileDialogKind = FileDialogKind.SWING,
     val volumes: Volumes = Volumes.None,
+    val opener: FileOpener = NoFileOpener,
 ) {
     companion object {
         /**
@@ -45,18 +46,22 @@ class Platform(
             commands: CommandRunner = ProcessCommandRunner,
             guard: SourceFolderGuard = SourceFolderGuard(),
             diskSpace: DiskSpace = FileStoreDiskSpace,
+            launcher: ProgramLauncher = ProcessProgramLauncher,
+            desktop: DesktopOpener = AwtDesktopOpener,
+            exists: (Path) -> Boolean = { java.nio.file.Files.exists(it) },
         ): Platform = when (os) {
             OperatingSystem.MACOS -> Platform(
                 os, MacToolLocator(home), MacAppDirs(home), MacFileCloner(commands, guard), diskSpace, MacAppLookup(home),
-                FileDialogKind.NATIVE_PANEL, VolumeRules.mac(),
+                FileDialogKind.NATIVE_PANEL, VolumeRules.mac(), MacFileOpener(launcher, exists),
             )
             OperatingSystem.LINUX -> Platform(
                 os, LinuxToolLocator(home), LinuxAppDirs(home, env), LinuxFileCloner(commands, guard), diskSpace,
                 volumes = VolumeRules.linux(env["USER"] ?: env["LOGNAME"] ?: home.fileName?.toString().orEmpty()),
+                opener = LinuxFileOpener(launcher, exists),
             )
             OperatingSystem.WINDOWS -> Platform(
                 os, WindowsToolLocator(home, env), WindowsAppDirs(home, env), WindowsFileCloner(guard), diskSpace, NotProvenAppLookup,
-                FileDialogKind.SWING, VolumeRules.windows(),
+                FileDialogKind.SWING, VolumeRules.windows(), WindowsFileOpener(launcher, desktop, exists),
             )
         }
 
@@ -66,4 +71,13 @@ class Platform(
             System.getenv(),
         )
     }
+}
+
+/** No way to open files: every request fails with a reason. The default where none was provided. */
+object NoFileOpener : FileOpener {
+    override fun open(path: Path): String? = NO_PROGRAM
+
+    override fun reveal(path: Path): String? = NO_PROGRAM
+
+    override val revealLabel = "Show in folder"
 }

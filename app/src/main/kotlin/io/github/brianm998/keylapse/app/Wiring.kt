@@ -74,6 +74,8 @@ class Wiring(
     val proxyConverter: ProxyConverter? = null,
     /** The one short reason there is no [proxyConverter], for the log. */
     val proxyReason: String = "Adobe DNG Converter was not found, so no proxies are built",
+    /** Opens finished files from the export dialog. Tests pass a recording fake; the default opens nothing. */
+    val opener: io.github.brianm998.keylapse.platform.FileOpener = io.github.brianm998.keylapse.platform.NoFileOpener,
 )
 
 /** The encoder when FFmpeg is missing. Exporting says why instead of failing without a word. */
@@ -195,6 +197,7 @@ fun realWiring(): Wiring {
         projectBase = platform.appDirs.dataDir.resolve("projects"),
         toolProblems = problems,
         volumes = platform.volumes,
+        opener = platform.opener,
         importOptionsFile = platform.appDirs.dataDir.resolve("import-options.json"),
         encoder = if (ffmpeg != null && ffprobe != null) ProResEncoder(ffmpeg.toString(), ffprobe.toString())
         else NoEncoder("FFmpeg was not found, so no video can be made. ${ToolHelp.whereToGet(Tool.FFMPEG, platform.os)}"),
