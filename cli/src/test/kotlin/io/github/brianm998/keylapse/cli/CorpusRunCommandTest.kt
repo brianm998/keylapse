@@ -241,9 +241,9 @@ class CorpusRunCommandTest {
 
     @Test
     fun theRunWiringHidesPhotoshopFromTheRenderPath() {
-        val masked = corpusWiring(wiring(facts(dng = true, photoshop = true)), photoshop = false)
+        val masked = corpusWiring(wiring(facts(dng = true, photoshop = true).copy(lightroomInstalled = true)), photoshop = false)
         val f = masked.engines!!.facts(VerificationStore(state.resolve("verification")))
-        assertFalse(f.photoshopInstalled || f.photoshopWorking)
+        assertFalse(f.photoshopInstalled || f.photoshopWorking || f.lightroomInstalled)
         val kept = corpusWiring(wiring(facts(dng = true, photoshop = true)), photoshop = true)
         assertTrue(kept.engines!!.facts(VerificationStore(state.resolve("verification"))).photoshopWorking)
     }

@@ -24,7 +24,15 @@ import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.engine.ControlSpec
 import io.github.brianm998.keylapse.project.*
 import kotlinx.coroutines.test.runTest
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshots.Snapshot
 import java.awt.image.BufferedImage
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import javax.swing.SwingUtilities
+import kotlin.concurrent.thread
+import org.jetbrains.skia.Bitmap
 import io.github.brianm998.keylapse.core.deflicker.*
 import io.github.brianm998.keylapse.render.deflicker.measurePreview
 import kotlin.system.measureNanoTime
@@ -119,6 +127,81 @@ class CurvesTest {
         val lines = lightCurves(3, mapOf(1 to -1.0), null, Smoothing.DEFAULT, hasOffsets = true)
         assertEquals(listOf(LUMINANCE), lines.map { it.id })
         assertEquals("Deflicker applied, no measurements saved", deflickerNote(null, true))
+    }
+
+    private fun amountOf(layer: DeflickerLayer, analysis: DeflickerAnalysis? = null, keyed: Boolean = false) =
+        curveSeries(4, emptyList(), emptyMap(), emptyList(), if (keyed) mapOf("wb" to "Temperature") else emptyMap(),
+            if (keyed) mapOf("wb" to setOf(1)) else emptyMap(), analysis, Smoothing.DEFAULT, layer)
+
+    @Test
+    fun deflickerAmountHasTheSavedValuesItsOwnScaleAndComesLast() {
+        val m = mapOf(1 to -1.0, 2 to -2.0, 3 to -1.0, 4 to -1.0)
+        val analysis = DeflickerAnalysis(m, Smoothing.DEFAULT, null, DeflickerState.CONVERGED, before = m, after = m)
+        val without = amountOf(DeflickerLayer(), analysis, keyed = true)
+        val with = amountOf(DeflickerLayer(mapOf(1 to 0.04, 3 to 0.3)), analysis, keyed = true)
+        assertTrue(without.none { it.id == DEFLICKER_AMOUNT })
+        assertEquals(without.map { it.id }, with.dropLast(1).map { it.id })
+        assertEquals(without.map { it.scaleText() }, with.dropLast(1).map { it.scaleText() })
+        val s = with.last()
+        assertEquals(DEFLICKER_AMOUNT, s.id)
+        assertContentEquals(doubleArrayOf(0.04, 0.0, 0.3, 0.0), s.values)
+        assertTrue(s.keyframes.isEmpty())
+        assertEquals(0.0, s.min); assertEquals(0.3, s.max)
+        assertEquals("0.00 to 0.30 EV", s.scaleText())
+        val negative = amountOf(DeflickerLayer(mapOf(2 to -0.05))).last()
+        assertEquals(-0.05, negative.min); assertEquals(0.0, negative.max)
+        assertTrue(negative.unitOf(0.0) in 0.0..1.0)
+    }
+
+    @Test
+    fun deflickerAmountStaysWithoutKeyframesOrAnAnalysis() {
+        val layer = DeflickerLayer(mapOf(2 to 0.1))
+        assertTrue(amountOf(layer).any { it.id == DEFLICKER_AMOUNT })
+        val stale = DeflickerAnalysis(mapOf(1 to -1.0), Smoothing.DEFAULT, null, DeflickerState.CONVERGED,
+            before = mapOf(1 to -1.0), after = mapOf(1 to -1.0))
+        assertTrue(amountOf(layer, stale).any { it.id == DEFLICKER_AMOUNT })
+        assertTrue(amountOf(DeflickerLayer()).none { it.id == DEFLICKER_AMOUNT })
+    }
+
+    @Test
+    fun deflickerAmountFollowsRunClearUndoAndRedo() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(3))
+        fun has() = app.sequence.value!!.project.let { p ->
+            curveSeries(3, emptyList(), emptyMap(), emptyList(), emptyMap(), emptyMap(), p.analysis, Smoothing.DEFAULT, p.deflicker)
+        }.any { it.id == DEFLICKER_AMOUNT }
+        assertFalse(has())
+        val m = mapOf(1 to -1.0, 2 to -2.0, 3 to -1.0)
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(1 to 0.1)),
+            DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
+        assertTrue(has())
+        app.execute(EditCommand.ClearDeflicker); assertFalse(has())
+        app.undo(); assertTrue(has())
+        app.undo(); assertFalse(has())
+        app.redo(); assertTrue(has())
+    }
+
+    @Test
+    fun deflickerAmountLegendDrawsOffscreenAndSurvivesLegendClicks() = runTest {
+        val app = AppState(backgroundScope)
+        app.open(java.nio.file.Files.createTempDirectory("curves").resolve("t.keylapse"), project(20))
+        val m = (1..20).associateWith { -1.0 }
+        app.execute(EditCommand.ApplyDeflicker(DeflickerLayer(mapOf(3 to 0.25)),
+            DeflickerAnalysis(m, Smoothing.Fixed(5), null, DeflickerState.CONVERGED, before = m, after = m)))
+        val scene = ImageComposeScene(1400, 200, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, LazyListState(), 80.dp, 120.dp, emptyMap(), null, listOf(spec)) }
+        }
+        try {
+            repeat(3) { scene.render().close() }
+            // The legend entry is the first text after the others; press its left part twice (hide, show) and draw each time.
+            for (x in listOf(1300f, 1300f)) {
+                scene.sendPointerEvent(PointerEventType.Press, Offset(x, 10f))
+                scene.sendPointerEvent(PointerEventType.Release, Offset(x, 10f))
+                repeat(2) { scene.render().close() }
+            }
+        } finally {
+            scene.close()
+        }
     }
 
     @Test
@@ -340,6 +423,108 @@ class CurvesTest {
             assertEquals(labels + 1, app.history.value!!.labels.size)
             app.undo()
             assertEquals(listOf(2, 5, 9), framesOf(app).map { it.frame })
+        }
+    }
+
+    /** Metadata whose lookups off the [drawing] thread wait for [open], so a test decides when the strip's background calculation ends. */
+    private class GatedMetadata(private val drawing: Thread) : AbstractMap<String, FrameInfo>() {
+        private val gate = Semaphore(0)
+        private val waiting = Semaphore(0)
+        @Volatile var worker: Thread? = null
+            private set
+        override val entries: Set<Map.Entry<String, FrameInfo>> = emptySet()
+        override fun get(key: String): FrameInfo? {
+            // The first frame stands for the whole calculation.
+            if (Thread.currentThread() !== drawing && key == "f1.ARW") {
+                worker = Thread.currentThread()
+                waiting.release()
+                gate.acquire()
+            }
+            return null
+        }
+        fun open(calculations: Int = 1) = gate.release(calculations)
+        fun awaitCalculation() = assertTrue(waiting.tryAcquire(30, TimeUnit.SECONDS), "no background calculation started")
+    }
+
+    /**
+     * An offscreen scene has no UI thread: the thread that calculates the curves also stores them, even in the middle of a
+     * draw. This puts that store before each state read of a frame in turn, with a marker held so that it is drawn as well.
+     */
+    @Test
+    fun curvesStoredAtAnyPointOfADrawNeverMixWithTheEarlierOnes() = runTest {
+        val app = AppState(backgroundScope)
+        val dir = java.nio.file.Files.createTempDirectory("curves")
+        app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0))
+        val metadata = GatedMetadata(Thread.currentThread())
+        // The state the calculating thread writes: the strip's curves.
+        val curves = AtomicReference<State<*>?>()
+        val writes = Snapshot.registerGlobalWriteObserver { if (Thread.currentThread() === metadata.worker) curves.set(it as? State<*>) }
+        val scene = ImageComposeScene(900, 400, Density(1f)) {
+            KeylapseTheme { CurvesStrip(app, LazyListState(), 60.dp, 120.dp, metadata, null, listOf(spec)) }
+        }
+        try {
+            // Compose reports state changes to scenes from the Swing thread, offscreen too; wait for that, so the next render draws them.
+            fun render(): Bitmap {
+                SwingUtilities.invokeAndWait { Snapshot.sendApplyNotifications() }
+                return scene.render().use { Bitmap.makeFromImage(it) }
+            }
+            fun settle() = repeat(3) { render().close() }
+            settle()
+            val axis = FrameAxis(1, 0, stripPitch(60.dp).value.toInt(), 100)
+            fun pointer(type: PointerEventType, x: Float, y: Float) = scene.sendPointerEvent(type, Offset(x, y),
+                buttons = androidx.compose.ui.input.pointer.PointerButtons(isPrimaryPressed = type != PointerEventType.Release))
+            val x = axis.center(2)
+            // Escape is only taken while a marker is held, which shows that the press at this height grabbed it.
+            val y = (96..119).map { it.toFloat() }.first { y ->
+                pointer(PointerEventType.Press, x, y)
+                settle()
+                val grabbed = scene.sendKeyEvent(androidx.compose.ui.input.key.KeyEvent(
+                    androidx.compose.ui.input.key.Key.Escape, androidx.compose.ui.input.key.KeyEventType.KeyDown))
+                pointer(PointerEventType.Release, x, y)
+                settle()
+                grabbed
+            }
+            pointer(PointerEventType.Press, x, y)
+            settle()
+
+            /** Lets the waiting calculation end and returns once its curves are stored; another thread looks, outside the draw's snapshot. */
+            fun store(before: Any?) {
+                metadata.open()
+                val look = thread { while (curves.get().let { it == null || it.value === before } && !Thread.interrupted()) Thread.onSpinWait() }
+                look.join(30_000)
+                if (look.isAlive) { look.interrupt(); fail("the calculating thread stored no curves") }
+            }
+            fun edit(step: Int) {
+                app.execute(EditCommand.ChangeKeyframe("wb", 5, SettingValue.Numeric(6000.0 + step)))
+                settle()
+                metadata.awaitCalculation()
+            }
+            edit(1)
+            store(null)
+            settle()
+
+            var at = 0
+            var reads: Int
+            do {
+                at++
+                edit(at + 1)
+                val earlier = curves.get()!!.value
+                val to = if (at % 2 == 0) 3 else 4
+                val column = axis.center(to).toInt()
+                fun Bitmap.plotColumn() = (40..119).map { getColor(column, it) }
+                val without = render().use { it.plotColumn() }
+                // The held marker moves, so the frame is drawn again.
+                pointer(PointerEventType.Move, axis.center(to), y)
+                reads = 0
+                val with = Snapshot.observe(readObserver = { if (++reads == at) store(earlier) }) { render() }.use { it.plotColumn() }
+                assertTrue(without.zip(with).count { (a, b) -> a != b } > 20, "the held marker was not drawn in the frame for read $at")
+                if (reads < at) store(earlier)
+                settle()
+            } while (reads >= at)
+        } finally {
+            metadata.open(1_000)
+            writes.dispose()
+            scene.close()
         }
     }
 }

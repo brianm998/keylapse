@@ -182,6 +182,12 @@ internal class SequencePreviews(
     private val playingNow = MutableStateFlow(false).also { state -> scope.launch { playing.collect { state.value = it } } }
     private val sequenceWaitingNow = MutableStateFlow(false).also { state -> scope.launch { sequenceWaiting.collect { state.value = it } } }
     private val pointed = MutableStateFlow<ControlSpec?>(null)
+    /**
+     * Bumped when the active engine has nothing left, after [apply] held another engine back for it. [busy] alone can
+     * miss that: its collector may only look after a render started and ended, and then nothing changes in it.
+     */
+    private val released = MutableStateFlow(0)
+    private var releaseWatch: Job? = null
     /** Engines that have a picture waiting or rendering which the user needs now or soon. */
     private val userBusy = MutableStateFlow<Set<String>>(emptySet())
     private var proxyFrames: List<Path>? = null
@@ -237,6 +243,14 @@ internal class SequencePreviews(
     /** The queues of engine [id], whether or not it is the active one; null when it has none. */
     fun queuesOf(id: String): EngineQueues? = synchronized(queues) { queues[id] }
 
+    // Everything apply() uses is declared above the init block: its collector can run before the constructor returns.
+    private val dragLock = Any()
+    private var openDrag: Any? = null
+    private val ladderLock = Any()
+    private var ladderApplied: Pair<String, LadderPlan>? = null
+    private var ladderTimer: Job? = null
+    private var ladderTimerFor: Any? = null
+
     init {
         if (proxies != null) {
             scope.launch { playing.collect { proxies.setPaused(ProxyPause.PLAYBACK, it) } }
@@ -248,7 +262,8 @@ internal class SequencePreviews(
                 combine(projects, boost, playing) { p, b, pl -> Triple(p, b, pl) },
                 combine(viewer, view, busy) { v, w, b -> Triple(v, w, b) },
                 combine(frozen, exportingNow, pointed, sequenceWaitingNow) { f, e, c, sw -> listOf(f, e, c, sw) },
-            ) { (p, b, pl), (v, w, bs), (f, e, c, sw) ->
+                released,
+            ) { (p, b, pl), (v, w, bs), (f, e, c, sw), _ ->
                 Inputs(p, b, pl, v, w, bs, f as Boolean, e as Boolean, sw as Boolean, c as ControlSpec?)
             }
             inputs.conflate().collect { apply(it) }
@@ -295,8 +310,8 @@ internal class SequencePreviews(
         return DragSession(renders, ::jobFor) { synchronized(dragLock) { if (openDrag === mine) { openDrag = null; frozen.value = false } } }
     }
 
-    private val dragLock = Any()
-    private var openDrag: Any? = null
+    /** The live drag state: the combined [Inputs.frozen] snapshot can lag behind beginDrag. */
+    private fun dragOpenNow(): Boolean = synchronized(dragLock) { openDrag != null }
 
     /** The pointer is over the slider of [control] (null: over none): its ladder is prepared as well. */
     fun setPointed(control: ControlSpec?) { pointed.value = control }
@@ -308,11 +323,6 @@ internal class SequencePreviews(
         /** What the plan renders; two plans with the same signature need no new work. */
         val signature: Any = sets.map { it.key to it.rungs }
     }
-
-    private val ladderLock = Any()
-    private var ladderApplied: Pair<String, LadderPlan>? = null
-    private var ladderTimer: Job? = null
-    private var ladderTimerFor: Any? = null
 
     /** The ladders that [project] wants on [frame] for the controls [wanted]; sets whose pictures cannot all come from a proxy are left out. */
     private fun planLadders(q: EngineQueues, project: Project, frame: Int, boost: Boolean, wanted: List<ControlSpec>): LadderPlan {
@@ -356,7 +366,7 @@ internal class SequencePreviews(
         val q = all[activeId]
         val queue = q?.ladder
         if (q == null || queue == null) return
-        val quiet = !inputs.playing && !inputs.exporting && !inputs.frozen && activeId !in inputs.busy
+        val quiet = !inputs.playing && !inputs.exporting && !dragOpenNow() && activeId !in inputs.busy
         if (current == null || current !in 1..inputs.project.frames.size) {
             queue.setReach(Reach.NONE); queue.setFrames(emptyList())
             synchronized(ladderLock) { ladderApplied = null; ladderTimer?.cancel(); ladderTimer = null; ladderTimerFor = null }
@@ -425,7 +435,7 @@ internal class SequencePreviews(
             for ((id, ref) in wanted) if (id !in queues && id !in cannotOpen) open(ref)
             _failures.value = cannotOpen.mapValues { it.value.second }
         }
-        if (inputs.frozen) {
+        if (dragOpenNow()) {
             // A drag: the active engine's queues keep their jobs and render only what already runs and the current frame;
             // nothing else changes (no keys, no other engine, no proxies) until release.
             synchronized(queues) { queues[activeId] }?.all()?.forEach { it.setHold(true) }
@@ -450,6 +460,13 @@ internal class SequencePreviews(
         val beforeFrame = inputs.viewer?.reference?.takeIf { it < 0 }?.let { -it }
         // The active engine goes first, so that its new work is known before the others are let loose.
         val ordered = synchronized(queues) { queues.toMap() }.entries.sortedBy { it.key != activeId }
+        var heldBackFor: EngineQueues? = null
+        fun activeBusy(): Boolean {
+            val active = ordered.first().takeIf { it.key == activeId }?.value
+            if (active?.isBusy() != true) return false
+            heldBackFor = active
+            return true
+        }
         for ((id, q) in ordered) {
             val isActive = id == activeId
             val p = if (isActive) project else project.viewedThrough(id) ?: continue
@@ -461,17 +478,19 @@ internal class SequencePreviews(
             q.normal.setReach(
                 when {
                     isActive -> if (inputs.playing) Reach.NEEDED else Reach.ALL
-                    isVersus && !inputs.playing -> if (ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true) Reach.NEEDED else Reach.ALL
-                    inputs.playing || ordered.first().takeIf { it.key == activeId }?.value?.isBusy() == true -> Reach.NONE
+                    isVersus && !inputs.playing -> if (activeBusy()) Reach.NEEDED else Reach.ALL
+                    inputs.playing || activeBusy() -> Reach.NONE
                     else -> Reach.ALL
                 },
             )
-            val values = q.boostValues
-            val on = (isActive || isVersus) && inputs.boost && values != null
             // Boosted visible frames must not wait behind the normal queue's other work.
             // While Preview Sequence waits, the active engine's normal queue is needed whatever Boost shows.
-            // The hold is set before the frames, so the first batch already respects it.
-            q.normal.setHold(on && !(isActive && inputs.sequenceWaiting))
+            val values = q.boostValues
+            val on = (isActive || isVersus) && inputs.boost && values != null
+            val hold = on && !(isActive && inputs.sequenceWaiting)
+            // A hold starts before the frames are given and ends after, so that neither a frame Boost holds back nor
+            // one with the settings from before a drag can start in between.
+            if (hold) q.normal.setHold(true)
             if (q.appliedRecord != record) {
                 val jobs = PreviewJobs(p, q.controls)
                 q.normal.setFrames((1..p.frames.size).map { jobs.job(it) })
@@ -481,6 +500,7 @@ internal class SequencePreviews(
             val base = beforeFrame.takeIf { isActive }
             q.before.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.before.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true)))
+            if (!hold) q.normal.setHold(false)
             if (!on || values == null) {
                 q.boosted.setFrames(emptyList())
                 q.boostedBefore.setFrames(emptyList())
@@ -491,6 +511,14 @@ internal class SequencePreviews(
             q.boosted.setViewport(current, shown, emptySet(), closely)
             q.boostedBefore.setViewport(base, emptySet(), emptySet(), if (closely.isEmpty()) emptySet() else setOfNotNull(base))
             q.boostedBefore.setFrames(if (base == null) emptyList() else listOf(jobs.job(base, true).boosted(values)))
+        }
+        releaseWatch?.cancel()
+        releaseWatch = heldBackFor?.let { active ->
+            // Reads the queues as they are when it starts, so an end that has already happened is seen too.
+            scope.launch {
+                combine(active.all().map { it.statuses }) { active.isBusy() }.first { !it }
+                released.update { it + 1 }
+            }
         }
         applyLadders(inputs, activeId, current)
         _applied.value = project
@@ -503,9 +531,16 @@ internal class SequencePreviews(
         userBusy.update { it - id }
     }
 
+    /**
+     * Runs [publish] for [q] only while it is still its engine's queues. Cancelling a collector does not stop the
+     * value it is handling, which would otherwise bring back what [dropProgress] has just removed.
+     */
+    private fun whileCurrent(q: EngineQueues, publish: () -> Unit) = synchronized(queues) { if (queues[q.ref.id] === q) publish() }
+
     private fun open(ref: EngineRef) {
         fun refuse(why: String) {
             cannotOpen[ref.id] = ref to why
+            _failures.update { it + (ref.id to why) }
             _progress.update { it + (ref.id to EngineProgress(0, 0, 0, why)) }
         }
         if (ref.version.isBlank()) return refuse("Its version is not recorded yet; choose this engine once to lock it")
@@ -567,7 +602,7 @@ internal class SequencePreviews(
                     s.values.count { it is PreviewStatus.Failed },
                     why,
                 )
-            }.collect { p -> _progress.update { it + (ref.id to p) } }
+            }.collect { p -> whileCurrent(q) { _progress.update { it + (ref.id to p) } } }
         }
         cs.launch {
             // What the user needs: the current frame, the visible ones and the read-ahead; the rest of the sequence may wait.
@@ -577,10 +612,10 @@ internal class SequencePreviews(
                 needed += w.visible
                 if (v != null) { needed += v.ahead; v.reference?.let { r -> needed += kotlin.math.abs(r) } }
                 all.any { m -> m.any { (k, st) -> kotlin.math.abs(k) in needed && st.pending() } }
-            }.distinctUntilChanged().collect { on -> userBusy.update { if (on) it + ref.id else it - ref.id } }
+            }.distinctUntilChanged().collect { on -> whileCurrent(q) { userBusy.update { if (on) it + ref.id else it - ref.id } } }
         }
         cs.launch {
-            combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> busy.update { if (on) it + ref.id else it - ref.id } }
+            combine(q.all().map { it.statuses }) { q.isBusy() }.distinctUntilChanged().collect { on -> whileCurrent(q) { busy.update { if (on) it + ref.id else it - ref.id } } }
         }
     }
 }

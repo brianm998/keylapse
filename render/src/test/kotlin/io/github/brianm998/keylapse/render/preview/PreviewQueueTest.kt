@@ -158,6 +158,13 @@ class PreviewQueueTest {
         assertTrue(q2.ready())
         assertEquals(6, calls.sumOf { it.size })
 
+        // An engine whose pictures Keylapse now makes differently renders them again.
+        val raised = object : RawEngine by engine { override val previewRevision = 2 }
+        val q3 = PreviewQueue(scopeFor(testScheduler), raised, "1.0", cache, 32, 1, BatchPolicy(2, 12))
+        q3.setFrames(jobs(5, mapOf(2 to 1.0)))
+        advanceUntilIdle()
+        assertEquals(11, calls.sumOf { it.size })
+
         // A changed source (modified time) is a new key.
         Files.setLastModifiedTime(photos.resolve("IMG_001.raw"), FileTime.fromMillis(42_000))
         q2.setFrames(jobs(5, mapOf(2 to 1.0)))

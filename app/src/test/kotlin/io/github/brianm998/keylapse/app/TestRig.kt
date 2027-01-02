@@ -29,7 +29,6 @@ import io.github.brianm998.keylapse.video.VideoOutcome
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import java.nio.file.Files
@@ -139,6 +138,8 @@ class TestRig(
     var mountedVolumes: () -> List<Path> = { emptyList() },
     /** The photo formats the engine of an option can make; null means every format. */
     var onFinals: (PhotoFormat) -> Unit = {},
+    /** Another program that makes the finals, when it is not the engine itself. */
+    var finalsMaker: io.github.brianm998.keylapse.engine.FinalsMaker? = null,
     var formats: (io.github.brianm998.keylapse.verify.EngineOption) -> Set<PhotoFormat>? = { null },
 ) {
     val root: Path = createTempDirectory("keylapse-app-test")
@@ -162,6 +163,8 @@ class TestRig(
         engineFor = { option, dir ->
             val inner = CheckableEngine(dir, FakeEngine(dir, id = option.engine.id, detection = Detection.Installed(version, Path.of("fake-engine"))).also(onEngine))
             object : RawEngine by inner {
+                override suspend fun separateFinalsMaker() = finalsMaker
+
                 override fun supportedFormats(): Set<PhotoFormat> = formats(option) ?: PhotoFormat.entries.toSet()
 
                 override fun approximatePreview(): ApproximatePreview? = if (!approximate) null else {
@@ -218,7 +221,7 @@ class TestRig(
     }
 
     fun close() {
-        scope.cancel()
+        scope.cancelAndWait()
         root.toFile().deleteRecursively()
     }
 }

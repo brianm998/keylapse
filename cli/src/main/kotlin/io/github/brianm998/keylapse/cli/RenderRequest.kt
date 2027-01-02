@@ -1,6 +1,7 @@
 package io.github.brianm998.keylapse.cli
 
 import io.github.brianm998.keylapse.core.DeflickerLayer
+import io.github.brianm998.keylapse.verify.FinalsProgram
 import io.github.brianm998.keylapse.core.FrameRange
 import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
@@ -35,6 +36,8 @@ data class RenderRequest(
     val photosDir: java.nio.file.Path? = null,
     /** A deflicker correction measured earlier (corpus runs); no command-line option. Frame numbers are those of the whole sequence. */
     val recordedDeflicker: DeflickerLayer = DeflickerLayer(),
+    /** `--finals`; null means the default for the chosen engine. */
+    val finals: FinalsProgram? = null,
 ) {
     init {
         if (deflicker != null && recordedDeflicker.offsets.isNotEmpty()) {
@@ -61,6 +64,7 @@ data class RenderRequest(
             photoFormat: String? = null,
             save: String? = null,
             photosDir: String? = null,
+            finals: String? = null,
         ): RenderRequest {
             val mode = save?.let { SaveMode.parse(it) ?: throw InputError("--save '$it' is not a choice; use ${SaveMode.entries.joinToString(", ") { m -> m.cliName }}") } ?: SaveMode.VIDEO
             if (mode.video && out == null) throw InputError("--out is required when a video is saved")
@@ -69,6 +73,7 @@ data class RenderRequest(
             if (!mode.photos && photosDir != null) throw InputError("--photos-dir is only used with --save photos or --save both")
             if (!mode.video && width != null) throw InputError("--width does not apply when only photos are saved; photos are always full size")
             return build(folder, out, frames, fps, keyframes, workDir, engine, restart, deflicker, window, area, tolerance, format, width, photoFormat, mode, photosDir)
+                .copy(finals = finals?.let(::parseFinals))
         }
 
         private fun build(
@@ -190,6 +195,11 @@ private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 fun parseEngine(text: String): io.github.brianm998.keylapse.verify.EngineKind =
     io.github.brianm998.keylapse.verify.EngineKind.parse(text)
         ?: throw InputError("--engine '$text' is not an engine; use rawtherapee or adobe")
+
+/** `--finals photoshop|lightroom`. */
+fun parseFinals(text: String): FinalsProgram =
+    listOf(FinalsProgram.PHOTOSHOP, FinalsProgram.LIGHTROOM).find { it.id.equals(text.trim(), ignoreCase = true) }
+        ?: throw InputError("--finals '$text' is not a choice; use photoshop or lightroom")
 
 /** The command-line name of a photo format: `tiff16`, `tiff8` or `jpeg`. */
 val PhotoFormat.cliName: String get() = name.lowercase()

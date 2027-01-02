@@ -14,7 +14,8 @@ class AdobeSupportTest {
     }
 
     @Test
-    fun `both programs are offered on the mac`() {
-        for (p in AdobeProgram.entries) assertTrue(AdobeSupport.offered(p, HostSystem.MACOS))
+    fun `the proven programs are offered on the mac`() {
+        for (p in AdobeProgram.entries - AdobeProgram.LIGHTROOM) assertTrue(AdobeSupport.offered(p, HostSystem.MACOS))
+        assertFalse(AdobeSupport.offered(AdobeProgram.LIGHTROOM, HostSystem.MACOS), "until Gate A has passed")
     }
 }
