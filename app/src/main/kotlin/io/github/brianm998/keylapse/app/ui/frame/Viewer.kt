@@ -33,6 +33,12 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     var failure by mutableStateOf<String?>(null)
     /** Statuses of the boosted pictures; negative slots are the base versions, as in [statuses]. */
     var boostStatuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
+    /** Statuses of the pictures without the deflicker correction (empty while the switch is on); negative slots as in [statuses]. */
+    var plainStatuses by mutableStateOf<Map<Int, PreviewStatus>>(emptyMap())
+    /** The Deflicker switch is off (and the engine has offsets): the Frame view and playback show the uncorrected pictures, unless Boost shows. */
+    var deflickerOff by mutableStateOf(false)
+    /** The uncorrected pictures are what the Frame view shows now: the switch is off and Boost does not show. */
+    val plainShown: Boolean get() = deflickerOff && !boostActive
     /** Boost is on and nothing plays: boosted pictures are shown where they are ready. */
     var boostActive by mutableStateOf(false)
     /** Boost is on but playback shows the normal pictures. */
@@ -74,6 +80,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     private var startFile: Path? = null
     /** The running drag waits for, and shows real pictures of, the boosted slot. */
     private var dragBoost = false
+    /** The running drag waits for, and shows real pictures of, the uncorrected slot. */
+    private var dragPlain = false
     private var boostSeen = false
     private var previous: String? = null
 
@@ -108,6 +116,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         engine = id
         statuses = emptyMap()
         boostStatuses = emptyMap()
+        plainStatuses = emptyMap()
         dropRungs()
         if (dragFrame != 0) finish()
     }
@@ -127,12 +136,13 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         // With Boost on nothing is estimated: the held boosted picture stays until a real boosted render
         // (a proxy picture of the drag, or the queue's) arrives.
         val boosting = boostActive && hasBoost
-        val settings = PreviewJobs(project, controls).job(frame).settings
+        val plain = plainShown && !boosting
+        val settings = PreviewJobs(project, controls).job(frame, deflicker = !plain).settings
         val held = live
         val keep = held != null && dragFrame != 0 && dragFrame == frame && !dragging &&
             lastEngine == project.engine && engine == project.engine.id && lastControl == control?.key &&
-            lastBoost == boosting && dragBoost == boosting && settings == latest &&
-            ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file == startFile
+            lastBoost == boosting && dragBoost == boosting && dragPlain == plain && settings == latest &&
+            ((if (boosting) boostStatuses else if (plain) plainStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file == startFile
         val preview: LivePreview
         val file: Path?
         val mine = ++generation
@@ -148,12 +158,13 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
             dragFrame = frame
             dragging = true
             dragBoost = boosting
+            dragPlain = plain
             decoded = boosting
             latest = settings
-            file = ((if (boosting) boostStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
+            file = ((if (boosting) boostStatuses else if (plain) plainStatuses else statuses)[frame] as? PreviewStatus.Ready)?.file
             startFile = file
             // The picture on screen is a sharp stand-in for the proxy only when it is a full one (not a draft from a proxy).
-            preview.sharpAtStart = !boosting && file != null && ((statuses[frame] as? PreviewStatus.Ready)?.draft == false)
+            preview.sharpAtStart = !boosting && file != null && (((if (plain) plainStatuses else statuses)[frame] as? PreviewStatus.Ready)?.draft == false)
             startSettings = settings
             ladderControl = control
             ladderRange = null
@@ -254,7 +265,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun dragTo(project: Project) {
         val preview = live ?: return
         if (!dragging) return
-        latest = PreviewJobs(project, controls).job(dragFrame).settings
+        latest = PreviewJobs(project, controls).job(dragFrame, deflicker = !dragPlain).settings
         val covers = covered(latest)
         val show = decoded || (covers && ladderShown)
         if (DragTiming.enabled) {
@@ -289,8 +300,8 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
     fun waitOver(): Boolean {
         // Everything is read before [dragging] is looked at, so that snapshotFlow watches it all while a drag still runs.
         val frame = dragFrame
-        val status = (if (dragBoost) boostStatuses else statuses)[frame]
-        val slot = if (dragBoost) boostSlot(frame) else frame
+        val status = (if (dragBoost) boostStatuses else if (dragPlain) plainStatuses else statuses)[frame]
+        val slot = if (dragBoost) boostSlot(frame) else if (dragPlain) plainSlot(frame) else frame
         val mark = (status as? PreviewStatus.Ready)?.let { ring.picture(ringSlot(engine, slot), it).mark }
         if (frame == 0 || dragging) return false
         if (status is PreviewStatus.Failed) return true
@@ -298,7 +309,7 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         if (status.file == startFile) {
             // Undone back to the settings the drag began with: the start picture is the right one, once it is loaded.
             val project = app.sequence.value?.project
-            val current = project?.let { PreviewJobs(it, controls).job(frame).settings }
+            val current = project?.let { PreviewJobs(it, controls).job(frame, deflicker = !dragPlain).settings }
             return current != null && current == startSettings && mark == null
         }
         return mark == null || mark.startsWith("Cannot read")
@@ -331,19 +342,19 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
 
     /** The picture to show for [slot]: the live one while a drag or its pending render is on this frame. */
     @Composable
-    fun shown(slot: Int): Picture {
+    fun shown(slot: Int, plain: Boolean = false): Picture {
         val preview = live
         val frame = preview?.frame?.collectAsState()?.value
-        if (dragFrame != slot || frame == null || frame.mark == LiveMark.REAL) return picture(slot)
+        if (dragFrame != slot || frame == null || frame.mark == LiveMark.REAL) return picture(slot, plain)
         val approx = if (frame.draw != null) null else frame.picture
-        if (frame.draw == null && approx == null) return picture(slot)
+        if (frame.draw == null && approx == null) return picture(slot, plain)
         // The graphics card draws the step from pictures it already holds; only the numbers change.
         frame.draw?.let { draw ->
             DragTiming.frame()
-            return Picture(null, frame.mark.text, if (dragBoost) BOOST_LABEL else null, aspect = draw.width.toFloat() / draw.height, live = draw)
+            return Picture(null, frame.mark.text, if (dragBoost) BOOST_LABEL else if (dragPlain) WITHOUT_DEFLICKER_LABEL else null, aspect = draw.width.toFloat() / draw.height, live = draw)
         }
         val bitmap = remember(approx) { DragTiming.frame(); LiveImages.bitmap(checkNotNull(approx)) }
-        return Picture(bitmap, frame.mark.text, if (dragBoost) BOOST_LABEL else null)
+        return Picture(bitmap, frame.mark.text, if (dragBoost) BOOST_LABEL else if (dragPlain) WITHOUT_DEFLICKER_LABEL else null)
     }
 
     /** Leaves the Engines mode when fewer than two engines are set up, or the one beside the active engine is gone. */
@@ -385,10 +396,19 @@ internal class Viewer(val app: AppState, val count: Int, private val scope: Coro
         return held.bitmap?.let { Picture(it, held.mark, BOOST_LABEL, held.draft, held.aspect) }
     }
 
+    /** The uncorrected picture of [slot], marked as such; its queue renders only while the switch is off. */
+    private fun withoutDeflicker(slot: Int): Picture =
+        ring.picture(ringSlot(engine, plainSlot(slot)), plainStatuses[slot]).copy(boost = WITHOUT_DEFLICKER_LABEL)
+
+    /** The picture playback shows for [slot]: without the correction while the switch is off. */
+    fun playbackPicture(slot: Int): Picture = picture(slot, deflickerOff)
+
     /** With Boost on, the boosted picture stays (marked while a newer one is pending); the normal one shows only where there is none. */
-    fun picture(slot: Int): Picture {
+    fun picture(slot: Int, plain: Boolean = false): Picture {
         failure?.let { return Picture(null, it) }
         val own = engine == wanted
+        // The Frame view and playback without the correction; Boost (paused view) shows the boosted corrected picture as before.
+        if (plain && own && !boostActive) return withoutDeflicker(slot)
         if (own && boostActive) {
             heldBoost(engine, slot, boostStatuses[slot])?.let { return it }
         }
@@ -441,6 +461,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         val playback by app.playback.collectAsState()
         val boost by app.boost.collectAsState()
         val boostOn = boostShown(boost, playback)
+        val deflickerShown by app.deflickerShown.collectAsState()
         val player = viewer.player
         val versus = viewer.versus
         val ref = if (mode != ViewMode.COMPARE || versus != null) null else if (viewer.before) -current else viewer.reference
@@ -454,6 +475,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
             viewer.boostActive = boostOn
             viewer.boostPaused = boost && !boostOn
             viewer.boostSwitched(boost)
+            viewer.deflickerOff = !deflickerShown
             viewer.setUp = p.setUpEngines.map { it.id }
             viewer.syncEngines()
             previews?.setViewer(Viewport(current, ref, ahead, versus.takeIf { mode == ViewMode.COMPARE }))
@@ -471,6 +493,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
                     viewer.controls = queues.controls
                     coroutineScope {
                         launch { queues.boostStatuses.collect { viewer.boostStatuses = it } }
+                        launch { queues.uncorrectedStatuses.collect { viewer.plainStatuses = it } }
                         queues.statuses.collect { viewer.statuses = it; viewer.settle() }
                     }
                 }
@@ -504,17 +527,20 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         val none = remember { kotlinx.coroutines.flow.MutableStateFlow<Map<String, EngineProgress>>(emptyMap()) }
         val progress by (previews?.progress ?: none).collectAsState()
         val others = p.setUpEngines.map { it.id }.filter { it != viewer.engine }
-        LaunchedEffect(current, ref, ahead, viewer.engine, viewer.statuses, viewer.boostStatuses, boostOn, progress, others, versus, viewer.otherStatuses, viewer.otherBoostStatuses) {
+        LaunchedEffect(current, ref, ahead, viewer.engine, viewer.statuses, viewer.boostStatuses, viewer.plainStatuses, viewer.deflickerOff, boostOn, progress, others, versus, viewer.otherStatuses, viewer.otherBoostStatuses) {
             val window = LinkedHashMap<Int, PreviewStatus?>()
             val mine = viewer.engine
             // Boosted pictures first: the ring keeps the earlier slots when it has to evict.
             if (boostOn) for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, boostSlot(slot))] = viewer.boostStatuses[slot]
+            // The uncorrected pictures of the frame shown, while the switch is off and Boost does not show.
+            if (viewer.plainShown) for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, plainSlot(slot))] = viewer.plainStatuses[slot]
             for (slot in listOfNotNull(current, ref)) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
             // The second engine's current frame comes right after the active engine's own.
             if (versus != null) {
                 if (boostOn) window[viewer.ringSlot(versus, boostSlot(current))] = viewer.otherBoostStatuses[current]
                 window[viewer.ringSlot(versus, current)] = viewer.otherStatuses[current]
             }
+            if (viewer.plainShown) for (slot in ahead) window[viewer.ringSlot(mine, plainSlot(slot))] = viewer.plainStatuses[slot]
             for (slot in ahead) window[viewer.ringSlot(mine, slot)] = viewer.statuses[slot]
             // Last, so they are the first to go when the ring is full or over its memory limit.
             for (id in others) {
@@ -527,7 +553,7 @@ internal fun rememberViewer(session: Session, mode: ViewMode, previews: Sequence
         LaunchedEffect(playback, mode, detached) {
             if (frameHidden(mode, detached)) player.pause()
             while (app.playback.value == PlaybackState.PLAYING) {
-                withFrameNanos { now -> player.tick(now) { viewer.picture(it).mark == null } }
+                withFrameNanos { now -> player.tick(now) { viewer.playbackPicture(it).mark == null } }
             }
         }
         viewer

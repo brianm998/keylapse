@@ -25,6 +25,8 @@ data class PreviewReadiness(
     val failed: List<Int>,
     /** Why the engine cannot render at all; null while nothing is wrong. */
     val unavailable: String? = null,
+    /** The pictures counted are the ones without the deflicker correction (the switch was off when they were read). */
+    val uncorrected: Boolean = false,
 ) {
     /** Every frame is ready or failed; a failed frame counts as finished so that it cannot block the start. */
     val finished: Boolean get() = project.frames.isNotEmpty() && waiting == 0 && ready + failed.size >= project.frames.size
@@ -81,6 +83,8 @@ class SequencePreview internal constructor(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val runs: DeflickerRuns? = null,
     private val scope: CoroutineScope? = null,
+    /** True while the Deflicker switch is off: the pictures waited for are the uncorrected ones. */
+    private val uncorrected: () -> Boolean = { false },
 ) {
     private val _state = MutableStateFlow<SequencePreviewState>(SequencePreviewState.Idle())
     val state: StateFlow<SequencePreviewState> get() = _state
@@ -202,6 +206,10 @@ class SequencePreview internal constructor(
         evaluate()
     }
 
+    /** The Deflicker switch changed: a reading taken for the other setting says nothing, so the wait goes on for the right pictures. */
+    @Synchronized
+    fun settingChanged() = evaluate()
+
     /** From [AppState.setPlayback]. */
     @Synchronized
     fun playbackChanged(playback: PlaybackState) {
@@ -237,7 +245,7 @@ class SequencePreview internal constructor(
             }
             return
         }
-        val r = latest?.takeIf { it.project == current }
+        val r = latest?.takeIf { it.project == current && it.uncorrected == uncorrected() }
         when (s) {
             is SequencePreviewState.UpdatingDeflicker -> if (current.engine.id != engine) {
                 updateToken++
