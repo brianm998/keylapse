@@ -77,7 +77,7 @@ class LightroomSession(
 
     private class Running(val lock: AutoCloseable) {
         var exchange: Path? = null
-        var alive: Timer? = null
+        var alive: SignsOfLife? = null
         var userCatalog: Path? = null
         var installed = false
         var started = false
@@ -155,7 +155,7 @@ class LightroomSession(
             try {
                 close(r)
             } finally {
-                r.alive?.cancel()
+                r.alive?.close()
                 r.lock.close()
             }
         }
@@ -207,10 +207,7 @@ class LightroomSession(
         buildCatalog(theirs, catalog)
         val exchange = Files.createTempDirectory(places.work, EXCHANGE).toRealPath()
         r.exchange = exchange
-        signAlive(exchange)
-        r.alive = timer("keylapse-lightroom-alive", daemon = true, initialDelay = waits.alive.inWholeMilliseconds, period = waits.alive.inWholeMilliseconds) {
-            signAlive(exchange)
-        }
+        r.alive = SignsOfLife(exchange)
         r.installed = true
         plugin.install(exchange, catalog)
         notifyUser("Keylapse will open Lightroom Classic to make your photos. Please leave Lightroom alone until the export has finished.")
@@ -306,7 +303,7 @@ class LightroomSession(
             if (!denied) waitFor(waits.quit) { !app.isRunning() }
         }
         if (r.installed) tidy("remove its plug-in from Lightroom") { plugin.remove() }
-        r.alive?.cancel()
+        r.alive?.close()
         r.exchange?.let { tidy("delete its working files") { it.deleteRecursively() } }
         if (!r.started) return
         val theirs = r.userCatalog!!
@@ -354,11 +351,30 @@ class LightroomSession(
         emptyList()
     }
 
-    private fun signAlive(folder: Path) {
-        try {
-            write(folder.resolve("alive.txt"), "${System.currentTimeMillis() / 1000}\n")
-        } catch (_: IOException) {
-            // The next one may work; without any, the plug-in stops by itself.
+    /** Tells the plug-in every few seconds that Keylapse is still there. After [close] nothing more is written, so [folder] can be deleted. */
+    private inner class SignsOfLife(private val folder: Path) : AutoCloseable {
+        private var on = true
+        private val timer: Timer
+
+        init {
+            sign()
+            val every = waits.alive.inWholeMilliseconds
+            timer = timer("keylapse-lightroom-alive", daemon = true, initialDelay = every, period = every) { sign() }
+        }
+
+        @Synchronized private fun sign() {
+            if (!on) return
+            try {
+                write(folder.resolve("alive.txt"), "${System.currentTimeMillis() / 1000}\n")
+            } catch (_: IOException) {
+                // The next one may work; without any, the plug-in stops by itself.
+            }
+        }
+
+        /** Cancelling the timer alone does not wait for a sign being written; this does. */
+        @Synchronized override fun close() {
+            on = false
+            timer.cancel()
         }
     }
 
