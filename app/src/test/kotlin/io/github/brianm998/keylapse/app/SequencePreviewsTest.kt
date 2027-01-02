@@ -226,6 +226,40 @@ class SequencePreviewsTest {
         } finally { r.previews.close() }
     }
 
+    /**
+     * The active engine works while the other one is told to wait, and finishes before anything watching it has run, so
+     * no change from busy to idle is ever seen. The other engine must start all the same.
+     */
+    @Test
+    fun theOtherEngineStartsWhenTheActiveOneFinishedUnseen(@TempDir dir: Path) = runBlocking {
+        val parking = Parking()
+        val gate = CompletableDeferred<Unit>()
+        val fake = object : RawEngine by FakeEngine(dir.resolve("a"), "fake") {
+            // The last thing asked of an engine before its watchers are started; they stay parked until the next engine is opened.
+            override fun approximatePreview(): ApproximatePreview? { parking.parkFrom = Thread.currentThread(); return null }
+            override suspend fun renderPreviews(jobs: List<FrameJob>, longEdge: Int): Flow<FrameResult> = flow {
+                gate.await()
+                emitAll(FakeEngine(dir.resolve("a"), "fake").renderPreviews(jobs, longEdge))
+            }
+        }
+        val other = FakeEngine(dir.resolve("b"), "other")
+        val previews = SequencePreviews(
+            CoroutineScope(scope.coroutineContext + parking), PreviewCache(dir.resolve("cache"), 100_000_000), 64,
+            { if (it.id == "fake") fake else other.also { parking.parkFrom = null } },
+            MutableStateFlow(project(sources(dir, 3), 3)), flowOf(false), flowOf(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            until("the other engine waits") { previews.progress.value["other"]?.waiting == 3 }
+            delay(300) // What follows from the other engine's own start is over.
+            assertEquals(3, previews.progress.value["other"]?.waiting, "it is held back while the active one works")
+            gate.complete(Unit)
+            until("the active engine is done") { !previews.queuesOf("fake")!!.isBusy() }
+            parking.release()
+            until("the other engine renders") { previews.progress.value["other"]?.ready == 3 }
+        } finally { parking.release(); previews.close() }
+    }
+
     @Test
     fun anEngineThatCannotBeOpenedOrHasNoStoredVersionIsReported(@TempDir dir: Path) = runBlocking {
         val log = Collections.synchronizedList(ArrayList<Pair<String, Int>>())

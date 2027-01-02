@@ -12,6 +12,8 @@ The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_
 
 - The Export dialog gives the right video size for portrait photos, and its "never enlarge" rule looks at their real width: the metadata reader now applies the EXIF orientation to the photo size, for every engine. The size under frame details is upright too, and portrait frames among landscape ones are now reported as a different picture size. Covered by tests with invented metadata **[TESTED]**.
 - With Boost on when a sequence opens, the normal previews no longer start ahead of the boosted ones the user is looking at: the queue is held before it gets its frames. Tested with the fake engine **[TESTED]**; not tried with real engines **[UNTESTED]**.
+- With several engines set up, the previews of the others no longer stay on "waiting" for good when the active engine finishes very quickly. Covered by a test that forces that order, with the fake engine **[TESTED]**.
+- The first step of a slider drag can no longer make every frame render again in the middle of the drag, and a very short drag always renders its final value. Covered by a test that forces that order, with the fake engine **[TESTED]**.
 
 ### Added
 
