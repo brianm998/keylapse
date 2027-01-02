@@ -78,7 +78,7 @@ class ExportTest {
 
     private suspend fun until(what: String, cond: () -> Boolean) {
         try {
-            withTimeout(20_000) { while (!cond()) delay(10) }
+            withTimeout(60_000) { while (!cond()) delay(10) }
         } catch (e: Exception) {
             error("Timed out waiting for $what")
         }
@@ -353,7 +353,7 @@ class ExportTest {
             until("the other thread to finish or wait") { second.state == Thread.State.TERMINATED || second.state == Thread.State.BLOCKED }
             held.release.countDown()
             until("both threads to finish") { !first.isAlive && !second.isAlive }
-            withTimeout(20_000) { switch.join() }
+            withTimeout(60_000) { switch.join() }
         } finally {
             held.release.countDown()
         }

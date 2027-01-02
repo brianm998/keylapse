@@ -1,5 +1,10 @@
 package io.github.brianm998.keylapse.app
 
+import io.github.brianm998.keylapse.app.thumbs.EngineQueues
+import io.github.brianm998.keylapse.render.preview.PreviewStatus
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.cancelAndJoin
@@ -29,6 +34,47 @@ fun runTestAndWait(body: suspend TestScope.() -> Unit) = runTest {
         body()
     } finally {
         backgroundScope.coroutineContext.job.cancelAndJoin()
+    }
+}
+
+/**
+ * Renders [scene] until [min] frames have been drawn and two in a row are the same picture, so an effect that needs
+ * one more frame on a loaded runner is drawn before the caller looks. Gives up with an error after [max] frames.
+ */
+fun settleScene(scene: ImageComposeScene, min: Int = 3, max: Int = 300) {
+    var previous: IntArray? = null
+    for (n in 1..max) {
+        val image = scene.render()
+        val px = try { image.toComposeImageBitmap().toPixelMap().buffer } finally { image.close() }
+        if (n >= min && previous?.contentEquals(px) == true) return
+        previous = px
+    }
+    throw AssertionError("the scene still changed after $max frames")
+}
+
+/** A picture of this engine is being rendered now; frames that only wait (held back on purpose) do not count. */
+internal fun EngineQueues.rendering() = all().any { q -> q.statuses.value.values.any { it == PreviewStatus.Rendering } }
+
+/**
+ * Waits until [busy] has been false and [calls] unchanged for [checks] consecutive checks, each after yielding the
+ * other threads. It replaces a fixed delay before an assertion that nothing more happens: it ends on the state of the
+ * work, and a loaded runner only makes it longer.
+ */
+suspend fun awaitQuiet(what: String, checks: Int = 20, busy: () -> Boolean, calls: () -> Int) {
+    var last = -1
+    var stable = 0
+    var n = -1
+    try {
+        withTimeout(60_000) {
+            while (stable < checks) {
+                n = calls()
+                if (n == last && !busy()) stable++ else { stable = 0; last = n }
+                kotlinx.coroutines.yield()
+                Thread.sleep(1)
+            }
+        }
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        throw AssertionError("timed out waiting for $what to go quiet (calls $n, busy ${busy()})")
     }
 }
 

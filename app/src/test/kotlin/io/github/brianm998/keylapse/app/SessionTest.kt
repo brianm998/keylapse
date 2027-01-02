@@ -61,7 +61,7 @@ class SessionTest {
             }
         }
         try {
-            withTimeout(10000) {
+            withTimeout(60_000) {
                 val queue = ready.await()
                 val status = queue.status(2).first { it is PreviewStatus.Ready || it is PreviewStatus.Failed }
                 val jpeg = assertIs<PreviewStatus.Ready>(status).file
@@ -258,7 +258,7 @@ class SessionTest {
         r.version = "2.0"
         r.session.openProject(file).join()
         // Opening starts a refresh of its own; wait until it has looked at the project.
-        kotlinx.coroutines.withTimeout(20_000) { while (r.engines.status.value.versionChange == null) kotlinx.coroutines.delay(10) }
+        kotlinx.coroutines.withTimeout(60_000) { while (r.engines.status.value.versionChange == null) kotlinx.coroutines.delay(10) }
         val change = assertNotNull(r.engines.status.value.versionChange)
         assertTrue("locked to rawtherapee 1.0" in change.warning && "2.0" in change.warning, change.warning)
         r.engines.acceptVersionChange()
@@ -336,13 +336,13 @@ class SessionTest {
 
     private val both = EngineFacts(HostSystem.MACOS, rawTherapeeInstalled = true, dngConverterInstalled = true, photoshopInstalled = false, photoshopWorking = false)
 
-    private suspend fun TestRig.statusEngine(id: String) = withTimeout(10_000) {
+    private suspend fun TestRig.statusEngine(id: String) = withTimeout(60_000) {
         while (engines.status.value.installed?.id != id) kotlinx.coroutines.delay(5)
         engines.status.value.installed!!.id
     }
 
     // A second refresh runs on the engine controller's scope, so the status can arrive after join() returns.
-    private suspend fun TestRig.awaitVersionChange(present: Boolean) = withTimeout(10_000) {
+    private suspend fun TestRig.awaitVersionChange(present: Boolean) = withTimeout(60_000) {
         while ((engines.status.value.versionChange != null) != present) kotlinx.coroutines.delay(5)
     }
 
@@ -478,6 +478,7 @@ class SessionTest {
         r.session.awaitStatusWrites()
         Files.delete(r.root.resolve("sequence-status.json"))
         val fresh = io.github.brianm998.keylapse.app.state.Session(r.scope, r.wiring, r.app, r.engines)
+        withTimeout(60_000) { while (fresh.recent.value.isEmpty()) kotlinx.coroutines.delay(5) }
         assertEquals(listOf(file), fresh.recent.value.map { it.file })
         assertTrue(fresh.status.value.isEmpty())
         assertEquals(before, r.sourceSnapshot())
