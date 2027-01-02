@@ -427,6 +427,7 @@ Mac only and experimental. The command line has passed 13 real checks with up to
 - **One run.** The 16-bit check and the render each start Lightroom. Wrap them in `LightroomSession.openUserCatalogOnce` (app: `LightroomHost.asOneRun`; command line: `EngineSet.asOneRun`), or the user's catalog opens in between.
 - **Crash.** The app calls `cleanUpAfterCrash()` at start-up. If Lightroom would open Keylapse's catalog next, the app offers to open the user's.
 - **Automated runs.** Lightroom appears on screen, so the app does not offer it and the command line refuses it when `CI` or a `MASON…` variable is set (`isAutomatedRun`).
+- **Long run.** `scripts/lightroom-long.sh` is Gate B, for the owner only. `python3 scripts/test_lightroom_long.py` tests it with stand-ins on a Mac with FFmpeg; `scripts/test.sh` does not run that.
 
 Pitfalls:
 

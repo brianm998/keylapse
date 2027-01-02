@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: all six parts are built and Gate A has passed. Gate B and the owner's decision on [Adobe's developer terms](../legal/lightroom-sdk.md) are open. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: all six parts are built and Gate A has passed. Gate B is ready to run; it and the owner's decision on [Adobe's developer terms](../legal/lightroom-sdk.md) are open. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -196,6 +196,21 @@ Testing: none.
 ### Gate B: a long run
 
 One export of 1,000 frames or more with Lightroom, unattended. Record time, memory and disk use, and repeat the speed comparison with Lightroom closed while Photoshop works. Until then the app calls the option "experimental" and promises no speed gain.
+
+The run is built but has not been done **[UNTESTED]**. Only the owner starts it, because both programs open on the screen:
+
+```bash
+./scripts/lightroom-long.sh FOLDER
+```
+
+- `FOLDER` needs 1,000 raws. With fewer, `--repeat` uses copies of them more than once, and the report gives the number of different photos. Repeated photos still test time, memory, disk use and one long session, but not 1,000 different files.
+- Quit Lightroom and Photoshop first; the run stops before it starts anything if either is open. Stay until it says that you can leave: macOS may ask whether Terminal may control them.
+- First, 100 frames with Photoshop while Lightroom is closed. Then 1,000 with Lightroom while Photoshop is closed. The speed of both is compared over the same first 100 frames. At the speeds seen so far (5.8 and about 2 s per frame) this takes about an hour.
+- Once a second it notes the memory of Keylapse and of the Adobe program, the working folder, the temporary catalog and the free disk space. DNG Converter's memory is not measured.
+- It fails when a frame is missing from the video, working files stay behind, more disk is used than Keylapse asked for, Lightroom is started again between chunks, the owner's catalog or photos change, or the catalog is not open again at the end. Growing memory or falling speed is marked "LOOK", for a person to judge.
+- The report is `build/lightroom-long-*/gate-b.md`. Read it for personal paths before it goes into the repository.
+
+`scripts/test_lightroom_long.py` tests the run with stand-ins for Keylapse, Lightroom and Photoshop. With `--rehearse` the real Keylapse uses RawTherapee for both parts and nothing opens: 100 and 160 frames from 150 photos passed on 2027-01-01 **[TESTED: RawTherapee 5.13, macOS 27.2, Mac17,15]**. What only the real programs can show, such as Lightroom's memory, was not part of that.
 
 ## Order
 
