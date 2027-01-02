@@ -138,9 +138,10 @@ class SequencePreview internal constructor(
         val own = runs.start(open)
         val job = own ?: runs.current()
         if (job == null) {
+            val why = runs.message()
             synchronized(this) {
                 if (updateToken == token && _state.value is SequencePreviewState.UpdatingDeflicker) {
-                    _state.value = SequencePreviewState.Idle(runs.message())
+                    _state.value = SequencePreviewState.Idle(why)
                 }
             }
             return
@@ -152,15 +153,18 @@ class SequencePreview internal constructor(
         }
         scope.launch {
             job.join()
+            // The controller's lock is taken here, outside the monitor; the monitor only compares and sets.
+            val applied = runs.applied(job)
+            val why = runs.message()
             synchronized(this@SequencePreview) {
                 if (updateToken != token || _state.value !is SequencePreviewState.UpdatingDeflicker) return@synchronized
                 val current = project()
-                if (runs.applied(job) && current != null && current.engine.id == engine) {
+                if (applied && current != null && current.engine.id == engine) {
                     estimate = PreviewEstimate()
                     _state.value = SequencePreviewState.Waiting(0, current.frames.size, null, emptyList())
                     evaluate()
                 } else {
-                    _state.value = SequencePreviewState.Idle(runs.message() ?: "Deflicker did not finish.")
+                    _state.value = SequencePreviewState.Idle(why ?: "Deflicker did not finish.")
                 }
             }
         }
