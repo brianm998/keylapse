@@ -9,6 +9,7 @@ Read [STARTUP.md](STARTUP.md) for scope, decisions and milestones, and [docs/tec
 - Where each system is tested: macOS runs `./scripts/test.sh` in the task's test step and the landing batch; Linux and Windows run the `test` legs of `ci.yml` on the candidate branch `mason/ci/<batch>` before `develop` moves (`direct-ci`), and again after the push. A documentation-only batch skips those legs. Details: `docs/technical-guide.md`, "Where each system is tested".
 - Code must run on macOS, Linux and Windows. Keep operating-system differences behind the platform interfaces, and use `Path`, never hand-built path strings.
 - When a relative `Path` becomes text that is shown, stored or compared (tests included), write `path.joinToString("/")`, never `toString()`: on Windows `relativize(...).toString()` gives backslashes.
+- Names of files and folders in tests must be legal on Windows: none of `< > : " / \ | ? *`. Use spaces, an apostrophe, accents, `%` or `#` for an awkward name.
 - Branch from `develop` and merge back to `develop`.
 - Tests must pass without raw engines or real photos. Tests that need them read `KEYLAPSE_TEST_SEQUENCE` and report themselves as skipped when it is unset.
 - If `KEYLAPSE_TEST_SEQUENCE` is unset, read the folder from the one-line file `~/.config/keylapse/test-sequence` and export it for the run; ask the owner only if that file is missing too. Never write the path into the repository.
