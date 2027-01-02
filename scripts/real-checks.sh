@@ -45,6 +45,11 @@
 #                                            each engine, and the picture blended halfway between two rungs compared with a real render of
 #                                            the same 4x proxy. Fails above 2 of 255 mean error. No Photoshop, no window. Writes
 #                                            docs/results/slider-ladder.md
+#   ./scripts/real-checks.sh --lightroom     only finals with Lightroom Classic (Gate A of docs/plans/lightroom-finals.md): the stored checks,
+#                                            100 frames, every slider, 8-bit photos, a portrait photo, a damaged raw, cancel and continue.
+#                                            LIGHTROOM OPENS ON THE SCREEN about ten times, for the owner only: quit it first and leave it
+#                                            alone. Your own catalog is only read, and opened again once at the end. Writes
+#                                            cli/build/lightroom/gate-a.md, to be read first
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -54,7 +59,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 lightroom=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
@@ -64,12 +69,13 @@ while [ $# -gt 0 ]; do
         --gain-fit) gainfit=1 ;;
         --drag) drag=1 ;;
         --ladder) ladder=1 ;;
+        --lightroom) lightroom=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
         --photoshop) photoshop=1 ;;
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,49p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,54p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -128,6 +134,26 @@ if [ "$ladder" = 1 ]; then
         mkdir -p docs/results
         cp app/build/ladder/slider-ladder.md docs/results/slider-ladder.md
         echo "Report written to docs/results/slider-ladder.md. Read it for personal paths before committing."
+    fi
+    exit "$status"
+fi
+
+if [ "$lightroom" = 1 ]; then
+    report=cli/build/lightroom/gate-a.md
+    rm -f "$report"
+    echo "Lightroom Classic will open and close about ten times. Leave it alone until this says it has finished."
+    echo "macOS may ask once whether this program may control Lightroom Classic. Allow it."
+    status=0
+    # Without the daemon, so that macOS asks for this Terminal and not for whoever started the daemon.
+    ./gradlew --no-daemon :cli:lightroomReal || status=$?
+    if [ -f "$report" ]; then
+        echo
+        echo "Finished. Lightroom has been opened with your own catalog again."
+        printf 'Which dialogs or messages did Lightroom show? (Return for none): '
+        answer=""
+        read -r answer || true
+        printf '\nDialogs or messages seen by the owner: %s\n' "${answer:-none}" >> "$report"
+        echo "Report written to $report. Read it for personal paths before sharing it."
     fi
     exit "$status"
 fi
