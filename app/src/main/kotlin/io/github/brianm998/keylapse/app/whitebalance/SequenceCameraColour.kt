@@ -12,10 +12,14 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.Locale
 
+/** The camera colour to convert with, and whether it is the built-in [CameraColour.TYPICAL] rather than the camera's own. */
+data class CameraColourResult(val colour: CameraColour, val typical: Boolean)
+
 /**
  * The camera colour of one open sequence, for the Re-create step. Read from the first frame that has a proxy (either
  * size; the lease is held while ExifTool reads) or is itself a DNG (only read). A found colour is remembered until
- * [close]; a null is not, because a proxy may be made later. Never starts a converter and never writes anywhere.
+ * [close]; a null is not, because a proxy may be made later. When nothing can be read the answer is [CameraColour.TYPICAL], marked
+ * typical, and it is logged. Never starts a converter and never writes anywhere.
  */
 class SequenceCameraColour(
     private val sources: List<Path>,
@@ -26,9 +30,14 @@ class SequenceCameraColour(
     private val mutex = Mutex()
     private var remembered: CameraColour? = null
 
-    /** The colour, or null when there is no proxy, no ExifTool or the read failed. Runs off the calling thread. */
-    suspend fun get(): CameraColour? = mutex.withLock {
-        remembered ?: withContext(Dispatchers.IO) { find() }?.also { remembered = it }
+    /** The camera's own colour, or the typical camera when there is no proxy, no ExifTool or the read failed. Runs off the calling thread. */
+    suspend fun get(): CameraColourResult = mutex.withLock {
+        val own = remembered ?: withContext(Dispatchers.IO) { find() }?.also { remembered = it }
+        if (own != null) CameraColourResult(own, false)
+        else {
+            log("camera colour unavailable: converting with a typical camera")
+            CameraColourResult(CameraColour.TYPICAL, true)
+        }
     }
 
     /** Forgets the answer; call when the sequence closes. */

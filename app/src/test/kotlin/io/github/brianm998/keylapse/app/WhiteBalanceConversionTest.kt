@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.core.whitebalance.CameraColour
 import io.github.brianm998.keylapse.core.whitebalance.CameraNeutral
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import io.github.brianm998.keylapse.engine.adobe.AdobeWhiteBalance
@@ -34,6 +35,15 @@ class WhiteBalanceConversionTest {
             val s = rt.fromNeutral(adobe.toNeutral(row.t, row.tint, camera), camera)
             assertTrue(abs(mired(s.temperature) - mired(row.rtT)) <= 2.0, "T ${s.temperature} vs ${row.rtT}")
             assertEquals(row.green, s.tint, 0.02, "Green for ${row.t}")
+        }
+    }
+
+    @Test fun `typical camera stays within 0_2 stop of the own matrices in R and B`() {
+        for (row in rows) {
+            val own = adobe.toNeutral(row.t, row.tint, camera)
+            val typical = adobe.toNeutral(row.t, row.tint, CameraColour.TYPICAL)
+            assertTrue(abs(ln(typical.r / own.r) / ln(2.0)) <= 0.2, "R at ${row.t}: ${typical.r} vs ${own.r}")
+            assertTrue(abs(ln(typical.b / own.b) / ln(2.0)) <= 0.2, "B at ${row.t}: ${typical.b} vs ${own.b}")
         }
     }
 }
