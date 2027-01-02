@@ -56,6 +56,15 @@
 #                                            LIGHTROOM OPENS ON THE SCREEN about ten times, for the owner only: quit it first and leave it
 #                                            alone. Your own catalog is only read, and opened again once at the end. Writes
 #                                            cli/build/lightroom/gate-a.md, to be read first
+#   ./scripts/real-checks.sh --workflow      only the whole-workflow check (task 5034): every frame of the test sequence, opened with the real app
+#                                            state, session and preview owner (Adobe through DNG Converter's 8-bit route): keyframes with
+#                                            changing exposure and temperature, all previews and Preview Sequence, one keyframe changed,
+#                                            Update and preview, a playback with the Deflicker switch off, and the export of the whole
+#                                            sequence. Times, frames rendered again, time estimates, frames dropped at 24 fps offscreen,
+#                                            deflicker result, Steps states, memory and disk. A LONG RUN (an hour or more). No Photoshop,
+#                                            no window. KEYLAPSE_WORKFLOW_TEMP names the folder for the working files (they can take
+#                                            tens of GB); KEYLAPSE_WORKFLOW_FRAMES=n is a trial on the first n photos and not a result.
+#                                            Writes docs/results/whole-workflow.md
 #   --skip-unit    do not run ./scripts/test.sh first (its rows are then "not run")
 #   --fresh        forget results from earlier runs before starting
 #
@@ -65,7 +74,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 
-photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 lightroom=0 whitebalance=0 controls=""
+photoshop=0 refused=0 unit=1 fresh=0 sliders=0 formats=0 engines=0 gainfit=0 drag=0 ladder=0 lightroom=0 whitebalance=0 workflow=0 controls=""
 while [ $# -gt 0 ]; do
     arg="$1"; shift
     case "$arg" in
@@ -75,6 +84,7 @@ while [ $# -gt 0 ]; do
         --gain-fit) gainfit=1 ;;
         --white-balance) whitebalance=1 ;;
         --drag) drag=1 ;;
+        --workflow) workflow=1 ;;
         --ladder) ladder=1 ;;
         --lightroom) lightroom=1 ;;
         --controls) [ $# -gt 0 ] || { echo "--controls needs a list" >&2; exit 2; }; controls="$1"; shift ;;
@@ -82,7 +92,7 @@ while [ $# -gt 0 ]; do
         --refused) refused=1 ;;
         --skip-unit) unit=0 ;;
         --fresh) fresh=1 ;;
-        -h|--help) sed -n 2,61p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,72p "$0"; exit 0 ;;
         *) echo "Unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -147,6 +157,22 @@ if [ "$drag" = 1 ]; then
         mkdir -p docs/results
         cp app/build/drag/slider-drag.md docs/results/slider-drag.md
         echo "Report written to docs/results/slider-drag.md. Read it for personal paths before committing."
+    fi
+    exit "$status"
+fi
+
+if [ "$workflow" = 1 ]; then
+    rm -f app/build/workflow/whole-workflow.md
+    status=0
+    ./gradlew :app:workflowReal || status=$?
+    if [ -f app/build/workflow/whole-workflow.md ]; then
+        if [ -n "${KEYLAPSE_WORKFLOW_FRAMES:-}" ]; then
+            echo "A trial run (first ${KEYLAPSE_WORKFLOW_FRAMES} photos): the report stays in app/build/workflow/whole-workflow.md and docs/results is left alone."
+        else
+            mkdir -p docs/results
+            cp app/build/workflow/whole-workflow.md docs/results/whole-workflow.md
+            echo "Report written to docs/results/whole-workflow.md. Read it for personal paths before committing."
+        fi
     fi
     exit "$status"
 fi
