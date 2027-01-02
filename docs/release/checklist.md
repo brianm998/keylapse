@@ -28,6 +28,7 @@ Labels: [TESTED], [DOCUMENTED], [DESIGN], [UNTESTED] as in AGENTS.md. "open" mea
 | No frame is reported as rendered unless its file exists, opens and has the expected size | **met in tests** | Unit tests and the 1,000-frame run with independent ffprobe frame counts [TESTED] (`endurance.md`). |
 | No engine is described as 16-bit until it has passed the check on that machine and version | **partly** | RawTherapee 5.13 passed on the default Mac (`endurance.md` preflight) [TESTED]. Photoshop: all milestone 2 rows "not run" [UNTESTED]; Adobe is labelled "8-bit final" without Photoshop (fakes only). |
 | Finals always come from the raws, never from preview pixels | **met in design** | [DESIGN] `docs/technical-guide.md` section 8; 1,000-frame run produced finals from raws [TESTED]. |
+| Lightroom Classic finals may be released | **open** | Needs the owner's decision in `docs/legal/lightroom-sdk.md`, one real export from the app, and Gate B of `docs/plans/lightroom-finals.md` before the "experimental" label goes. |
 | `core` has no I/O | **checked below** | See section 5. Enforced by `./scripts/test.sh` if a test or lint covers it; confirm there. |
 | No raw photos, tokens or personal paths are committed | **no finding in this scan** | Section 5. Details go to the owner in the report. |
 | `./scripts/test.sh` passes before merging to `develop` | **open for the release head** | Last recorded full run: 363 passes, 9 skips, 0 failures on 2026-12-28 (`milestone-3.md`). Re-run on the release head. |

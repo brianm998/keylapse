@@ -75,6 +75,23 @@ Lightroom took 4.1 s to start. Adding the 28 photos took 32 s, more than exporti
 
 **[UNTESTED]**: other cameras; long sequences; a catalog that already holds many photos; Windows. The other sliders, and cancelling and continuing, were tried later: see Gate A in [the plan](../plans/lightroom-finals.md).
 
+## Gate A: the built feature
+
+The owner ran Keylapse's own command line with Lightroom on 2027-01-01, with a real 43 MB catalog. All 13 checks passed in the second run, with no dialogs **[TESTED, once: Lightroom Classic 16.1, DNG Converter 19.1, Mac17,15, macOS 27.2]**.
+
+| Question | Result |
+|---|---|
+| Stored 16-bit and settings checks; previews match | passed |
+| 100 frames in chunks of 25, in one start | passed; 203 s with starting, closing and joining the video |
+| All nine sliders other than exposure, temperature and tint | passed |
+| 8-bit TIFF, JPEG and a portrait photo | passed |
+| A damaged raw | failed alone, with no dialog |
+| Cancel, then continue | passed |
+| Lightroom closes when asked | passed in 9 of 9 starts, the slowest after 9 s |
+| The user's catalog | unchanged, and opened again once, at the end |
+
+The first run failed: Lightroom asked about a catalog backup and stayed open. What was wrong, and what is still open, is under Gate A in [the plan](../plans/lightroom-finals.md).
+
 ## A catalog without the owner
 
 How can Keylapse get its own empty catalog with no clicks? Lightroom 16.1 contains no blank catalog, and the SDK 8.0 reference lists no call that makes one.

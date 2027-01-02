@@ -18,7 +18,7 @@ In CI (`package.yml`) notarization uses an App Store Connect API key instead of 
 
 The script checks, and stops on failure: every Mach-O file has an arm64 slice; (signed) every one has the hardened runtime flag; the app has the `com.apple.security.automation.apple-events` entitlement, `NSAppleEventsUsageDescription` and the right bundle ID; the dmg verifies. Compose Desktop's signing settings (`app/build.gradle.kts`) sign what Compose knows; the script then signs FFmpeg, ExifTool, Perl and all other programs itself, innermost first.
 
-Entitlements (`packaging/macos/entitlements.plist`): apple-events (Photoshop), plus allow-jit, allow-unsigned-executable-memory and disable-library-validation, which the Java runtime and the native libraries it unpacks at run time need. Nothing else.
+Entitlements (`packaging/macos/entitlements.plist`): apple-events (Photoshop and Lightroom Classic), plus allow-jit, allow-unsigned-executable-memory and disable-library-validation, which the Java runtime and the native libraries it unpacks at run time need. Nothing else.
 
 ## Status
 

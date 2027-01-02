@@ -1,6 +1,6 @@
 # Plan: Lightroom Classic as an export option
 
-Status, 2027-01-01: parts 1 to 5 are built and Gate A has passed; the rest is proposed. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
+Status, 2027-01-01: all six parts are built and Gate A has passed. Gate B and the owner's decision on [Adobe's developer terms](../legal/lightroom-sdk.md) are open. Evidence is in [the spike notes](../spikes/lightroom-classic.md).
 
 ## What the user gets
 
@@ -187,9 +187,9 @@ Done when:
 
 Testing: full.
 
-### Part 6: documents
+### Part 6: documents (done)
 
-Update the user guide (set up, export, common problems), the technical guide (Lightroom finals, pitfalls, its "Not tested" line), D5 and the backlog in `STARTUP.md`, and the spike notes with Gate A's results. Before release, read Adobe's SDK terms and record them in `docs/legal/`; the plug-in itself contains only our code.
+Update the user guide (set up, export, common problems), the technical guide (Lightroom finals, pitfalls, its "Not tested" line), D5 and the backlog in `STARTUP.md`, and the spike notes with Gate A's results. Adobe's developer terms are summarised in [docs/legal/lightroom-sdk.md](../legal/lightroom-sdk.md) for the owner to decide before release; the plug-in itself contains only our code.
 
 Testing: none.
 
@@ -199,7 +199,7 @@ One export of 1,000 frames or more with Lightroom, unattended. Record time, memo
 
 ## Order
 
-Parts 1 to 5 and Gate A are done. Then 6 and Gate B.
+Parts 1 to 6 and Gate A are done. Gate B is next.
 
 ## Speed, later
 

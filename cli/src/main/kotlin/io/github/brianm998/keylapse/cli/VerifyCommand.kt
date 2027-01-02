@@ -30,7 +30,7 @@ class VerifyCommand(
     private val engine by option("--engine", help = "rawtherapee or adobe. Default: chosen from what is installed and checked on this machine.")
     private val finals by option(
         "--finals",
-        help = "The program that makes the Adobe engine's finals: photoshop or lightroom. Lightroom Classic is new and still being tested: quit it first, " +
+        help = "The program that makes the Adobe engine's finals: photoshop or lightroom. Lightroom Classic is experimental: quit it first, " +
             "and leave it alone until the check has finished; your own catalog is opened again at the end. Default: chosen from what is installed and checked.",
     )
     private val workDir by option("--work-dir", help = "Folder for working files. Default: the cache folder. Must be outside the source folder.")

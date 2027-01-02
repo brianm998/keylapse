@@ -819,7 +819,7 @@ class ExportTest {
                 if (!photoshop) assertTrue(s.bitDepthWarning!!.contains("Install Photoshop"))
                 continue
             }
-            assertEquals(listOf(if (photoshop) "Photoshop" else "DNG Converter", "Lightroom Classic"), s.finalsChoices.map { it.title })
+            assertEquals(listOf(if (photoshop) "Photoshop" else "DNG Converter", "Lightroom Classic (experimental)"), s.finalsChoices.map { it.title })
             assertEquals(listOf(true, false), s.finalsChoices.map { it.selected }, "Lightroom is never the default")
             assertEquals(if (photoshop) "Photoshop" else null, s.engines.single().opens)
             if (!photoshop) {

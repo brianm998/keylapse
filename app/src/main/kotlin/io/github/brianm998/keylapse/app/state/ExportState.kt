@@ -774,7 +774,8 @@ class ExportController(
                 val own = if (t.status.option?.finalsProgram == FinalsProgram.PHOTOSHOP) "Photoshop" else "DNG Converter"
                 finalsChoices = listOf(
                     FinalsTick(null, own, t.status.bitDepth?.let(::depthWord), form.finals == null),
-                    FinalsTick(FinalsProgram.LIGHTROOM, LIGHTROOM_NAME, depthWord(lightroom.bitDepth), form.finals != null),
+                    // Experimental until the long run (Gate B of docs/plans/lightroom-finals.md) has passed.
+                    FinalsTick(FinalsProgram.LIGHTROOM, "$LIGHTROOM_NAME (experimental)", depthWord(lightroom.bitDepth), form.finals != null),
                 )
             } else if (form.finals != null && t.status.option?.engine == EngineKind.ADOBE) {
                 val own = if (t.status.option.finalsProgram == FinalsProgram.PHOTOSHOP) "Photoshop" else "DNG Converter"
