@@ -392,6 +392,8 @@ class CurvesTest {
         val app = AppState(backgroundScope)
         val dir = java.nio.file.Files.createTempDirectory("curves")
         app.open(dir.resolve("t.keylapse"), project(100, 2 to 3000.0, 5 to 6000.0, 9 to 4000.0))
+        app.setFrameFilter(io.github.brianm998.keylapse.app.state.FrameFilter.ALL)
+        app.setCurrentFrame(1)
         dragScene(app, LazyListState()) { scene, axis ->
             fun settle() = repeat(3) { scene.render().close() }
             fun drag(from: Int, to: Int, y: Float, escape: Boolean = false) {
