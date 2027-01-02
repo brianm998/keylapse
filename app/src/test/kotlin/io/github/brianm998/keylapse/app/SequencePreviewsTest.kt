@@ -244,6 +244,26 @@ class SequencePreviewsTest {
         } finally { blank.previews.close() }
     }
 
+    /** Runs every coroutine the moment it may run, inside the call that let it: a queue renders while it is being fed. */
+    private object AtOnce : CoroutineDispatcher() {
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) = block.run()
+    }
+
+    @Test
+    fun boostHoldsTheNormalQueueFromTheFirstFrameItIsGiven(@TempDir dir: Path) {
+        val parent = CoroutineScope(AtOnce + SupervisorJob())
+        val engine = Boostable(dir.resolve("out"))
+        val previews = SequencePreviews(
+            parent, PreviewCache(dir.resolve("cache"), 100_000_000), 64, { engine },
+            MutableStateFlow(project(sources(dir, 6), 6, otherSetUp = false)), boost = MutableStateFlow(true), playing = MutableStateFlow(false),
+        )
+        try {
+            previews.setViewer(Viewport(1, null, emptyList()))
+            val normal = previews.queuesOf("fake")!!.normal.statuses.value
+            assertEquals(listOf(1), normal.filterValues { it is io.github.brianm998.keylapse.render.preview.PreviewStatus.Ready }.keys.toList())
+        } finally { parent.cancel() }
+    }
+
     @Test
     fun oldPreviewFilesAreRemovedFromTheWorkingFolderOnly(@TempDir dir: Path) {
         val source = Files.createDirectory(dir.resolve("source"))
