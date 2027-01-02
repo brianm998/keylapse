@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import io.github.brianm998.keylapse.app.state.AppState
 import io.github.brianm998.keylapse.app.state.FrameFilter
 import io.github.brianm998.keylapse.app.state.PlaybackState
+import io.github.brianm998.keylapse.app.state.SequencePreview
+import io.github.brianm998.keylapse.app.state.SequencePreviewState
 import androidx.compose.ui.semantics.Role
 import io.github.brianm998.keylapse.app.thumbs.FrameBrowser
 import io.github.brianm998.keylapse.app.theme.KeylapseColors
@@ -97,8 +99,49 @@ private fun Transport(viewer: Viewer, browser: FrameBrowser?) {
     }
     Action("Loop", player.loop) { player.loop = !player.loop }
     BoostButton(viewer.app)
+    SequencePreviewControl(viewer.app)
     if (player.dropped > 0) Label("   ${player.dropped} dropped")
 }
+
+/**
+ * Preview Sequence: the button, and while it waits the progress with Play now and Cancel. The frames that failed are
+ * listed before and after playing; a click on a number goes to that frame. Only the first few numbers are shown.
+ */
+@Composable
+internal fun SequencePreviewControl(app: AppState) {
+    val state by app.sequencePreview.state.collectAsState()
+    Label("   ")
+    when (val s = state) {
+        is SequencePreviewState.Waiting -> {
+            Label("Preview Sequence: ${SequencePreview.waitingText(s)}  ")
+            Action("Play now") { app.sequencePreview.playNow() }
+            Action("Cancel") { app.sequencePreview.cancel() }
+            FailedFrames(app, s.failed)
+        }
+        is SequencePreviewState.Playing -> {
+            Label("Preview Sequence  ")
+            FailedFrames(app, s.failed)
+        }
+        is SequencePreviewState.Finished -> {
+            Action("Preview Sequence") { app.sequencePreview.request() }
+            FailedFrames(app, s.failed)
+        }
+        is SequencePreviewState.Idle -> {
+            Action("Preview Sequence") { app.sequencePreview.request() }
+            s.message?.let { Label("  $it") }
+        }
+    }
+}
+
+@Composable
+private fun FailedFrames(app: AppState, failed: List<Int>) {
+    if (failed.isEmpty()) return
+    Label("  ${SequencePreview.failedText(failed)}: ")
+    for (frame in failed.take(MAX_FAILED_SHOWN)) Action("$frame") { app.chooseFrame(frame) }
+    if (failed.size > MAX_FAILED_SHOWN) Label(" and ${failed.size - MAX_FAILED_SHOWN} more")
+}
+
+private const val MAX_FAILED_SHOWN = 8
 
 /** The Boost switch; the View menu item and its shortcut change the same state. Disabled with the reason when the engine lacks a control. */
 @Composable

@@ -10,6 +10,7 @@ import io.github.brianm998.keylapse.app.state.*
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.frame.ReferenceAreaOverlay
 import io.github.brianm998.keylapse.app.ui.right.DeflickerPanel
+import io.github.brianm998.keylapse.app.ui.right.StillJumping
 import io.github.brianm998.keylapse.app.ui.right.deflickerStatusLine
 import io.github.brianm998.keylapse.core.*
 import io.github.brianm998.keylapse.core.deflicker.*
@@ -46,6 +47,36 @@ class DeflickerPanelTest {
             assertEquals(Area(400, 200, 300, 150), area!!.pixels(800, 400))
         } finally {
             scene.close()
+        }
+    }
+
+    @Test
+    fun clickingAFrameThatStillJumpsSelectsIt() = runBlocking {
+        val root = Files.createTempDirectory("panel")
+        val source = Files.createDirectory(root.resolve("photos"))
+        val frames = (1..9).map { FrameRecord(Files.createFile(source.resolve("f$it")).fileName.toString(), 0, 0) }
+        val project = Project(source.toString(), frames, EngineRef("fake", "1.0"))
+        val app = AppState(this, saveFile = { _, _ -> })
+        val jumps = listOf(FrameJump(7, 0.2), FrameJump(3, 0.1))
+        val scene = ImageComposeScene(300, 200, Density(1f)) { KeylapseTheme { StillJumping(jumps) { app.chooseFrame(it) } } }
+        try {
+            app.open(root.resolve("p"), project)
+            scene.render().close()
+            // The first button is the worst frame; the second sits below it.
+            fun click(at: Offset) {
+                scene.sendPointerEvent(PointerEventType.Press, at)
+                scene.sendPointerEvent(PointerEventType.Release, at)
+                scene.render().close()
+            }
+            click(Offset(15f, 12f))
+            assertEquals(7, app.currentFrame.value)
+            assertEquals(setOf(7), app.selection.value.frames)
+            click(Offset(15f, 42f))
+            assertEquals(3, app.currentFrame.value)
+        } finally {
+            scene.close()
+            app.close()
+            root.toFile().deleteRecursively()
         }
     }
 

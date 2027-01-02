@@ -63,6 +63,9 @@ class AppState(
     internal val deflicker = DeflickerController(this, scope, lock)
 
     private val _sequence = lock.flow<OpenSequence?>(null)
+
+    /** Preview Sequence: waits for every picture, then plays from frame 1. */
+    val sequencePreview = SequencePreview({ _sequence.value?.project })
     private val _currentFrame = lock.flow(1)
     private val _selection = lock.flow(Selection())
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)
@@ -120,6 +123,7 @@ class AppState(
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
         _playback.value = PlaybackState.STOPPED
+        sequencePreview.reset()
         restartDwell()
     }
 
@@ -135,6 +139,7 @@ class AppState(
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
         _playback.value = PlaybackState.STOPPED
+        sequencePreview.reset()
         restartDwell()
         closeFrameWindow()
     }
@@ -369,6 +374,7 @@ class AppState(
     fun setPlayback(state: PlaybackState) = lock.locked {
         if (_playback.value == state) return@locked
         _playback.value = state
+        sequencePreview.playbackChanged(state)
         restartDwell()
     }
 

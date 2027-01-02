@@ -35,6 +35,7 @@ import io.github.brianm998.keylapse.render.RenderEvent
 import io.github.brianm998.keylapse.render.RenderJournal
 import io.github.brianm998.keylapse.render.RenderStage
 import io.github.brianm998.keylapse.core.deflicker.Smoothing
+import io.github.brianm998.keylapse.core.deflicker.lines
 import io.github.brianm998.keylapse.render.deflicker.DeflickerRun
 import io.github.brianm998.keylapse.render.preview.PreviewCache
 import io.github.brianm998.keylapse.verify.BitDepthVerdict
@@ -210,6 +211,10 @@ class RenderRunner(
                 err("Warning: $summary, missed by ${maxOf(0.0, rms - options.tolerance)} EV. Keeping the best measured settings.")
                 if (result.clamped.isNotEmpty()) err("Exposure clamped on frames ${result.clamped.joinToString()}")
             } else out(summary)
+            result.analysis.flicker?.let { f ->
+                f.lines().forEach { out(it) }
+                if (f.stillJumping.isNotEmpty()) out("Frames still jumping, worst first: " + f.stillJumping.joinToString { "${it.frame} (${"%.3f".format(java.util.Locale.ROOT, it.jumpEv)} EV)" })
+            }
             val snapshot = Project(
                 sourceFolder = source.toString(),
                 frames = sequence.frames.map {

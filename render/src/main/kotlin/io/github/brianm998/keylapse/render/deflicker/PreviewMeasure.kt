@@ -4,6 +4,7 @@ import io.github.brianm998.keylapse.core.deflicker.Area
 import io.github.brianm998.keylapse.core.deflicker.RelativeArea
 import io.github.brianm998.keylapse.core.deflicker.Luminance
 import io.github.brianm998.keylapse.core.deflicker.measureLuminance
+import io.github.brianm998.keylapse.core.deflicker.measureRegions
 import io.github.brianm998.keylapse.engine.FrameJob
 import io.github.brianm998.keylapse.render.preview.PreviewQueue
 import io.github.brianm998.keylapse.render.preview.ProxyRunFailed
@@ -29,6 +30,8 @@ internal class PreviewMeasure(
         jobs: List<FrameJob>,
         failures: MutableMap<Int, String>,
         report: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
+        /** Gets each measured frame's region values (see [measureRegions]) from the same decode. */
+        regions: MutableMap<Int, DoubleArray>? = null,
     ): Map<Int, Double> {
         val values = mutableMapOf<Int, Double>()
         var done = 0
@@ -51,8 +54,13 @@ internal class PreviewMeasure(
                     when (status) {
                         is PreviewStatus.Failed -> failures[index] = status.reason
                         is PreviewStatus.Ready -> try {
-                            when (val value = measurePreview(status.file, edge, options.reference, options.area)) {
-                                is Luminance.Value -> values[index] = value.ev
+                            val p = decodePreview(status.file, edge)
+                            val whole = options.reference?.pixels(p.width, p.height) ?: options.area
+                            when (val value = measureLuminance(p.samples, p.width, p.height, whole)) {
+                                is Luminance.Value -> {
+                                    values[index] = value.ev
+                                    if (regions != null) regions[index] = measureRegions(p.samples, p.width, p.height, whole)
+                                }
                                 is Luminance.Insufficient -> failures[index] = "too few usable pixels (" + value.usablePixels + ")"
                             }
                         } catch (e: IOException) {
