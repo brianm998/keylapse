@@ -136,6 +136,10 @@ class SliderLadderEngineTest {
     @Test
     fun aLadderIsNeverUsedForAnotherFrameBoostStateOrOtherValues(@TempDir dir: Path) = runBlocking {
         val r = rig(dir)
+        // Ladder calls are held while an absence is checked, so a rebuilt ladder cannot turn up in between.
+        var hold: CompletableDeferred<Unit>? = null
+        fun open() { hold?.complete(Unit); r.engine.gateLadder = null; hold = null }
+        fun close() { val h = CompletableDeferred<Unit>(); hold = h; r.engine.gateLadder = h }
         try {
             until("the ladder is ready") { r.ladder(2) != null }
             assertNull(r.ladder(1), "another frame")
@@ -149,6 +153,7 @@ class SliderLadderEngineTest {
             v.endDrag()
             v.boostActive = false
             // Another control changed: the old rungs no longer belong to the frame.
+            close()
             r.edit(r.tint, 20.0)
             assertNull(r.ladder(2), "other values")
             val calls = r.engine.ladders().size
@@ -159,18 +164,21 @@ class SliderLadderEngineTest {
             until("a drag render, not a ladder picture") { r.engine.proxyRenders().any { it.size == 1 } }
             w.endDrag()
             // The ladders are prepared again once the edit rests.
+            open()
             until("new ladders") { r.engine.ladders().size > calls && r.ladder(2) != null }
             // A frame change: the new frame gets its own ladder and the old rungs go.
+            close()
             r.app.setCurrentFrame(3)
             r.previews.setViewer(Viewport(3, null, emptyList()))
             assertNull(r.ladder(3))
+            open()
             until("the ladder of frame 3") { r.ladder(3) != null }
             assertNull(r.ladder(2), "the frame's old rungs are dropped")
             // Boost on: the rungs are rendered with the boost values.
             r.boost.value = true
             until("boosted ladders") { r.ladder(3, boosted = true) != null }
             assertNull(r.ladder(3), "unboosted rungs are not offered once the boosted ones are made")
-        } finally { r.previews.close() }
+        } finally { open(); r.previews.close() }
     }
 
     @Test
