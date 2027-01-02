@@ -6,6 +6,10 @@
 
 The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_NUMBER`). Installers and the command-line tool (`keylapse --version`) read it. Release builds can override it with `-Pkeylapse.version`. `scripts/bump-version.sh <version> <build>` writes both files.
 
+### Fixed
+
+- Portrait photos no longer lie on their side in Adobe previews and in 8-bit TIFF and JPEG finals made by DNG Converter alone: all eight EXIF orientations are turned upright, also from proxies. Landscape output is unchanged, byte for byte. Cached Adobe previews are rendered again once, and an 8-bit DNG Converter export stopped before this change has to be started again. **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, copies of one 24 MP Sony ILCE-9 ARW with the tag set by ExifTool, 2027-01-01]**; Photoshop and other cameras **[UNTESTED]**.
+
 ### Added
 
 - Export progress, part 6 of 6: the end view opens the results. The video's path plays it in the default player, the photo folder's path opens the folder, and **Show in Finder** (Show in File Explorer, Show in folder) shows the video in its folder. Only finished results have links; a missing file or a failing program is said under the path and the dialog stays open. Commands per system: `open` and `open -R` on a Mac, `java.awt.Desktop` and `explorer.exe /select,` on Windows (its exit code is not read), `xdg-open` and the `FileManager1.ShowItems` D-Bus call with the parent folder as fallback on Linux. The commands are tested on any host with spaces, quotes, commas and non-ASCII letters, and the dialog offscreen with a recording opener **[TESTED]**; opening for real on each system **[UNTESTED]**.

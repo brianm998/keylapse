@@ -45,6 +45,12 @@ class AdobeEngine(
 ) : RawEngine {
     override val id = "adobe"
 
+    /** 2: previews are turned upright by the camera's orientation. */
+    override val previewRevision = 2
+
+    /** The same change, in the finals DNG Converter makes. Photoshop's and Lightroom's did not change. */
+    override val finalsRevision get() = if (photoshop == null && lightroom == null) 2 else 1
+
     private val executable: Path? get() = install?.app?.resolve("Contents")?.resolve("MacOS")?.resolve("Adobe DNG Converter")
 
     val hasFastPreviews: Boolean get() = executable?.let { Files.isRegularFile(it) } == true

@@ -132,6 +132,15 @@ interface RawEngine {
     /** "adobe", "rawtherapee", ... */
     val id: String
 
+    /**
+     * Raised when Keylapse itself changes what a preview of the same source, settings and engine version looks like,
+     * so that cached previews made before the change are not used again. 1 leaves the cache key as it always was.
+     */
+    val previewRevision: Int get() = 1
+
+    /** The same for finals: an export stopped before the change cannot be continued after it. */
+    val finalsRevision: Int get() = 1
+
     suspend fun detect(): Detection
 
     /**

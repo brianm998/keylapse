@@ -21,6 +21,8 @@ data class PreviewKey(
     val previewSize: Int,
     /** What the picture was rendered from. A picture from a proxy never answers a request for a full one. */
     val input: PreviewInput = PreviewInput.Full,
+    /** [io.github.brianm998.keylapse.engine.RawEngine.previewRevision] of the engine. */
+    val revision: Int = 1,
 ) {
     /** A stable text form: settings sorted by name, doubles written exactly. */
     val canonical: String by lazy {
@@ -34,6 +36,8 @@ data class PreviewKey(
             append("preview=").append(previewSize).append('\n')
             // Written only for proxies, so the key of a full raw (and its cached preview) is as before.
             if (input is PreviewInput.Proxy) append("input=proxy:").append(input.factor).append(":format").append(input.formatVersion).append('\n')
+            // Written only when raised, so the cached previews of the other engines stay valid.
+            if (revision != 1) append("revision=").append(revision).append('\n')
             for ((name, value) in settings.toSortedMap()) {
                 append("set ").append(name.length).append(':').append(name).append('=')
                 when (value) {
@@ -55,6 +59,7 @@ data class PreviewKey(
         /** Reads the source's size and modified time. Throws [java.io.IOException] if the source is missing. */
         fun of(
             job: FrameJob, engineId: String, engineVersion: String, previewSize: Int, input: PreviewInput = PreviewInput.Full,
+            revision: Int = 1,
         ): PreviewKey = PreviewKey(
             source = job.source.toAbsolutePath().normalize().toString(),
             sourceSize = Files.size(job.source),
@@ -64,6 +69,7 @@ data class PreviewKey(
             settings = job.settings,
             previewSize = previewSize,
             input = input,
+            revision = revision,
         )
     }
 }

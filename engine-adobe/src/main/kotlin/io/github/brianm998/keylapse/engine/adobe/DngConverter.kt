@@ -22,7 +22,11 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
+import javax.imageio.ImageTypeSpecifier
 import javax.imageio.ImageWriteParam
+import javax.imageio.ImageWriter
+import javax.imageio.metadata.IIOMetadata
+import javax.imageio.metadata.IIOMetadataNode
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -45,7 +49,10 @@ sealed interface DngOutput {
     /** A full-size 8-bit RGB TIFF, labelled [DngConverter.EIGHT_BIT_LABEL]. */
     data object EightBitFinal : DngOutput
 
-    /** The converter's own full-size JPEG, moved into place unchanged and labelled [DngConverter.EIGHT_BIT_LABEL]. */
+    /**
+     * The converter's own full-size JPEG, labelled [DngConverter.EIGHT_BIT_LABEL]. It is moved into place unchanged,
+     * unless the camera was turned: then it has to be turned upright and compressed once more.
+     */
     data object JpegFinal : DngOutput
 }
 
@@ -62,6 +69,8 @@ sealed interface DngOutput {
  * A source the converter rejects outright (unsupported type, or missing) makes it exit before converting
  * anything in the batch [TESTED: 19.1, Apple silicon, macOS 27.2]. That frame fails and the rest run again.
  * A damaged file of a supported type fails alone [TESTED: same].
+ *
+ * The JPEG inside the DNG ignores the camera's orientation, so every output is turned upright here ([DngOrientation]).
  */
 class DngConverter(
     private val converter: List<String>,
@@ -221,11 +230,23 @@ class DngConverter(
             if (info.format != ImageFormat.JPEG || info.bitsPerSample != 8 || info.channels != 3) return failed("Preview is not an 8-bit RGB JPEG: $info")
             val image = ImageIO.read(jpg.toFile()) ?: return failed("The preview JPEG cannot be decoded")
             if (image.width != info.width || image.height != info.height) return failed("The preview JPEG does not match its header")
+            val orientation = try {
+                DngOrientation.read(dng)
+            } catch (e: IOException) {
+                return failed("Cannot read the orientation in ${dng.fileName}: ${e.message}")
+            }
             val target = when (output) {
-                is DngOutput.Preview -> resultDir.resolve("frame-${frame.index}.jpg").also { writeJpeg(shrink(image, output.longEdge), it) }
-                DngOutput.EightBitFinal -> resultDir.resolve("frame-${frame.index}.tif").also { writeTiff(image, it) }
-                // Never decoded and compressed again: the extracted file itself is the final.
-                DngOutput.JpegFinal -> resultDir.resolve("frame-${frame.index}.jpg").also { Files.move(jpg, it, StandardCopyOption.REPLACE_EXISTING) }
+                is DngOutput.Preview -> resultDir.resolve("frame-${frame.index}.jpg").also {
+                    writeJpeg(DngOrientation.upright(shrink(image, output.longEdge), orientation), it)
+                }
+                DngOutput.EightBitFinal -> resultDir.resolve("frame-${frame.index}.tif").also {
+                    writeTiff(DngOrientation.upright(toRgb(image), orientation), it)
+                }
+                DngOutput.JpegFinal -> resultDir.resolve("frame-${frame.index}.jpg").also {
+                    // An upright photo is never compressed again: the extracted file itself is the final.
+                    if (orientation == DngOrientation.UPRIGHT) Files.move(jpg, it, StandardCopyOption.REPLACE_EXISTING)
+                    else writeJpeg(DngOrientation.upright(toRgb(image), orientation), it, FINAL_JPEG_QUALITY, fullColour = true)
+                }
             }
             val check = OutputProbe.probe(target)
             if (check is ProbeResult.Invalid) return failed("Output failed its check: ${check.reason}")
@@ -247,6 +268,10 @@ class DngConverter(
         private val FAILURE = Regex("""\*\*\* Error: Failed to convert '([^']*)'""")
         private val REFUSAL = Regex("""\*\*\* Error: (?:Not a supported|Invalid) source file: "(.*)" \*\*\*""")
         private const val MAX_STALLS_IN_A_ROW = 3
+        private const val PREVIEW_JPEG_QUALITY = 0.92f
+
+        /** For a turned JPEG final, which is compressed a second time: high enough that it does not show. */
+        private const val FINAL_JPEG_QUALITY = 0.98f
 
         /** Names the converter said it failed on. The GPU warning and other lines are ignored. */
         fun failedNames(log: Path): Set<String> =
@@ -285,19 +310,34 @@ class DngConverter(
             return out
         }
 
-        private fun writeJpeg(image: BufferedImage, target: Path) {
+        /** [fullColour] keeps the colour at full resolution (4:4:4), as the converter's own JPEG does; Java's default halves it. */
+        private fun writeJpeg(image: BufferedImage, target: Path, quality: Float = PREVIEW_JPEG_QUALITY, fullColour: Boolean = false) {
             val writer = ImageIO.getImageWritersByFormatName("jpg").next()
             val param = writer.defaultWriteParam.apply {
                 compressionMode = ImageWriteParam.MODE_EXPLICIT
-                compressionQuality = 0.92f
+                compressionQuality = quality
             }
+            val rgb = toRgb(image)
+            val metadata = if (fullColour) fullColourMetadata(writer, rgb, param) else null
             Files.newOutputStream(target).use { stream ->
                 ImageIO.createImageOutputStream(stream).use { out ->
                     writer.output = out
-                    writer.write(null, IIOImage(toRgb(image), null, null), param)
+                    writer.write(null, IIOImage(rgb, null, metadata), param)
                 }
             }
             writer.dispose()
+        }
+
+        private fun fullColourMetadata(writer: ImageWriter, image: BufferedImage, param: ImageWriteParam): IIOMetadata {
+            val metadata = writer.getDefaultImageMetadata(ImageTypeSpecifier(image), param)
+            val root = metadata.getAsTree(metadata.nativeMetadataFormatName) as IIOMetadataNode
+            val components = root.getElementsByTagName("componentSpec")
+            for (i in 0 until components.length) (components.item(i) as IIOMetadataNode).run {
+                setAttribute("HsamplingFactor", "1")
+                setAttribute("VsamplingFactor", "1")
+            }
+            metadata.setFromTree(metadata.nativeMetadataFormatName, root)
+            return metadata
         }
 
         /** A full-size 8-bit TIFF. The 8-bit class is allowed here only because this route is labelled 8-bit. */
