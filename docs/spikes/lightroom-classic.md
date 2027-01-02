@@ -73,7 +73,7 @@ Lightroom took 4.1 s to start. Adding the 28 photos took 32 s, more than exporti
 - The first report failed both preview rows (worst median 2.10 against a limit of 2), for Photoshop as well as Lightroom. The script had compared full-size images, while guide 8.3 says to shrink them first. It was corrected and the same files were measured again.
 - Photoshop was much slower than the 1 s per frame in guide section 1, which came from a 12-megapixel camera. Lightroom was still open during the Photoshop part. Repeat the timing before promising a speed gain.
 
-**[UNTESTED]**: other cameras; long sequences; controls beyond exposure, temperature and tint; a catalog that already holds many photos; cancelling and continuing; Windows.
+**[UNTESTED]**: other cameras; long sequences; a catalog that already holds many photos; Windows. The other sliders, and cancelling and continuing, were tried later: see Gate A in [the plan](../plans/lightroom-finals.md).
 
 ## A catalog without the owner
 
@@ -94,7 +94,7 @@ Lightroom's start-up settings name the catalog it loads next, and after the firs
 
 Tested with Lightroom Classic 16.1, catalog version 1504001, Apple M5 Ultra, macOS 27.2, 2027-01-01. The source of the structure was the throwaway catalog, which Lightroom itself had made.
 
-**[UNTESTED]**: building from a large or old catalog, or after a Lightroom update that the user's catalog has not had yet; opening the user's catalog again afterwards; a user who has no catalog. Because the plug-in failed to start once (with the rejected build that copied more settings), Keylapse must treat "not ready in time" as a normal error with clear guidance.
+**[UNTESTED]**: building from a catalog of several gigabytes or an old one, or after a Lightroom update that the user's catalog has not had yet; a user who has no catalog. Building from a real 43 MB catalog and opening it again afterwards passed later, in Gate A of [the plan](../plans/lightroom-finals.md). Because the plug-in failed to start once (with the rejected build that copied more settings), Keylapse must treat "not ready in time" as a normal error with clear guidance.
 
 To repeat it, quit Lightroom and run `python3 scripts/spikes/lightroom/spike.py catalog`. It builds a new catalog and starts Lightroom three times (`--tries N`), and asks which dialogs appeared. Photoshop is not used. It reads only the throwaway catalog, never a real one.
 
