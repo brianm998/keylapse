@@ -383,6 +383,9 @@ class ExportController(
     private var lastResults: List<EngineResult> = emptyList()
 
     /** The names the controller made itself, and what they were made from; a name equal to its own is not edited by the user. */
+    /** Guards every read-modify-write of the form together with the default-name bookkeeping (autoKey, autoFile). */
+    private val formLock = Any()
+
     private var autoFile: String? = null
     private var autoPhotos: String? = null
     private var autoKey: Pair<String, String>? = null
@@ -446,9 +449,6 @@ class ExportController(
     }
 
     // ---- the dialog ----
-
-    /** Guards every read-modify-write of the form together with the default-name bookkeeping (autoKey, autoFile). */
-    private val formLock = Any()
 
     fun open() {
         val seq = app.sequence.value
