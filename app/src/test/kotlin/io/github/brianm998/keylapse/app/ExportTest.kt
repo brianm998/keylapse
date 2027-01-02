@@ -901,6 +901,8 @@ class ExportTest {
         gate.await()
         c.cancel()
         job.join()
+        // The job can have ended just before the cancel shows, and then join does not wait for it.
+        until("the cancel to show") { c.run.value is ExportRun.Cancelled }
         assertTrue(assertIs<ExportRun.Cancelled>(c.run.value).canContinue)
         assertTrue(c.programNotes.value.isEmpty(), "the note about stopping goes when it has stopped")
         r.encoder.beforeEncode = {}
