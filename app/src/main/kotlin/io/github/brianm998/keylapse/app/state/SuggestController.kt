@@ -212,7 +212,12 @@ class SuggestController(
             return EditResult.Rejected("The project changed. Suggest again.")
         }
         val result = app.execute(command)
-        if (result !is EditResult.Rejected) stop()
+        if (result !is EditResult.Rejected) {
+            stop()
+            // Show the new keyframes: the keypoint view. The current frame and the frame window are left as they are.
+            app.setPlayback(PlaybackState.STOPPED)
+            app.showKeyframes()
+        }
         return result
     }
 

@@ -5,7 +5,10 @@ import io.github.brianm998.keylapse.app.TestRig
 import io.github.brianm998.keylapse.app.invented
 import io.github.brianm998.keylapse.app.state.EditCommand
 import io.github.brianm998.keylapse.app.state.EditResult
+import io.github.brianm998.keylapse.app.state.FrameFilter
+import io.github.brianm998.keylapse.app.state.PlaybackState
 import io.github.brianm998.keylapse.app.state.SuggestController
+import io.github.brianm998.keylapse.app.state.ViewMode
 import io.github.brianm998.keylapse.app.state.keyframeFrames
 import io.github.brianm998.keylapse.app.theme.KeylapseTheme
 import io.github.brianm998.keylapse.app.ui.left.LeftPanelActions
@@ -127,6 +130,77 @@ class SuggestDialogTest {
         assertEquals(plan, keyframeFrames(r.app.sequence.value!!.project.keyframes))
         r.app.undo()
         assertEquals(emptyList(), keyframeFrames(r.app.sequence.value!!.project.keyframes))
+    }
+
+    @Test fun acceptingAnImportedFoldersSuggestionShowsTheKeypointViewAndStopsPlayback() = runBlocking {
+        val r = rig(300)
+        val c = SuggestController(r.scope, r.session)
+        r.session.importFolder(r.source).join()
+        c.ready()
+        r.app.setViewMode(ViewMode.COMPARE)
+        r.app.setCurrentFrame(7)
+        r.app.setPlayback(PlaybackState.PLAYING)
+        val before = r.app.history.value!!.entries.size
+        assertIs<EditResult.Applied>(c.apply())
+        assertEquals(ViewMode.GRID, r.app.viewMode.value)
+        assertEquals(FrameFilter.KEYFRAMES, r.app.frameFilter.value)
+        assertEquals(PlaybackState.STOPPED, r.app.playback.value)
+        assertEquals(7, r.app.currentFrame.value)
+        assertEquals(before + 1, r.app.history.value!!.entries.size)
+        r.app.undo()
+        assertEquals(before, r.app.history.value!!.entries.size)
+        assertEquals(ViewMode.GRID, r.app.viewMode.value)
+        assertEquals(FrameFilter.KEYFRAMES, r.app.frameFilter.value)
+    }
+
+    @Test fun acceptingWithAddAndWithReplaceShowsTheKeypointViewOnAProjectWithKeyframes() = runBlocking {
+        for (mode in EditCommand.SuggestMode.entries) {
+            val r = rig(300)
+            val c = SuggestController(r.scope, r.session)
+            r.session.importFolder(r.source).join()
+            c.ready()
+            c.skip()
+            r.app.execute(EditCommand.AddKeyframe(exposure, 10, SettingValue.Numeric(0.5)))
+            r.app.setFrameFilter(FrameFilter.ALL)
+            r.app.setViewMode(ViewMode.COMPARE)
+            assertTrue(c.open())
+            c.ready()
+            c.setMode(mode)
+            assertIs<EditResult.Applied>(c.apply())
+            assertEquals(ViewMode.GRID, r.app.viewMode.value, "$mode")
+            assertEquals(FrameFilter.KEYFRAMES, r.app.frameFilter.value, "$mode")
+        }
+    }
+
+    @Test fun skipAndARejectedSuggestionLeaveTheViewFilterAndPlaybackAlone() = runBlocking {
+        val r = rig(300)
+        val c = SuggestController(r.scope, r.session)
+        r.session.importFolder(r.source).join()
+        c.ready()
+        r.app.setViewMode(ViewMode.COMPARE)
+        r.app.setPlayback(PlaybackState.PLAYING)
+        // Rejected: no slider ticked.
+        c.form.value.controls.toList().forEach { c.toggle(it) }
+        assertIs<EditResult.Rejected>(c.apply())
+        assertEquals(ViewMode.COMPARE, r.app.viewMode.value)
+        assertEquals(FrameFilter.ALL, r.app.frameFilter.value)
+        assertEquals(PlaybackState.PLAYING, r.app.playback.value)
+        c.skip()
+        assertEquals(ViewMode.COMPARE, r.app.viewMode.value)
+        assertEquals(FrameFilter.ALL, r.app.frameFilter.value)
+        assertEquals(PlaybackState.PLAYING, r.app.playback.value)
+    }
+
+    @Test fun acceptingKeepsTheFrameWindowPoppedOut() = runBlocking {
+        val r = rig(300)
+        val c = SuggestController(r.scope, r.session)
+        r.session.importFolder(r.source).join()
+        c.ready()
+        r.app.openFrameWindow()
+        assertIs<EditResult.Applied>(c.apply())
+        assertTrue(r.app.frameDetached.value)
+        assertEquals(ViewMode.GRID, r.app.viewMode.value)
+        assertEquals(FrameFilter.KEYFRAMES, r.app.frameFilter.value)
     }
 
     @Test fun skippingLeavesTheProjectAndHistoryAsTheyWere() = runBlocking {

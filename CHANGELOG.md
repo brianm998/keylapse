@@ -6,6 +6,10 @@
 
 The version is 1.0.0, kept in the `VERSION` file (the build number is in `BUILD_NUMBER`). Installers and the command-line tool (`keylapse --version`) read it. Release builds can override it with `-Pkeylapse.version`. `scripts/bump-version.sh <version> <build>` writes both files.
 
+### Changed
+
+- Accepting Suggest Keyframes (Add to them or Replace them) stops playback and shows the keypoint view, Grid with the Keyframes filter on. Skip and a refused suggestion change nothing. **[DESIGN]**; real-screen use **[UNTESTED]**.
+
 ### Fixed
 
 - Portrait photos no longer lie on their side in Adobe previews and in 8-bit TIFF and JPEG finals made by DNG Converter alone: all eight EXIF orientations are turned upright, also from proxies. Landscape output is unchanged, byte for byte. Cached Adobe previews are rendered again once, and an 8-bit DNG Converter export stopped before this change has to be started again. **[TESTED: DNG Converter 19.1, Apple M5 Ultra, macOS 27.2, copies of one 24 MP Sony ILCE-9 ARW with the tag set by ExifTool, 2027-01-01]**; Photoshop and other cameras **[UNTESTED]**.
