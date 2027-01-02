@@ -49,6 +49,8 @@ fun shortcuts(meta: Boolean, app: AppState, nextEngine: () -> Unit = {}, updateA
         ) { if (app.frameDetached.value) app.closeFrameWindow() else app.openFrameWindow() },
         Shortcut("View", "Next engine", chord(Key.E)) { nextEngine() },
         Shortcut("View", "Boost", chord(Key.B)) { app.toggleBoost() },
+        // The same switch as the Deflicker button on the playback bar; no shortcut key.
+        Shortcut("View", "Show Deflicker", null, enabled = { app.hasDeflickerOffsets() }) { app.toggleDeflicker() },
         Shortcut("View", "Toggle left panel", chord(Key.L)) { toggle(Area.LEFT) },
         Shortcut("View", "Toggle right panel", chord(Key.R)) { toggle(Area.RIGHT) },
         Shortcut("View", "Toggle curves", chord(Key.J)) { toggle(Area.CURVES) },

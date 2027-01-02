@@ -65,7 +65,7 @@ class AppState(
     private val _sequence = lock.flow<OpenSequence?>(null)
 
     /** Preview Sequence: waits for every picture, then plays from frame 1. */
-    val sequencePreview = SequencePreview({ _sequence.value?.project }, runs = deflicker, scope = scope)
+    val sequencePreview = SequencePreview({ _sequence.value?.project }, runs = deflicker, scope = scope, uncorrected = { deflickerOff && hasDeflickerOffsets() })
     private val _currentFrame = lock.flow(1)
     private val _selection = lock.flow(Selection())
     private val _viewMode = MutableStateFlow(ViewMode.FRAME)
@@ -76,6 +76,7 @@ class AppState(
     private val _frameFilter = lock.flow(FrameFilter.ALL)
     private val _boost = lock.flow(false)
     private val _boostBlocked = MutableStateFlow<String?>(null)
+    private val _deflickerShown = lock.flow(true)
 
     val sequence: StateFlow<OpenSequence?> = _sequence
     val currentFrame: StateFlow<Int> = _currentFrame
@@ -104,6 +105,16 @@ class AppState(
      */
     val boost: StateFlow<Boolean> = _boost
 
+    /**
+     * Deflicker: whether the pictures of the Frame view and of playback carry the deflicker correction. A view setting
+     * only, like [boost]: outside [History] and [Project], never saved. It is on whenever a sequence opens or closes,
+     * a deflicker run is applied, the offsets are cleared, or the active engine has no offsets.
+     */
+    val deflickerShown: StateFlow<Boolean> = _deflickerShown
+
+    /** True when the Frame view and playback show the pictures without the correction. */
+    val deflickerOff: Boolean get() = !_deflickerShown.value
+
     /** Why Boost cannot be used (the engine lacks a control), or null when it can. */
     val boostBlocked: StateFlow<String?> = _boostBlocked
 
@@ -128,6 +139,7 @@ class AppState(
         _selection.value = Selection()
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
+        _deflickerShown.value = true
         _playback.value = PlaybackState.STOPPED
         sequencePreview.reset()
         restartDwell()
@@ -166,6 +178,7 @@ class AppState(
         _selection.value = Selection()
         _frameFilter.value = FrameFilter.ALL
         _boost.value = false
+        _deflickerShown.value = true
         _playback.value = PlaybackState.STOPPED
         sequencePreview.reset()
         restartDwell()
@@ -217,6 +230,7 @@ class AppState(
         if (gesture) gestureFirst = false
         val name = if (otherRemoved) "${command.name} (also in other engines)" else command.name
         publish(h.record(command, result, clock.millis(), window, from = current.engine, name = name), result)
+        if (command is EditCommand.ApplyDeflicker || command is EditCommand.ClearDeflicker) _deflickerShown.value = true
         EditResult.Applied
     }
 
@@ -247,6 +261,7 @@ class AppState(
         val next = seq.project.withEngine(engine)
         _sequence.value = seq.copy(project = next)
         deflicker.reset(next.analysis)
+        if (next.deflicker.offsets.isEmpty()) _deflickerShown.value = true
         pruneSelection()
         restartDwell()
         saver.markChanged()
@@ -392,6 +407,19 @@ class AppState(
 
     fun toggleBoost() = setBoost(!_boost.value)
 
+    /** Whether the active engine has deflicker offsets to show or hide. */
+    fun hasDeflickerOffsets(): Boolean = _sequence.value?.project?.deflicker?.offsets?.isNotEmpty() == true
+
+    /** Shows or hides the deflicker correction in the Frame view and playback; always on when there are no offsets. */
+    fun setDeflickerShown(on: Boolean) {
+        lock.locked {
+            _deflickerShown.value = on || !hasDeflickerOffsets()
+            sequencePreview.settingChanged()
+        }
+    }
+
+    fun toggleDeflicker() = setDeflickerShown(!_deflickerShown.value)
+
     /** Set by the interface from the engine in use. A reason turns Boost off and keeps it off. */
     fun setBoostBlocked(reason: String?) {
         _boostBlocked.value = reason
@@ -449,6 +477,7 @@ class AppState(
         if (before.engine.id != shown.engine.id) restartDwell()
         if (before.engine.id != shown.engine.id || (resetDeflicker && shown.analysis != before.analysis)) deflicker.reset(shown.analysis)
         pruneSelection()
+        if (shown.deflicker.offsets.isEmpty()) _deflickerShown.value = true
         saver.markChanged()
     }
 }

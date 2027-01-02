@@ -72,7 +72,7 @@ internal fun Playback(
 private fun Idle(browser: FrameBrowser?) {
     val position = browser?.let { "${it.current} / ${it.count}" } ?: "– / –"
     Label("Play      |‹      ›|        frame index: $position")
-    if (browser != null) BoostButton(browser.app)
+    if (browser != null) { BoostButton(browser.app); DeflickerButton(browser.app) }
 }
 
 @Composable
@@ -104,6 +104,7 @@ private fun Transport(viewer: Viewer, browser: FrameBrowser?, updateAndPreview: 
     }
     Action("Loop", player.loop) { player.loop = !player.loop }
     BoostButton(viewer.app)
+    DeflickerButton(viewer.app)
     SequencePreviewControl(viewer.app, updateAndPreview)
     if (player.dropped > 0) Label("   ${player.dropped} dropped")
 }
@@ -175,6 +176,21 @@ internal fun BoostButton(app: AppState) {
         Action("Boost", on, Role.Switch) { app.toggleBoost() }
     }
     if (blocked != null) Label("  $blocked")
+}
+
+/**
+ * The Deflicker switch: the Frame view and playback show the corrected pictures (on) or the same edit without the
+ * deflicker correction (off). A view setting only. Dimmed and inert while the active engine has no offsets.
+ */
+@Composable
+internal fun DeflickerButton(app: AppState) {
+    val shown by app.deflickerShown.collectAsState()
+    val open by app.sequence.collectAsState()
+    val usable = open?.project?.deflicker?.offsets?.isNotEmpty() == true
+    Label("  ")
+    Box(Modifier.alpha(if (usable) 1f else 0.4f)) {
+        Action("Deflicker", shown && usable, Role.Switch) { if (usable) app.toggleDeflicker() }
+    }
 }
 
 /** The `All frames | Keyframes` segmented control, with the number of frames shown beside it when the filter is on. It is a view setting only. */

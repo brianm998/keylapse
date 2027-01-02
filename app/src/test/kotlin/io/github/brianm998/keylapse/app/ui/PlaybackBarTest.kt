@@ -121,6 +121,47 @@ class PlaybackBarTest {
     }
 
     @Test
+    fun theDeflickerSwitchFitsAtTheMinimumWidthOnOrOffAndIsInertWithoutOffsets() = runTestAndWait {
+        val app = AppState(backgroundScope, saveFile = { _, _ -> })
+        app.open(java.nio.file.Files.createTempDirectory("pb").resolve("t.keylapse"),
+            twoEngines().withDeflicker(DeflickerLayer(mapOf(1 to 0.1)), null))
+        val viewer = io.github.brianm998.keylapse.app.ui.frame.Viewer(app, 30, backgroundScope)
+        val progress = kotlinx.coroutines.flow.MutableStateFlow(mapOf("rawtherapee" to EngineProgress(12, 18, 0)))
+        val sceneWork = SceneWork()
+        val scene = ImageComposeScene(640, 34, Density(1f), coroutineContext = kotlinx.coroutines.Dispatchers.Unconfined + sceneWork) {
+            KeylapseTheme {
+                rememberBrowser(app)?.let { browser ->
+                    val model = remember { EngineSwitchModel(app, progress) { id -> app.switchEngine(EngineRef(id, "1")) } }
+                    Box(Modifier.focusRequester(browser.focus).focusable()) { Playback(viewer, browser, model) }
+                }
+            }
+        }
+        try {
+            fun settle() = repeat(4) { scene.render().close() }
+            settle()
+            val on = filled(scene, 640)
+            assertTrue(on.isNotEmpty() && on.last().last <= 640 - 14, "the selector fits with the switch on: $on")
+            app.setDeflickerShown(false)
+            settle()
+            val off = filled(scene, 640)
+            assertEquals(on.map { it.first }.size, off.map { it.first }.size)
+            assertTrue(off.isNotEmpty() && off.last().last <= 640 - 14, "the selector fits with the switch off: $off")
+            // The switch is a view setting: it made no history step and no project change.
+            assertEquals(0, app.history.value?.entries?.size)
+            // Clear: no offsets, so the switch is inert and on again; the bar still fits.
+            app.execute(io.github.brianm998.keylapse.app.state.EditCommand.ClearDeflicker)
+            app.setDeflickerShown(false)
+            assertTrue(app.deflickerShown.value)
+            settle()
+            val cleared = filled(scene, 640)
+            assertTrue(cleared.isNotEmpty() && cleared.last().last <= 640 - 14, "the selector fits without offsets: $cleared")
+        } finally {
+            scene.close()
+            sceneWork.awaitNone()
+        }
+    }
+
+    @Test
     fun theStaleNoticeAndUpdatingKeepTheSelectorVisibleAtTheMinimumWidth() = runTestAndWait {
         val app = AppState(backgroundScope)
         val base = twoEngines()
